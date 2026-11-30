@@ -100,7 +100,7 @@ function BreakMenu({ secondsPlayed, onReturn, onClose }) {
 }
 
 // ==========================================
-// YANGI: VIRTUAL CONSOLE (ON-SCREEN GAMEPAD)
+// VIRTUAL CONSOLE (ON-SCREEN GAMEPAD)
 // ==========================================
 const DEFAULT_CONSOLE_SETTINGS = {
   enabled: true,
@@ -110,23 +110,40 @@ const DEFAULT_CONSOLE_SETTINGS = {
   showActions: true,
   showShoulders: true,
   showMenuButtons: true,
+  portraitLayout: false, // Portrait rejimi (pastga joylashadi)
 };
 
-function VirtualConsole({ settings, onInput, onMouseLeave }) {
+function VirtualConsole({ settings, onInput }) {
   if (!settings.enabled) return null;
 
   const base = 60 * settings.scale;
-  
+  const isPortrait = settings.portraitLayout;
+
   // Uslublar
   const dpadStyle = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gridTemplateRows: 'repeat(3, 1fr)', gap: '4px', width: base * 3, height: base * 3, userSelect: 'none' };
   const btnStyle = (bg) => ({ width: base, height: base, backgroundColor: bg, borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#fff', fontWeight: 'bold', fontSize: `${base * 0.4}px`, userSelect: 'none', opacity: settings.opacity, touchAction: 'none' });
+  
   const actionBtn = (label, color) => <button style={btnStyle(color)} onPointerDown={(e) => { e.preventDefault(); onInput(label, true); }} onPointerUp={() => onInput(label, false)} onPointerLeave={() => onInput(label, false)}>{label}</button>;
   const shoulderBtn = (label) => <button style={{ width: base * 2, height: base * 0.6, backgroundColor: '#555', borderRadius: '8px', color: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', fontWeight: 'bold', opacity: settings.opacity, touchAction: 'none' }} onPointerDown={(e) => { e.preventDefault(); onInput(label, true); }} onPointerUp={() => onInput(label, false)} onPointerLeave={() => onInput(label, false)}>{label}</button>;
 
+  // Joylashuv uslublari
+  const containerStyle = isPortrait 
+    ? { position: 'absolute', bottom: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', padding: '10px 20px', pointerEvents: 'none', zIndex: 50 }
+    : { position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 50 };
+
+  const dpadContainerStyle = isPortrait
+    ? { display: 'flex', flexDirection: 'column', gap: '10px', pointerEvents: 'auto' }
+    : { position: 'absolute', bottom: '20px', left: '20px', display: 'flex', flexDirection: 'column', gap: '10px', pointerEvents: 'auto' };
+
+  const actionContainerStyle = isPortrait
+    ? { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px', pointerEvents: 'auto' }
+    : { position: 'absolute', bottom: '20px', right: '20px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px', pointerEvents: 'auto' };
+
   return (
-    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 50 }}>
-      <div style={{ position: 'absolute', bottom: '20px', left: '20px', display: 'flex', flexDirection: 'column', gap: '10px', pointerEvents: 'auto' }} onMouseLeave={onMouseLeave}>
-        {settings.showShoulders && <div style={{ display: 'flex', gap: '10px' }}>{shoulderBtn('L1')}{shoulderBtn('L2')}</div>}
+    <div style={containerStyle}>
+      {/* Chap tomon (D-Pad) */}
+      <div style={dpadContainerStyle}>
+        {settings.showShoulders && !isPortrait && <div style={{ display: 'flex', gap: '10px' }}>{shoulderBtn('L1')}{shoulderBtn('L2')}</div>}
         {settings.showDpad && (
           <div style={dpadStyle}>
              <div />
@@ -142,10 +159,11 @@ function VirtualConsole({ settings, onInput, onMouseLeave }) {
         )}
       </div>
 
-      <div style={{ position: 'absolute', bottom: '20px', right: '20px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px', pointerEvents: 'auto' }} onMouseLeave={onMouseLeave}>
-        {settings.showShoulders && <div style={{ display: 'flex', gap: '10px' }}>{shoulderBtn('R1')}{shoulderBtn('R2')}</div>}
+      {/* O'ng tomon (A/B/X/Y va Start/Select) */}
+      <div style={actionContainerStyle}>
+        {settings.showShoulders && isPortrait && <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>{shoulderBtn('R1')}{shoulderBtn('R2')}</div>}
         {settings.showActions && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', transform: 'rotate(-45deg)', margin: '10px 20px 20px 0' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', transform: 'rotate(-45deg)', margin: isPortrait ? '10px 10px 10px 0' : '10px 20px 20px 0' }}>
              <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('Y', '#f0b44d')}</div>
              <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('B', '#ed5555')}</div>
              <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('X', '#4a90e2')}</div>
@@ -164,7 +182,7 @@ function VirtualConsole({ settings, onInput, onMouseLeave }) {
 }
 
 // ==========================================
-// YANGI: SOZLAMALAR MENYUSI
+// SOZLAMALAR MENYUSI
 // ==========================================
 function ConsoleSettingsModal({ settings, setSettings, onClose }) {
   const update = (key, value) => {
@@ -198,6 +216,10 @@ function ConsoleSettingsModal({ settings, setSettings, onClose }) {
           </div>
 
           <div style={{ borderTop: '1px solid #48201a', paddingTop: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Portrait (Tik) joylashuv</span>
+              <input type="checkbox" checked={settings.portraitLayout} onChange={(e) => update('portraitLayout', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
+            </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>Yo'nalish (D-Pad)</span>
               <input type="checkbox" checked={settings.showDpad} onChange={(e) => update('showDpad', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
@@ -240,7 +262,6 @@ export default function GamePlayerPage() {
   const [isBreakMenuOpen, setIsBreakMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Konsol va sozlamalar uchun statelar
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [consoleSettings, setConsoleSettings] = useState(() => {
     try {
@@ -328,7 +349,6 @@ export default function GamePlayerPage() {
     }
   };
 
-  // Virtual konsol uchun input qabul qilish (Hozircha faqat UI, lekin kelajakda iframe ga postMessage yuborish mumkin)
   const handleConsoleInput = (key, isPressed) => {
     // Bu joyda iframe ga postMessage yuborish mumkin:
     // if (iframeRef.current && iframeRef.current.contentWindow) {
@@ -358,7 +378,6 @@ export default function GamePlayerPage() {
             <i className="fa-solid fa-arrow-up-right-from-square"></i> Yangi oynada
           </button>
 
-          {/* YANGI: Sozlamalar tugmasi */}
           <button onClick={() => setIsSettingsOpen(true)} title="Konsol Sozlamalari" style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
             <i className="fa-solid fa-gear"></i>
           </button>
@@ -385,7 +404,7 @@ export default function GamePlayerPage() {
           allowFullScreen
         />
         
-        {/* YANGI: Virtual Konsol */}
+        {/* Virtual Konsol */}
         <VirtualConsole settings={consoleSettings} onInput={handleConsoleInput} />
       </div>
 
@@ -403,7 +422,7 @@ export default function GamePlayerPage() {
         </div>
       )}
 
-      {/* YANGI: Sozlamalar Oynasi */}
+      {/* Sozlamalar Oynasi */}
       {isSettingsOpen && (
         <ConsoleSettingsModal 
           settings={consoleSettings} 

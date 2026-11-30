@@ -187,14 +187,22 @@ export default function GamePlayerPage() {
     navigate('/library');
   };
 
+  // ==========================================
+  // YANGI OYNADA OCHISH FUNKSIYASI
+  // ==========================================
+  const openInNewTab = () => {
+    if (gameUrl) {
+      window.open(gameUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   if (loading) return <div style={{ color: '#fff', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>O'yin yuklanmoqda...</div>;
   if (error) return <div style={{ color: '#ed5555', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{error}</div>;
 
   return (
-    // BUTUN EKRAN (100vw, 100vh) va ortiqcha bo'shliqlarsiz
     <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: '#000', overflow: 'hidden', zIndex: 9999, display: 'flex', flexDirection: 'column' }}>
       
-      {/* Tepa panel — shaffof fon bilan o'yinning ustida turadi */}
+      {/* Tepa panel */}
       <div style={{ position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.8rem 1rem', backgroundColor: 'rgba(16, 11, 10, 0.75)', backdropFilter: 'blur(4px)', zIndex: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <button onClick={handleReturn} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -204,6 +212,12 @@ export default function GamePlayerPage() {
           <span style={{ color: '#43b581', fontSize: '0.9rem' }}><i className="fa-solid fa-clock"></i> {Math.floor(secondsPlayed / 60)}m {secondsPlayed % 60}s</span>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
+          
+          {/* YANGI: Yangi oynada ochish tugmasi */}
+          <button onClick={openInNewTab} title="Yangi oynada ochish" style={{ background: '#f0b44d', color: '#000', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <i className="fa-solid fa-arrow-up-right-from-square"></i> Yangi oynada
+          </button>
+
           <button onClick={reloadGame} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
             <i className="fa-solid fa-rotate-right"></i>
           </button>
@@ -216,8 +230,8 @@ export default function GamePlayerPage() {
         </div>
       </div>
 
-      {/* O'yin maydoni — to'liq ekran */}
-      <div ref={gameContainerRef} style={{ flex: 1, width: '100%', height: '100%' }}>
+      {/* O'yin maydoni */}
+      <div ref={gameContainerRef} style={{ flex: 1, width: '100%', height: '100%', position: 'relative' }}>
         <iframe
           ref={iframeRef}
           src={gameUrl}
@@ -225,6 +239,8 @@ export default function GamePlayerPage() {
           style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
           allowFullScreen
         />
+        
+        {/* Agar iframe ochilmasa, foydalanuvchiga yordamchi matn (faqat agar sayt ruxsat bersa ishlaydi, aks holda ko'rinmaydi) */}
       </div>
 
       {/* Break Menu Overlay */}

@@ -100,6 +100,132 @@ function BreakMenu({ secondsPlayed, onReturn, onClose }) {
 }
 
 // ==========================================
+// YANGI: VIRTUAL CONSOLE (ON-SCREEN GAMEPAD)
+// ==========================================
+const DEFAULT_CONSOLE_SETTINGS = {
+  enabled: true,
+  scale: 1,
+  opacity: 0.7,
+  showDpad: true,
+  showActions: true,
+  showShoulders: true,
+  showMenuButtons: true,
+};
+
+function VirtualConsole({ settings, onInput, onMouseLeave }) {
+  if (!settings.enabled) return null;
+
+  const base = 60 * settings.scale;
+  
+  // Uslublar
+  const dpadStyle = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gridTemplateRows: 'repeat(3, 1fr)', gap: '4px', width: base * 3, height: base * 3, userSelect: 'none' };
+  const btnStyle = (bg) => ({ width: base, height: base, backgroundColor: bg, borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#fff', fontWeight: 'bold', fontSize: `${base * 0.4}px`, userSelect: 'none', opacity: settings.opacity, touchAction: 'none' });
+  const actionBtn = (label, color) => <button style={btnStyle(color)} onPointerDown={(e) => { e.preventDefault(); onInput(label, true); }} onPointerUp={() => onInput(label, false)} onPointerLeave={() => onInput(label, false)}>{label}</button>;
+  const shoulderBtn = (label) => <button style={{ width: base * 2, height: base * 0.6, backgroundColor: '#555', borderRadius: '8px', color: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', fontWeight: 'bold', opacity: settings.opacity, touchAction: 'none' }} onPointerDown={(e) => { e.preventDefault(); onInput(label, true); }} onPointerUp={() => onInput(label, false)} onPointerLeave={() => onInput(label, false)}>{label}</button>;
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 50 }}>
+      <div style={{ position: 'absolute', bottom: '20px', left: '20px', display: 'flex', flexDirection: 'column', gap: '10px', pointerEvents: 'auto' }} onMouseLeave={onMouseLeave}>
+        {settings.showShoulders && <div style={{ display: 'flex', gap: '10px' }}>{shoulderBtn('L1')}{shoulderBtn('L2')}</div>}
+        {settings.showDpad && (
+          <div style={dpadStyle}>
+             <div />
+             <button style={{ ...btnStyle('#333'), borderRadius: '8px 8px 0 0' }} onPointerDown={(e) => { e.preventDefault(); onInput('Up', true); }} onPointerUp={() => onInput('Up', false)} onPointerLeave={() => onInput('Up', false)}>↑</button>
+             <div />
+             <button style={{ ...btnStyle('#333'), borderRadius: '8px 0 0 8px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Left', true); }} onPointerUp={() => onInput('Left', false)} onPointerLeave={() => onInput('Left', false)}>←</button>
+             <div style={{ ...btnStyle('#222'), borderRadius: '8px' }} />
+             <button style={{ ...btnStyle('#333'), borderRadius: '0 8px 8px 0' }} onPointerDown={(e) => { e.preventDefault(); onInput('Right', true); }} onPointerUp={() => onInput('Right', false)} onPointerLeave={() => onInput('Right', false)}>→</button>
+             <div />
+             <button style={{ ...btnStyle('#333'), borderRadius: '0 0 8px 8px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Down', true); }} onPointerUp={() => onInput('Down', false)} onPointerLeave={() => onInput('Down', false)}>↓</button>
+             <div />
+          </div>
+        )}
+      </div>
+
+      <div style={{ position: 'absolute', bottom: '20px', right: '20px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px', pointerEvents: 'auto' }} onMouseLeave={onMouseLeave}>
+        {settings.showShoulders && <div style={{ display: 'flex', gap: '10px' }}>{shoulderBtn('R1')}{shoulderBtn('R2')}</div>}
+        {settings.showActions && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', transform: 'rotate(-45deg)', margin: '10px 20px 20px 0' }}>
+             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('Y', '#f0b44d')}</div>
+             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('B', '#ed5555')}</div>
+             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('X', '#4a90e2')}</div>
+             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('A', '#43b581')}</div>
+          </div>
+        )}
+        {settings.showMenuButtons && (
+          <div style={{ display: 'flex', gap: '10px' }}>
+             <button style={{ ...btnStyle('#444'), borderRadius: '20px', width: base * 1.5, height: base * 0.6, fontSize: '12px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Select', true); }} onPointerUp={() => onInput('Select', false)} onPointerLeave={() => onInput('Select', false)}>Select</button>
+             <button style={{ ...btnStyle('#444'), borderRadius: '20px', width: base * 1.5, height: base * 0.6, fontSize: '12px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Start', true); }} onPointerUp={() => onInput('Start', false)} onPointerLeave={() => onInput('Start', false)}>Start</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
+// YANGI: SOZLAMALAR MENYUSI
+// ==========================================
+function ConsoleSettingsModal({ settings, setSettings, onClose }) {
+  const update = (key, value) => {
+    const newSettings = { ...settings, [key]: value };
+    setSettings(newSettings);
+    localStorage.setItem('fuzz_console_settings', JSON.stringify(newSettings));
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', backdropFilter: 'blur(5px)' }}>
+      <div style={{ backgroundColor: '#241411', padding: '2rem', borderRadius: '12px', border: '1px solid #48201a', width: '90%', maxWidth: '500px', color: '#f5eeee' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+          <h2 style={{ margin: 0, color: '#f0b44d' }}><i className="fa-solid fa-gamepad"></i> Konsol Sozlamalari</h2>
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#b9a6a2', fontSize: '1.5rem', cursor: 'pointer' }}><i className="fa-solid fa-xmark"></i></button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>Konsolni yoqish</span>
+            <input type="checkbox" checked={settings.enabled} onChange={(e) => update('enabled', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
+          </label>
+
+          <div>
+            <label style={{ display: 'block', marginBottom: '0.5rem' }}>Tugmalar hajmi ({settings.scale.toFixed(1)}x)</label>
+            <input type="range" min="0.5" max="2.5" step="0.1" value={settings.scale} onChange={(e) => update('scale', parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#8a1200' }} />
+          </div>
+
+          <div>
+            <label style={{ display: 'block', marginBottom: '0.5rem' }}>Shaffoflik ({Math.round(settings.opacity * 100)}%)</label>
+            <input type="range" min="0.1" max="1" step="0.1" value={settings.opacity} onChange={(e) => update('opacity', parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#8a1200' }} />
+          </div>
+
+          <div style={{ borderTop: '1px solid #48201a', paddingTop: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Yo'nalish (D-Pad)</span>
+              <input type="checkbox" checked={settings.showDpad} onChange={(e) => update('showDpad', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Harakat tugmalari (A/B/X/Y)</span>
+              <input type="checkbox" checked={settings.showActions} onChange={(e) => update('showActions', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Yelka tugmalari (L1/R1)</span>
+              <input type="checkbox" checked={settings.showShoulders} onChange={(e) => update('showShoulders', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Menyu tugmalari (Start/Select)</span>
+              <input type="checkbox" checked={settings.showMenuButtons} onChange={(e) => update('showMenuButtons', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
+            </label>
+          </div>
+        </div>
+
+        <button onClick={onClose} style={{ width: '100%', marginTop: '2rem', padding: '0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>
+          Saqlash va Yopish
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
 // ASOSIY GAME PLAYER PAGE
 // ==========================================
 export default function GamePlayerPage() {
@@ -113,6 +239,15 @@ export default function GamePlayerPage() {
   const [secondsPlayed, setSecondsPlayed] = useState(0);
   const [isBreakMenuOpen, setIsBreakMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Konsol va sozlamalar uchun statelar
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [consoleSettings, setConsoleSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('fuzz_console_settings');
+      return saved ? { ...DEFAULT_CONSOLE_SETTINGS, ...JSON.parse(saved) } : DEFAULT_CONSOLE_SETTINGS;
+    } catch { return DEFAULT_CONSOLE_SETTINGS; }
+  });
 
   const iframeRef = useRef(null);
   const gameContainerRef = useRef(null);
@@ -187,13 +322,19 @@ export default function GamePlayerPage() {
     navigate('/library');
   };
 
-  // ==========================================
-  // YANGI OYNADA OCHISH FUNKSIYASI
-  // ==========================================
   const openInNewTab = () => {
     if (gameUrl) {
       window.open(gameUrl, '_blank', 'noopener,noreferrer');
     }
+  };
+
+  // Virtual konsol uchun input qabul qilish (Hozircha faqat UI, lekin kelajakda iframe ga postMessage yuborish mumkin)
+  const handleConsoleInput = (key, isPressed) => {
+    // Bu joyda iframe ga postMessage yuborish mumkin:
+    // if (iframeRef.current && iframeRef.current.contentWindow) {
+    //   iframeRef.current.contentWindow.postMessage({ type: 'gamepad', key, isPressed }, '*');
+    // }
+    console.log(`[Console] ${key}: ${isPressed ? 'Pressed' : 'Released'}`);
   };
 
   if (loading) return <div style={{ color: '#fff', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>O'yin yuklanmoqda...</div>;
@@ -213,9 +354,13 @@ export default function GamePlayerPage() {
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
           
-          {/* YANGI: Yangi oynada ochish tugmasi */}
           <button onClick={openInNewTab} title="Yangi oynada ochish" style={{ background: '#f0b44d', color: '#000', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <i className="fa-solid fa-arrow-up-right-from-square"></i> Yangi oynada
+          </button>
+
+          {/* YANGI: Sozlamalar tugmasi */}
+          <button onClick={() => setIsSettingsOpen(true)} title="Konsol Sozlamalari" style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
+            <i className="fa-solid fa-gear"></i>
           </button>
 
           <button onClick={reloadGame} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
@@ -240,10 +385,11 @@ export default function GamePlayerPage() {
           allowFullScreen
         />
         
-        {/* Agar iframe ochilmasa, foydalanuvchiga yordamchi matn (faqat agar sayt ruxsat bersa ishlaydi, aks holda ko'rinmaydi) */}
+        {/* YANGI: Virtual Konsol */}
+        <VirtualConsole settings={consoleSettings} onInput={handleConsoleInput} />
       </div>
 
-      {/* Break Menu Overlay */}a
+      {/* Break Menu Overlay */}
       {isBreakMenuOpen && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(16, 11, 10, 0.98)', zIndex: 99999, overflowY: 'auto', padding: '2rem' }}>
           <BreakMenu
@@ -255,6 +401,15 @@ export default function GamePlayerPage() {
             }}
           />
         </div>
+      )}
+
+      {/* YANGI: Sozlamalar Oynasi */}
+      {isSettingsOpen && (
+        <ConsoleSettingsModal 
+          settings={consoleSettings} 
+          setSettings={setConsoleSettings} 
+          onClose={() => setIsSettingsOpen(false)} 
+        />
       )}
     </div>
   );

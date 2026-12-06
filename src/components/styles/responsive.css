@@ -34,6 +34,24 @@
     right: 12px;
     max-width: none;
   }
+  .urlbar {
+    padding: 0.4rem 0;
+  }
+  .urlbar__inner {
+    gap: 0.25rem;
+  }
+  .urlbar__button {
+    flex-basis: 32px;
+    width: 32px;
+    height: 32px;
+  }
+  .urlbar__address {
+    gap: 0.4rem;
+    padding: 0 0.55rem;
+  }
+  .urlbar__input {
+    font-size: 0.7rem;
+  }
 }
 
 /* --- RESPONSIVE DESIGN (Netbuk va Mobil) --- */

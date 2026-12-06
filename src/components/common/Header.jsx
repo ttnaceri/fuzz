@@ -6,6 +6,7 @@ import { useLanguage } from '../context/useLanguage.js';
 import Navigation from './Navigation.jsx';
 import SearchBar from './SearchBar.jsx';
 import useToast from '../hooks/useToast.js';
+import UrlBar from './UrlBar.jsx';
 
 export default function Header() {
   const { user, isAuthenticated, isAdmin, switchAccount, signOut, getSavedAccounts } = useAuth();
@@ -155,6 +156,7 @@ export default function Header() {
           )}
         </div>
       </div>
+      <UrlBar />
     </header>
   );
 }

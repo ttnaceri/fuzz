@@ -7,7 +7,7 @@ const QR_TTL_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
-const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, balance: round2(u.balance || 0) });
+const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, role: u.role, balance: round2(u.balance || 0) });
 
 export const SESSION_MODES = ['my_device', 'fuzz_client', 'guest', 'single_use'];
 

@@ -1,5 +1,5 @@
 // src/components/context/AuthContext.jsx
-import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authService } from '../services/authService.js';
 import { storage, saveAccount, removeAccount, getSavedAccounts } from '../utils/storage.js';
 
@@ -57,8 +57,10 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const refreshRequestId = useRef(0);
 
   const refreshUser = useCallback(async () => {
+    const requestId = ++refreshRequestId.current;
     const cached = getStoredAuth();
     const source = getAuthSource();
     if (!cached?.user?.id) return null;
@@ -70,6 +72,12 @@ export function AuthProvider({ children }) {
 
     try {
       const res = await authService.me();
+      const currentAuth = getStoredAuth();
+      if (
+        requestId !== refreshRequestId.current ||
+        getAuthSource() !== source ||
+        currentAuth?.token !== cached.token
+      ) return null;
       if (!res?.user) return null;
       const normalized = normalizeUser(res.user);
       if (source === 'session') {
@@ -81,7 +89,13 @@ export function AuthProvider({ children }) {
       setUser(normalized);
       return normalized;
     } catch (e) {
-      if (e?.status === 401 || e?.status === 403) {
+      const currentAuth = getStoredAuth();
+      if (
+        requestId === refreshRequestId.current &&
+        getAuthSource() === source &&
+        currentAuth?.token === cached.token &&
+        (e?.status === 401 || e?.status === 403)
+      ) {
         clearStoredAuth(source, cached);
         setUser(null);
       }
@@ -102,6 +116,7 @@ export function AuthProvider({ children }) {
 
   const setSession = useCallback((sessionUser, sessionToken, mode = 'local') => {
     if (!sessionUser || !sessionToken) return;
+    refreshRequestId.current += 1;
     const normalized = normalizeUser(sessionUser);
     const authMode = mode === 'session'
       ? 'fuzz_client'
@@ -173,6 +188,7 @@ export function AuthProvider({ children }) {
 
   // Faqat joriy sessiyani tozalaydi (logout tugmasi uchun emas — signOut ishlatiladi)
   const logout = useCallback(async () => {
+    refreshRequestId.current += 1;
     try { await authService.logout(); } catch (e) {}
     const currentId = user?.id;
     setUser(null);
@@ -182,6 +198,7 @@ export function AuthProvider({ children }) {
   }, [user]);
 
   const switchAccount = useCallback((accountUser, accountToken) => {
+    refreshRequestId.current += 1;
     const normalized = normalizeUser(accountUser);
     setUser(normalized);
     storage.clearAuthSession();
@@ -198,6 +215,7 @@ export function AuthProvider({ children }) {
    * @returns {Promise<object|null>} nextUser yoki null
    */
   const signOut = useCallback(async () => {
+    refreshRequestId.current += 1;
     const currentUserId = user?.id;
 
     try { await authService.logout(); } catch (e) {}

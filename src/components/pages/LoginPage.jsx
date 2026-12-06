@@ -80,8 +80,6 @@ export default function LoginPage() {
   const returnFrom = location.state?.from || '/account';
 
   const [form, setForm] = useState({ username: '', password: '' });
-  const [sessionMode, setSessionMode] = useState('my_device');
-  const [guestHours, setGuestHours] = useState(1);
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth <= 1024);
@@ -217,7 +215,7 @@ export default function LoginPage() {
     }
     setLoading(true);
     try {
-      await login({ ...form, mode: sessionMode, guestHours });
+      await login(form);
       success(t('common.success'));
       navigate(returnFrom, { replace: true });
     } catch (err) {
@@ -243,8 +241,6 @@ export default function LoginPage() {
     btnPrimary: { width: '100%', padding: '1rem', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '700', fontSize: '1.05rem', cursor: 'pointer', background: 'linear-gradient(90deg, #9e1b06 0%, #560a02 100%)' },
     footer: { backgroundColor: '#160d0b', padding: '1.25rem clamp(1.25rem, 4vw, 3.25rem)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', borderTop: '1px solid #48201a', fontSize: '1rem', color: '#b9a6a2' },
     qrBox: { backgroundColor: '#fff', padding: '1rem', borderRadius: '14px', margin: '1rem 0', position: 'relative', width: 276, height: 276, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', boxShadow: '0 12px 35px rgba(0,0,0,0.28)' },
-    sessionFieldset: { border: '1px solid #48201a', borderRadius: '10px', padding: '0.85rem 1rem 1rem', margin: '0 0 1.25rem', color: '#b9a6a2' },
-    sessionOption: { display: 'flex', alignItems: 'flex-start', gap: '0.7rem', padding: '0.55rem 0', cursor: 'pointer' },
   };
 
   return (
@@ -284,39 +280,6 @@ export default function LoginPage() {
                 <label htmlFor="login-password" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.passwordPlaceholder')}</label>
                 <input id="login-password" type="password" style={styles.input} placeholder={t('auth.passwordPlaceholder')} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="current-password" />
               </div>
-              <fieldset style={styles.sessionFieldset}>
-                <legend style={{ padding: '0 0.4rem', color: '#f5eeee', fontWeight: 700 }}>{t('auth.sessionType')}</legend>
-                {['my_device', 'fuzz_client', 'guest', 'single_use'].map((mode) => (
-                  <label key={mode} style={styles.sessionOption}>
-                    <input
-                      type="radio"
-                      name="login-session-mode"
-                      value={mode}
-                      checked={sessionMode === mode}
-                      onChange={() => setSessionMode(mode)}
-                      style={{ marginTop: '0.25rem', accentColor: '#f0b44d' }}
-                    />
-                    <span>
-                      <strong style={{ display: 'block', color: '#f5eeee', fontSize: '0.95rem' }}>{t(`auth.sessionModes.${mode}.title`)}</strong>
-                      <span style={{ display: 'block', fontSize: '0.82rem', lineHeight: 1.45 }}>{t(`auth.sessionModes.${mode}.description`)}</span>
-                    </span>
-                  </label>
-                ))}
-                {sessionMode === 'guest' && (
-                  <label style={{ display: 'block', paddingTop: '0.8rem', color: '#f5eeee', fontSize: '0.9rem' }}>
-                    {t('auth.sessionDuration')}: <strong style={{ color: '#f0b44d' }}>{guestHours} {t('auth.hours')}</strong>
-                    <input
-                      type="range"
-                      min="1"
-                      max="72"
-                      value={guestHours}
-                      onChange={(event) => setGuestHours(Number(event.target.value))}
-                      aria-label={t('auth.sessionDuration')}
-                      style={{ display: 'block', width: '100%', marginTop: '0.65rem', accentColor: '#f0b44d' }}
-                    />
-                  </label>
-                )}
-              </fieldset>
               <button type="submit" style={styles.btnPrimary} disabled={loading}>
                 {loading ? t('auth.signingIn') : t('auth.signIn')}
               </button>

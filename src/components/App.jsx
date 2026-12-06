@@ -8,6 +8,7 @@ import { router } from './router.jsx';
 import { ToastHost } from './common/Toast.jsx';
 import useToast from './hooks/useToast.js';
 import OfflineBanner from './common/OfflineBanner.jsx';
+import { isMobileDevice } from './utils/device.js';
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -37,15 +38,19 @@ function GlobalToastHost() {
 }
 
 export default function App() {
+  const deviceClass = isMobileDevice() ? 'app-shell--mobile' : 'app-shell--desktop';
+
   return (
     <ErrorBoundary>
       <ThemeProvider>
         <LanguageProvider>
           <AuthProvider>
             <CartProvider>
-              <RouterProvider router={router} />
-              <GlobalToastHost />
-              <OfflineBanner />
+              <div className={`app-shell ${deviceClass}`}>
+                <RouterProvider router={router} />
+                <GlobalToastHost />
+                <OfflineBanner />
+              </div>
             </CartProvider>
           </AuthProvider>
         </LanguageProvider>

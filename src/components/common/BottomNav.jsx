@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
+import { isMobileDevice } from '../utils/device.js';
 
 export default function BottomNav() {
   const navigate = useNavigate();
@@ -11,8 +12,7 @@ export default function BottomNav() {
   useEffect(() => {
     const checkApp = () => {
       if (typeof window === 'undefined') return false;
-      const isMobileScreen = window.innerWidth <= 1024;
-      if (!isMobileScreen) return false; 
+      if (!isMobileDevice()) return false;
 
       const isTelegram = !!window.Telegram?.WebApp;
       const isFullscreen = window.matchMedia('(display-mode: fullscreen)').matches;

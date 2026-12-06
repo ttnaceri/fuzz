@@ -7,6 +7,7 @@ import Navigation from './Navigation.jsx';
 import SearchBar from './SearchBar.jsx';
 import useToast from '../hooks/useToast.js';
 import UrlBar from './UrlBar.jsx';
+import { isMobileDevice } from '../utils/device.js';
 
 export default function Header() {
   const { user, isAuthenticated, isAdmin, switchAccount, signOut, getSavedAccounts } = useAuth();
@@ -15,15 +16,12 @@ export default function Header() {
   const { info } = useToast();
   const navigate = useNavigate();
 
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 1024);
+  const [isMobile] = useState(isMobileDevice);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState([]);
   const menuRef = useRef(null);
 
   useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth <= 1024);
-    window.addEventListener('resize', handleResize);
-
     const handleClickOutside = (e) => {
       if (menuRef.current && !menuRef.current.contains(e.target)) {
         setIsMenuOpen(false);
@@ -31,7 +29,6 @@ export default function Header() {
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => {
-      window.removeEventListener('resize', handleResize);
       document.removeEventListener('mousedown', handleClickOutside);
     };
   }, []);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
 import useToast from '../hooks/useToast.js';
+import { isMobileDevice } from '../utils/device.js';
 
 function getHistoryIndex() {
   const index = window.history.state?.idx;
@@ -41,7 +42,7 @@ export default function UrlBar() {
   };
 
   return (
-    <div className="urlbar">
+    <div className={`urlbar${isMobileDevice() ? ' urlbar--mobile' : ''}`}>
       <div className="container urlbar__inner">
         <button
           type="button"

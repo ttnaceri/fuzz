@@ -163,33 +163,43 @@ export default function LibraryPage() {
             </div>
           ) : (
             <div className="library-grid">
-              {filteredGames.map((game) => (
-                <article className="library-card" key={game.id}>
-                  {game.image ? (
-                    <img className="library-card__image" src={game.image} alt={game.title} loading="lazy" />
-                  ) : (
-                    <div className="library-card__placeholder" aria-hidden="true">
-                      <i className="fa-solid fa-gamepad" />
-                    </div>
-                  )}
-                  <div className="library-card__body">
-                    <div className="library-card__heading">
-                      <h2 title={game.title}>{game.title}</h2>
-                      <span className={`library-card__status${isGameUnavailable(game) ? ' is-unavailable' : ''}`}>
-                        <i className={`fa-solid ${isGameUnavailable(game) ? 'fa-circle-exclamation' : 'fa-circle-check'}`} aria-hidden="true" />
-                        {isGameUnavailable(game) ? t('library.unavailable') : t('library.available')}
-                      </span>
-                    </div>
-                    {getGameGenres(game).length > 0 && (
-                      <p className="library-card__genre">{getGameGenres(game).join(' · ')}</p>
+              {filteredGames.map((game) => {
+                const gameGenres = getGameGenres(game);
+
+                return (
+                  <article className="library-card" key={game.id}>
+                    {game.image ? (
+                      <img className="library-card__image" src={game.image} alt={game.title} loading="lazy" />
+                    ) : (
+                      <div className="library-card__placeholder" aria-hidden="true">
+                        <i className="fa-solid fa-gamepad" />
+                      </div>
                     )}
-                    <Link to={`/game/${game.id}/play`} className="library-card__play">
-                      <i className="fa-solid fa-play" aria-hidden="true" />
-                      {t('library.play')}
-                    </Link>
-                  </div>
-                </article>
-              ))}
+                    <div className="library-card__body">
+                      <div className="library-card__heading">
+                        <h2 title={game.title}>{game.title}</h2>
+                        <span className={`library-card__status${isGameUnavailable(game) ? ' is-unavailable' : ''}`}>
+                          <i className={`fa-solid ${isGameUnavailable(game) ? 'fa-circle-exclamation' : 'fa-circle-check'}`} aria-hidden="true" />
+                          {isGameUnavailable(game) ? t('library.unavailable') : t('library.available')}
+                        </span>
+                      </div>
+                      {gameGenres.length > 0 && (
+                        <div className="library-card__genres">
+                          {gameGenres.map((genre) => (
+                            <span className="badge badge-warning library-card__genre-tag" key={`${game.id}-${genre}`}>
+                              {genre}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <Link to={`/game/${game.id}/play`} className="library-card__play">
+                        <i className="fa-solid fa-play" aria-hidden="true" />
+                        {t('library.play')}
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </>

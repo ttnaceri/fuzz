@@ -190,10 +190,16 @@
 .library-card__status.is-unavailable {
   color: var(--color-warning);
 }
-.library-card__genre {
-  margin: -0.5rem 0 0;
-  color: var(--color-text-muted);
-  font-size: 0.8rem;
+.library-card__genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: -0.2rem;
+}
+.library-card__genre-tag {
+  border: 1px solid rgba(240, 180, 77, 0.3);
+  background: rgba(240, 180, 77, 0.15);
+  color: #f0b44d;
 }
 .library-card__play {
   display: flex;

@@ -298,12 +298,12 @@ userApp.get('/games', async (c) => {
     const filter = c.req.query('filter'); // 'new', 'discount', 'free', 'popular'
     const genre = c.req.query('genre');
     
-    let query = 'SELECT * FROM games WHERE available = 1';
+    let query = 'SELECT g.*, c.name AS company_name FROM games g LEFT JOIN companies c ON c.id = g.company_id WHERE g.available = 1';
     let params = [];
 
-    if (companyId) { query += ' AND company_id = ?'; params.push(companyId); }
+    if (companyId) { query += ' AND g.company_id = ?'; params.push(companyId); }
     
-    if (genre) { query += ' AND genre LIKE ?'; params.push(`%${genre}%`); }
+    if (genre) { query += ' AND g.genre LIKE ?'; params.push(`%${genre}%`); }
 
     // Filtrlar
     if (filter === 'new') {
@@ -315,7 +315,8 @@ userApp.get('/games', async (c) => {
     } else if (filter === 'popular') {
       // Eng ko'p o'ynalgan (game_stats dan)
       query = `
-        SELECT g.* FROM games g
+        SELECT g.*, c.name AS company_name FROM games g
+        LEFT JOIN companies c ON c.id = g.company_id
         LEFT JOIN (
           SELECT game_id, SUM(total_seconds) as total_time 
           FROM game_stats 
@@ -337,9 +338,9 @@ userApp.get('/games', async (c) => {
 userApp.get('/games', async (c) => {
   try {
     const companyId = c.req.query('companyId');
-    let query = 'SELECT * FROM games WHERE available = 1';
+    let query = 'SELECT g.*, c.name AS company_name FROM games g LEFT JOIN companies c ON c.id = g.company_id WHERE g.available = 1';
     let params = [];
-    if (companyId) { query += ' AND company_id = ?'; params.push(companyId); }
+    if (companyId) { query += ' AND g.company_id = ?'; params.push(companyId); }
     const games = await c.env.DB.prepare(query).bind(...params).all();
     return c.json({ games: (games.results || []).map(stripUrl) });
   } catch (err) { return c.json({ games: [] }); }
@@ -347,7 +348,12 @@ userApp.get('/games', async (c) => {
 
 userApp.get('/games/:id', async (c) => {
   try {
-    const game = await c.env.DB.prepare('SELECT * FROM games WHERE id = ?').bind(c.req.param('id')).first();
+    const game = await c.env.DB.prepare(`
+      SELECT g.*, c.name AS company_name
+      FROM games g
+      LEFT JOIN companies c ON c.id = g.company_id
+      WHERE g.id = ?
+    `).bind(c.req.param('id')).first();
     if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
     return c.json({ game: stripUrl(game) });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }

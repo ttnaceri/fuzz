@@ -34,7 +34,8 @@ export default function AdminAllGames() {
         genre: editGame.genre,
         image: editGame.image,
         game_url: editGame.game_url,
-        discount: editGame.discount
+        discount: editGame.discount,
+        release_date: editGame.release_date || ''
       });
       success("Saqlandi"); setEditGame(null); loadGames();
     } catch { toastError("Xato"); }
@@ -115,6 +116,10 @@ export default function AdminAllGames() {
             <div style={{ marginBottom: '1rem' }}>
               <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>O'yin URL</label>
               <input type="url" value={editGame.game_url} onChange={e => setEditGame({ ...editGame, game_url: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+            </div>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>Chiqarilgan sana</label>
+              <input type="date" value={editGame.release_date || ''} onChange={e => setEditGame({ ...editGame, release_date: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
             </div>
             <div style={{ display: 'flex', gap: '1rem' }}>
               <button onClick={handleSave} style={{ flex: 1, padding: '0.8rem', backgroundColor: '#43b581', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>Saqlash</button>

@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
+import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -126,6 +128,7 @@ adminApp.put('/admin/companies/:id', async (c) => {
 // ==========================================
 adminApp.get('/admin/all-games', async (c) => {
   try {
+    await ensureGameReleaseDateColumn(c.env.DB);
     const games = await c.env.DB.prepare('SELECT * FROM games').all();
     return c.json({ games: games.results || [] });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
@@ -133,22 +136,37 @@ adminApp.get('/admin/all-games', async (c) => {
 
 adminApp.post('/admin/games', async (c) => {
   try {
-    const { title, price, genre, image, game_url, company_id } = await c.req.json();
+    await ensureGameReleaseDateColumn(c.env.DB);
+    const { title, price, genre, image, game_url, company_id, release_date } = await c.req.json();
     if (!title || !price || !game_url || !company_id) return c.json({ error: 'Majburiy maydonlarni to\'ldiring!' }, 400);
     const id = crypto.randomUUID();
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
-    await c.env.DB.prepare('INSERT INTO games (id, title, price, genre, image, game_url, company_id, available) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, title, parseFloat(price), genre || '', safeImage, game_url, company_id, 1).run();
+    await c.env.DB.prepare('INSERT INTO games (id, title, price, genre, image, game_url, company_id, available, release_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, title, parseFloat(price), genre || '', safeImage, game_url, company_id, 1, release_date || null).run();
     return c.json({ message: "O'yin saqlandi!", id }, 201);
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
 
 adminApp.put('/admin/games/:id', async (c) => {
   try {
-    const { title, price, genre, image, game_url, discount } = await c.req.json();
+    await ensureGameReleaseDateColumn(c.env.DB);
+    const { title, price, genre, image, game_url, discount, release_date } = await c.req.json();
+    const gameId = c.req.param('id');
+    const currentGame = await c.env.DB.prepare('SELECT id, title, discount FROM games WHERE id = ?').bind(gameId).first();
+    if (!currentGame) return c.json({ error: 'O\'yin topilmadi' }, 404);
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
-    await c.env.DB.prepare('UPDATE games SET title = ?, price = ?, genre = ?, image = ?, game_url = ?, discount = ? WHERE id = ?')
-      .bind(title, parseFloat(price), genre, safeImage, game_url, parseInt(discount) || 0, c.req.param('id')).run();
+    const newDiscount = parseInt(discount) || 0;
+    await c.env.DB.prepare('UPDATE games SET title = ?, price = ?, genre = ?, image = ?, game_url = ?, discount = ?, release_date = ? WHERE id = ?')
+      .bind(title, parseFloat(price), genre, safeImage, game_url, newDiscount, release_date || null, gameId).run();
+
+    if (newDiscount > Number(currentGame.discount || 0) && newDiscount > 0) {
+      try {
+        await notifyWishlistDiscount(c.env, { id: gameId, title, discount: newDiscount });
+      } catch (error) {
+        console.error(`[wishlist-discount] Could not process notifications for game ${gameId}:`, error);
+      }
+    }
+
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });

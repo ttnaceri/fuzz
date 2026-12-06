@@ -8,6 +8,8 @@ import resetAuth, { ensureResetTable } from './resetAuth.js';
 import { createToken } from './utils/jwt.js';
 import { hashPassword, verifyPassword, randomPasswordHash } from './utils/password.js';
 import { getAuthUser, requireAuth, requireAdmin } from './middleware/auth.js';
+import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
+import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 
 const app = new Hono();
 
@@ -171,9 +173,11 @@ app.get('/fuzz/api/init-db', async (c) => {
       CREATE TABLE IF NOT EXISTS games (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, price REAL DEFAULT 0, genre TEXT,
         image TEXT, game_url TEXT, company_id TEXT, available INTEGER DEFAULT 1,
-        discount INTEGER DEFAULT 0, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        discount INTEGER DEFAULT 0, release_date TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
+
+    await ensureGameReleaseDateColumn(c.env.DB);
 
     await c.env.DB.prepare(`
   CREATE TABLE IF NOT EXISTS events (
@@ -493,8 +497,17 @@ app.post('/fuzz/api/admin/console', async (c) => {
     } else if (action === 'discount') {
       const gameId = parts[1];
       const percent = parseInt(parts[2]);
-      if (percent < 10 || percent > 95) return c.json({ error: 'Chegirma 10% dan 95% gacha bo\'lishi kerak!' }, 400);
+      if (!Number.isInteger(percent) || percent < 10 || percent > 95) return c.json({ error: 'Chegirma 10% dan 95% gacha bo\'lishi kerak!' }, 400);
+      const game = await c.env.DB.prepare('SELECT id, title, discount FROM games WHERE id = ?').bind(gameId).first();
+      if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
       await c.env.DB.prepare('UPDATE games SET discount = ? WHERE id = ?').bind(percent, gameId).run();
+      if (percent > Number(game.discount || 0)) {
+        try {
+          await notifyWishlistDiscount(c.env, { id: gameId, title: game.title, discount: percent });
+        } catch (error) {
+          console.error(`[wishlist-discount] Could not process notifications for game ${gameId}:`, error);
+        }
+      }
       response = `Chegirma qo'llanildi.`;
     } else if (action === 'newname' || action === 'newuser') {
       const newName = parts[1];

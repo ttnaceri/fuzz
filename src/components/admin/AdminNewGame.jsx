@@ -5,7 +5,7 @@ import useToast from '../hooks/useToast.js';
 import ImageUploader from '../common/ImageUploader.jsx';
 
 export default function AdminNewGame() {
-  const [form, setForm] = useState({ title: '', price: '', genre: '', image: '', game_url: '', company_id: '' });
+  const [form, setForm] = useState({ title: '', price: '', genre: '', image: '', game_url: '', company_id: '', release_date: '' });
   const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(false);
   const { success, error: toastError } = useToast();
@@ -62,6 +62,11 @@ export default function AdminNewGame() {
             <option value="">Kompaniyani tanlang</option>
             {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+        </div>
+
+        <div style={{ marginBottom: '1rem' }}>
+          <label style={{ display: 'block', color: '#b9a6a2', marginBottom: '0.5rem' }}>Chiqarilgan sana</label>
+          <input type="date" value={form.release_date} onChange={e => setForm({ ...form, release_date: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
         </div>
 
         <div style={{ marginBottom: '1rem' }}>

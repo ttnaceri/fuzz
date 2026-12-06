@@ -241,9 +241,10 @@ export default function GameDetailsPage() {
           </div>
 
           <div className="game-details__meta">
-            <div><span>{t('game.developer')}</span><strong>{game.developer || '—'}</strong></div>
-            <div><span>{t('game.publisher')}</span><strong>{game.publisher || '—'}</strong></div>
-            <div><span>{t('game.releaseDate')}</span><strong>{formatDate(game.releaseDate)}</strong></div>
+            {game.developer && <div><span>{t('game.developer')}</span><strong>{game.developer}</strong></div>}
+            {game.publisher && <div><span>{t('game.publisher')}</span><strong>{game.publisher}</strong></div>}
+            <div><span>{t('game.company')}</span><strong>{game.company_name || '—'}</strong></div>
+            <div><span>{t('game.releaseDate')}</span><strong>{formatDate(game.release_date || game.releaseDate)}</strong></div>
             <div><span>{t('game.genre')}</span><strong>{game.genre || '—'}</strong></div>
           </div>
         </aside>

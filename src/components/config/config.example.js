@@ -3,7 +3,7 @@
 
 export const config = {
   appName: 'Fuzz',
-  appVersion: '0.3.13',
+  appVersion: '0.3.14',
 
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL || 'https://my-backend.updbackend.workers.dev/fuzz',
   apiPrefix: '',

@@ -26,6 +26,7 @@ export default function AdminLayout() {
     { to: '/admin/new-company', labelKey: 'admin.addCompany', icon: 'fa-plus-square' },
     { to: '/admin/events', labelKey: 'admin.events', icon: 'fa-calendar' },
     { to: '/admin/bundles', labelKey: 'admin.bundles', icon: 'fa-box-open' },
+    { to: '/admin/promocodes', labelKey: 'admin.promocodes', icon: 'fa-ticket' },
     { to: '/admin/platform', labelKey: 'admin.platformFinance', icon: 'fa-chart-line' },
     { to: '/admin/rate', labelKey: 'admin.rates', icon: 'fa-money-bill-transfer' },
     { to: '/admin/stars-rate', labelKey: 'admin.starsRate', icon: 'fa-star' },

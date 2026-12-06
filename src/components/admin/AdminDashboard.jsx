@@ -95,6 +95,9 @@ export default function AdminDashboard() {
             <Link to="/admin/bundles" style={{ color: '#43b581', textDecoration: 'none' }}>
               {t('admin.manageBundles') || "Bundle'larni boshqarish"} →
             </Link>
+            <Link to="/admin/promocodes" style={{ color: '#43b581', textDecoration: 'none' }}>
+              {t('admin.promocodes') || 'Promokodlarni boshqarish'} →
+            </Link>
           </div>
         </div>
       </div>

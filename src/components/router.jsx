@@ -18,6 +18,7 @@ import LibraryPage from './pages/LibraryPage.jsx';
 import DownloadsPage from './pages/DownloadsPage.jsx';
 import WishlistPage from './pages/WishlistPage.jsx';
 import CartPage from './pages/CartPage.jsx';
+import PromocodePage from './pages/PromocodePage.jsx';
 import PurchasesPage from './pages/PurchasesPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
 import AccountPage from './pages/AccountPage.jsx';
@@ -87,6 +88,7 @@ import AdminUserLogs from './admin/AdminUserLogs.jsx';
 import AdminRoles from './admin/AdminRoles.jsx';
 import AdminPermissions from './admin/AdminPermissions.jsx';
 import AdminNewGame from './admin/AdminNewGame.jsx';
+import AdminPromocodes from './admin/AdminPromocodes.jsx';
 import AdminAllGames from './admin/AdminAllGames.jsx';
 import AdminBundles from './admin/AdminBundles.jsx';
 import AdminNewBundle from './admin/AdminNewBundle.jsx';
@@ -146,6 +148,7 @@ export const router = createBrowserRouter([
       { path: 'downloads', element: <ProtectedRoute><DownloadsPage /></ProtectedRoute> },
       { path: 'wishlist', element: <ProtectedRoute><WishlistPage /></ProtectedRoute> },
       { path: 'cart', element: <CartPage /> },
+      { path: 'promocodes', element: <ProtectedRoute><PromocodePage /></ProtectedRoute> },
       { path: 'purchases', element: <ProtectedRoute><PurchasesPage /></ProtectedRoute> },
       { path: 'profile', element: <ProtectedRoute><ProfilePage /></ProtectedRoute> },
       { path: 'account', element: <ProtectedRoute><AccountPage /></ProtectedRoute> },
@@ -221,6 +224,7 @@ export const router = createBrowserRouter([
       { path: 'permissions', element: <AdminPermissions /> },
       { path: 'new-game', element: <AdminNewGame /> },
       { path: 'all-games', element: <AdminAllGames /> },
+      { path: 'promocodes', element: <AdminPromocodes /> },
       { path: 'bundles', element: <AdminBundles /> },
       { path: 'new-bundle', element: <AdminNewBundle /> },
       { path: 'events', element: <AdminEvents /> },

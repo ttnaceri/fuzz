@@ -10,6 +10,8 @@ import { hashPassword, verifyPassword, randomPasswordHash } from './utils/passwo
 import { getAuthUser, requireAuth, requireAdmin } from './middleware/auth.js';
 import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
+import integrationApp from './integrationIndex.js';
+import { deleteExpiredPromoCodes } from './utils/promoCodes.js';
 
 const app = new Hono();
 
@@ -829,6 +831,7 @@ app.route('/fuzz/api', userApp);
 app.route('/fuzz/api', adminApp);
 app.route('/fuzz/api', registerAuth);
 app.route('/fuzz/api', resetAuth);
+app.route('/fuzz/api/v1', integrationApp);
 
 // ==========================================
 // PAYMENT REQUEST (KARTA ORQALI TO'LOV)
@@ -852,4 +855,14 @@ userApp.post('/payment-request', async (c) => {
   }
 });
 
-export default app;
+export default {
+  fetch: (request, env, ctx) => app.fetch(request, env, ctx),
+  async scheduled(_event, env) {
+    try {
+      await deleteExpiredPromoCodes(env.DB);
+    } catch (error) {
+      console.error('[promo-expiry] Failed to delete expired promo codes:', error);
+      throw error;
+    }
+  },
+};

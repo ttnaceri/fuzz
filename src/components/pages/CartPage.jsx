@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/useCart.js';
 import useAuth from '../hooks/useAuth.js';
@@ -6,15 +6,28 @@ import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { api } from '../services/api.js';
 import { formatPrice } from '../utils/formatters.js';
+import { PENDING_PROMO_CODE_KEY } from '../utils/promoCodeStorage.js';
 
 export default function CartPage() {
-  const { items, removeItem, clear, subtotal } = useCart();
+  const { items, removeItem, clear } = useCart();
   const { user } = useAuth();
   const { success, error: toastError } = useToast();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [bundleGamesMap, setBundleGamesMap] = useState({});
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoError, setPromoError] = useState('');
+  const [promoLoading, setPromoLoading] = useState(false);
+  const pendingPromoProcessed = useRef(false);
+  const gameItems = items.filter((item) => !item.isBundle);
+  const hasBundleItems = gameItems.length !== items.length;
+  const gameSubtotal = gameItems.reduce((sum, item) => sum + (Number(item.finalPrice ?? item.price) || 0), 0);
+  const promoDiscount = appliedPromo
+    ? Math.round(gameSubtotal * appliedPromo.discountPercent) / 100
+    : 0;
+  const checkoutTotal = Math.max(0, Math.round((gameSubtotal - promoDiscount) * 100) / 100);
 
   useEffect(() => {
     const loadBundleGames = async () => {
@@ -39,14 +52,17 @@ export default function CartPage() {
       return;
     }
     if (items.length === 0) return;
+    if (hasBundleItems) {
+      toastError(t('cart.bundleCheckoutUnsupported'));
+      return;
+    }
 
     setLoading(true);
     try {
-      for (const item of items) {
-        if (!item.isBundle) {
-          await api.post('/api/store/buy', { gameId: item.id });
-        }
-      }
+      await api.post('/api/store/checkout', {
+        gameIds: gameItems.map((item) => item.id),
+        promoCode: appliedPromo?.code,
+      });
       success(t('cart.checkoutSuccess'));
       clear();
       navigate('/library');
@@ -55,6 +71,51 @@ export default function CartPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const applyPromoCode = async (code) => {
+    if (!user) {
+      toastError(t('wallet.loginRequired'));
+      navigate('/login');
+      return;
+    }
+    if (!code.trim()) return;
+
+    setPromoLoading(true);
+    setPromoError('');
+    try {
+      const result = await api.post('/api/promocodes/validate', { code });
+      setAppliedPromo({
+        code: result.code,
+        discountPercent: Number(result.discount_percent),
+      });
+      setPromoInput(result.code);
+      sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err.message || t('common.error'));
+    } finally {
+      setPromoLoading(false);
+    }
+  };
+
+  const handleApplyPromo = () => applyPromoCode(promoInput);
+
+  useEffect(() => {
+    if (pendingPromoProcessed.current) return;
+    pendingPromoProcessed.current = true;
+    const pendingCode = sessionStorage.getItem(PENDING_PROMO_CODE_KEY);
+    if (pendingCode && gameItems.length > 0) {
+      setPromoInput(pendingCode);
+      applyPromoCode(pendingCode);
+    }
+  }, []);
+
+  const handleRemovePromo = () => {
+    setAppliedPromo(null);
+    setPromoInput('');
+    setPromoError('');
+    sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
   };
 
   if (items.length === 0) {
@@ -145,17 +206,50 @@ export default function CartPage() {
           );
         })}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', marginTop: '1rem' }}>
-          <div style={{ color: '#f5eeee', fontSize: '1.2rem' }}>
-            <strong>{t('cart.total')}:</strong> <span style={{ color: '#43b581' }}>{formatPrice(subtotal)}</span>
+        <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '1rem' }}>
+            <label style={{ flex: '1 1 220px', color: '#b9a6a2' }}>
+              <span style={{ display: 'block', marginBottom: '0.4rem' }}>{t('cart.promoCode')}</span>
+              <input
+                type="text"
+                value={promoInput}
+                onChange={(event) => {
+                  setPromoInput(event.target.value.toUpperCase());
+                  setAppliedPromo(null);
+                  setPromoError('');
+                }}
+                maxLength={32}
+                autoComplete="off"
+                style={{ width: '100%', padding: '0.7rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px', boxSizing: 'border-box' }}
+              />
+            </label>
+            {appliedPromo ? (
+              <button onClick={handleRemovePromo} type="button" className="btn btn-secondary">
+                {t('cart.removePromo')}
+              </button>
+            ) : (
+              <button onClick={handleApplyPromo} type="button" className="btn btn-secondary" disabled={promoLoading || !promoInput.trim()}>
+                {promoLoading ? t('common.loading') : t('cart.applyPromo')}
+              </button>
+            )}
           </div>
-          <button
-            onClick={handleCheckout}
-            disabled={loading}
-            style={{ backgroundColor: '#8a1200', color: '#fff', padding: '0.8rem 2rem', border: 'none', borderRadius: '4px', cursor: loading ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '1rem' }}
-          >
-            {loading ? t('common.loading') : t('cart.checkout')}
-          </button>
+          {appliedPromo && <p style={{ color: '#43b581', margin: '0 0 0.75rem' }}>{t('cart.promoApplied')}: {appliedPromo.code} (-{appliedPromo.discountPercent}%)</p>}
+          {promoError && <p role="alert" style={{ color: '#ed5555', margin: '0 0 0.75rem' }}>{promoError}</p>}
+          {hasBundleItems && <p style={{ color: '#f0b44d', margin: '0 0 0.75rem' }}>{t('cart.bundleCheckoutUnsupported')}</p>}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ color: '#f5eeee', fontSize: '1rem' }}>
+              <div>{t('cart.gameSubtotal')}: <span>{formatPrice(gameSubtotal)}</span></div>
+              {appliedPromo && <div style={{ color: '#43b581' }}>{t('cart.promoDiscount')}: -{formatPrice(promoDiscount)}</div>}
+              <strong style={{ display: 'block', marginTop: '0.25rem', fontSize: '1.2rem' }}>{t('cart.total')}: <span style={{ color: '#43b581' }}>{formatPrice(checkoutTotal)}</span></strong>
+            </div>
+            <button
+              onClick={handleCheckout}
+              disabled={loading || hasBundleItems}
+              style={{ backgroundColor: '#8a1200', color: '#fff', padding: '0.8rem 2rem', border: 'none', borderRadius: '4px', cursor: loading || hasBundleItems ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '1rem', opacity: hasBundleItems ? 0.6 : 1 }}
+            >
+              {loading ? t('common.loading') : t('cart.checkout')}
+            </button>
+          </div>
         </div>
       </div>
     </div>

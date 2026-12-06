@@ -39,6 +39,7 @@ export default function BottomNav() {
   // Yangilangan menyu ro'yxati
   const menuItems = [
     { name: t('nav.store'), icon: 'fa-gamepad', path: '/store' },
+    { name: t('nav.promocodes'), icon: 'fa-ticket', path: '/promocodes' },
     { name: t('nav.news'), icon: 'fa-newspaper', action: handleNewsClick },
     { name: t('settings.title'), icon: 'fa-gear', path: '/settings' },
     { name: t('nav.library'), icon: 'fa-book', path: '/library' },

@@ -1,10 +1,13 @@
 import { Hono } from 'hono';
 import { getAuthUser, requireAuth, requireSelfOrAdmin, isAdminRole } from './middleware/auth.js';
+import { checkoutGames, CheckoutError } from './utils/gameCheckout.js';
+import { ensurePromoCodeTables, normalizePromoCode } from './utils/promoCodes.js';
 
 const userApp = new Hono();
 
 userApp.use('/users/:userId/*', requireSelfOrAdmin('userId'));
 userApp.use('/store/*', requireAuth);
+userApp.use('/promocodes/*', requireAuth);
 userApp.use('/wishlist', requireAuth);
 userApp.use('/wishlist/*', requireAuth);
 userApp.use('/games/track-time', requireAuth);
@@ -199,25 +202,56 @@ userApp.delete('/users/:userId/danger', async (c) => {
 userApp.post('/store/buy', async (c) => {
   try {
     const me = await getAuthUser(c);
-    const { gameId } = await c.req.json();
+    const { gameId, promoCode } = await c.req.json();
     if (!gameId) return c.json({ error: 'Ma\'lumot yetarli emas' }, 400);
-    const game = await c.env.DB.prepare('SELECT * FROM games WHERE id = ?').bind(gameId).first();
-    if (!game) return c.json({ error: 'Ma\'lumot topilmadi' }, 404);
-    const owned = await c.env.DB.prepare('SELECT * FROM user_library WHERE user_id = ? AND game_id = ?').bind(me.id, gameId).first();
-    if (owned) return c.json({ error: 'Sotib olingan!' }, 400);
+    const purchase = await checkoutGames(c.env.DB, me.id, [gameId], promoCode);
+    return c.json({ message: 'Sotib olindi!', ...purchase });
+  } catch (err) {
+    if (err instanceof CheckoutError) return c.json({ error: err.message }, err.status);
+    console.error('[store-buy] Failed to purchase game:', err);
+    return c.json({ error: 'Xaridni yakunlab bo‘lmadi' }, 500);
+  }
+});
 
-    let finalPrice = Number(game.price) || 0;
-    if (game.discount > 0) finalPrice = finalPrice - (finalPrice * (game.discount / 100));
-    finalPrice = Math.max(0, Math.round(finalPrice * 100) / 100);
+userApp.post('/store/checkout', async (c) => {
+  try {
+    const me = await getAuthUser(c);
+    const { gameIds, promoCode } = await c.req.json();
+    const purchase = await checkoutGames(c.env.DB, me.id, gameIds, promoCode);
+    return c.json({ message: 'Savat muvaffaqiyatli xarid qilindi!', ...purchase });
+  } catch (err) {
+    if (err instanceof CheckoutError) return c.json({ error: err.message }, err.status);
+    console.error('[store-checkout] Failed to checkout cart:', err);
+    return c.json({ error: 'Xaridni yakunlab bo‘lmadi' }, 500);
+  }
+});
 
-    const res = await c.env.DB.prepare('UPDATE users SET balance = ROUND(balance - ?, 2) WHERE id = ? AND balance >= ?')
-      .bind(finalPrice, me.id, finalPrice).run();
-    if (!res.meta?.changes) return c.json({ error: 'Balans yetarli emas!' }, 400);
+userApp.post('/promocodes/validate', async (c) => {
+  try {
+    const me = await getAuthUser(c);
+    const { code: rawCode } = await c.req.json();
+    const code = normalizePromoCode(rawCode);
+    if (!code) return c.json({ error: 'Promokod kiriting' }, 400);
 
-    await c.env.DB.prepare('INSERT INTO user_library (id, user_id, game_id) VALUES (?, ?, ?)').bind(crypto.randomUUID(), me.id, gameId).run();
-    const fresh = await c.env.DB.prepare('SELECT balance FROM users WHERE id = ?').bind(me.id).first();
-    return c.json({ message: 'Sotib olindi!', newBalance: fresh?.balance ?? 0 });
-  } catch (err) { return c.json({ error: 'Xato' }, 500); }
+    await ensurePromoCodeTables(c.env.DB);
+    const promo = await c.env.DB.prepare(`
+      SELECT id, code, discount_percent, expires_at
+      FROM promo_codes
+      WHERE code = ? AND datetime(expires_at) > CURRENT_TIMESTAMP
+    `).bind(code).first();
+    if (!promo) return c.json({ error: 'Promokod noto‘g‘ri yoki muddati tugagan' }, 404);
+
+    const redemption = await c.env.DB.prepare(`
+      SELECT id FROM promo_code_redemptions
+      WHERE promo_code_id = ? AND user_id = ?
+    `).bind(promo.id, me.id).first();
+    if (redemption) return c.json({ error: 'Bu promokoddan avval foydalangansiz' }, 409);
+
+    return c.json({ valid: true, code: promo.code, discount_percent: promo.discount_percent });
+  } catch (err) {
+    console.error('[promocode-validate] Failed to validate code:', err);
+    return c.json({ error: 'Promokodni tekshirib bo‘lmadi' }, 500);
+  }
 });
 
 // WISHLIST API'LARI

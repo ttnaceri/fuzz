@@ -49,6 +49,7 @@ export default function Navigation() {
           <NavLink to="/store">{t('store.title')}</NavLink>
           <NavLink to="/new-releases">{t('home.newReleases')}</NavLink>
           <NavLink to="/top-sellers">{t('home.topSellers')}</NavLink>
+          <NavLink to="/promocodes">{t('nav.promocodes')}</NavLink>
         </div>
       </div>
 

@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { deleteGame } from './utils/deleteGame.js';
 import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
+import { API_KEY_SCOPES, ensureApiKeyTable, hashApiKey, parseApiKeyScopes } from './utils/apiKeys.js';
+import { deleteExpiredPromoCodes, ensurePromoCodeTables, normalizePromoCode } from './utils/promoCodes.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -286,31 +288,134 @@ adminApp.delete('/admin/events/:id', async (c) => {
 });
 
 // ==========================================
+// PROMO CODES
+// ==========================================
+adminApp.get('/admin/promocodes', async (c) => {
+  try {
+    await deleteExpiredPromoCodes(c.env.DB);
+    const promocodes = await c.env.DB.prepare(`
+      SELECT p.id, p.code, p.discount_percent, p.expires_at, p.created_at,
+        COUNT(r.id) AS redemption_count
+      FROM promo_codes p
+      LEFT JOIN promo_code_redemptions r ON r.promo_code_id = p.id
+      GROUP BY p.id
+      ORDER BY p.created_at DESC
+    `).all();
+    return c.json({ promocodes: promocodes.results || [] });
+  } catch (err) {
+    console.error('[admin-promocodes] Failed to list promo codes:', err);
+    return c.json({ error: 'Promokodlarni yuklashda xatolik' }, 500);
+  }
+});
+
+adminApp.post('/admin/promocodes', async (c) => {
+  try {
+    await ensurePromoCodeTables(c.env.DB);
+    const { code: rawCode, discount_percent, expires_at } = await c.req.json();
+    const code = normalizePromoCode(rawCode);
+    const discount = Number(discount_percent);
+    const expiresAt = new Date(expires_at);
+
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code)) {
+      return c.json({ error: 'Kod 3–32 ta harf, raqam, tire yoki pastki chiziqdan iborat bo‘lsin' }, 400);
+    }
+    if (!Number.isInteger(discount) || discount < 1 || discount > 100) {
+      return c.json({ error: 'Chegirma 1% dan 100% gacha bo‘lishi kerak' }, 400);
+    }
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+      return c.json({ error: 'Tugash sanasi kelajakda bo‘lishi kerak' }, 400);
+    }
+
+    const existing = await c.env.DB.prepare('SELECT id FROM promo_codes WHERE code = ?').bind(code).first();
+    if (existing) return c.json({ error: 'Bu promokod allaqachon mavjud' }, 409);
+
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare(`
+      INSERT INTO promo_codes (id, code, discount_percent, expires_at)
+      VALUES (?, ?, ?, ?)
+    `).bind(id, code, discount, expiresAt.toISOString()).run();
+    return c.json({ success: true, id }, 201);
+  } catch (err) {
+    console.error('[admin-promocodes] Failed to create promo code:', err);
+    return c.json({ error: 'Promokod yaratishda xatolik' }, 500);
+  }
+});
+
+adminApp.delete('/admin/promocodes/:id', async (c) => {
+  try {
+    await ensurePromoCodeTables(c.env.DB);
+    await c.env.DB.prepare('DELETE FROM promo_codes WHERE id = ?').bind(c.req.param('id')).run();
+    return c.json({ success: true });
+  } catch (err) {
+    console.error('[admin-promocodes] Failed to delete promo code:', err);
+    return c.json({ error: 'Promokodni o‘chirishda xatolik' }, 500);
+  }
+});
+
+// ==========================================
 // API KEYS
 // ==========================================
 adminApp.get('/admin/api-keys', async (c) => {
   try {
-    const keys = await c.env.DB.prepare('SELECT * FROM api_keys').all();
-    return c.json({ keys: keys.results || [] });
-  } catch (err) { return c.json({ keys: [] }); }
+    await ensureApiKeyTable(c.env.DB);
+    const keys = await c.env.DB.prepare(`
+      SELECT id, key_value, key_prefix, description, permissions, expires_at, created_at
+      FROM api_keys
+      ORDER BY created_at DESC
+    `).all();
+    return c.json({
+      keys: (keys.results || []).map((key) => ({
+        id: key.id,
+        key_prefix: key.key_prefix || (key.key_value.startsWith('fz_live_') ? key.key_value.slice(0, 14) : 'legacy'),
+        description: key.description || '',
+        permissions: parseApiKeyScopes(key.permissions),
+        expires_at: key.expires_at,
+        created_at: key.created_at,
+      })),
+    });
+  } catch (err) {
+    console.error('[admin-api-keys] Failed to list keys:', err);
+    return c.json({ error: 'API kalitlarni yuklashda xatolik' }, 500);
+  }
 });
 
 adminApp.post('/admin/api-keys', async (c) => {
   try {
+    await ensureApiKeyTable(c.env.DB);
     const { description, permissions, expires_at } = await c.req.json();
+    const scopes = Array.isArray(permissions)
+      ? [...new Set(permissions.filter((scope) => API_KEY_SCOPES.includes(scope)))]
+      : [];
+    const expiresAt = new Date(expires_at);
+    if (!description?.trim()) return c.json({ error: 'Tavsifni kiriting' }, 400);
+    if (!scopes.length) return c.json({ error: 'Kamida bitta ruxsatni tanlang' }, 400);
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+      return c.json({ error: 'API kalitning tugash sanasi kelajakda bo‘lishi kerak' }, 400);
+    }
+
     const id = crypto.randomUUID();
     const keyValue = 'fz_live_' + crypto.randomUUID().replace(/-/g, '');
-    await c.env.DB.prepare('INSERT INTO api_keys (id, key_value, description, permissions, expires_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, keyValue, description || '', permissions || '', expires_at || null).run();
+    const keyHash = await hashApiKey(keyValue);
+    await c.env.DB.prepare(`
+      INSERT INTO api_keys (id, key_value, key_prefix, description, permissions, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).bind(id, keyHash, keyValue.slice(0, 14), description.trim(), JSON.stringify(scopes), expiresAt.toISOString()).run();
     return c.json({ message: "API Key yaratildi!", key: keyValue }, 201);
-  } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
+  } catch (err) {
+    console.error('[admin-api-keys] Failed to create key:', err);
+    return c.json({ error: 'API kalit yaratishda xatolik' }, 500);
+  }
 });
 
 adminApp.delete('/admin/api-keys/:id', async (c) => {
   try {
+    await ensureApiKeyTable(c.env.DB);
     await c.env.DB.prepare('DELETE FROM api_keys WHERE id = ?').bind(c.req.param('id')).run();
     return c.json({ success: true });
-  } catch (err) { return c.json({ error: 'Xato' }, 500); }
+  } catch (err) {
+    console.error('[admin-api-keys] Failed to revoke key:', err);
+    return c.json({ error: 'API kalitni bekor qilishda xatolik' }, 500);
+  }
 });
 
 // ==========================================

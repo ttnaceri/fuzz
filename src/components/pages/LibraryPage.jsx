@@ -1,53 +1,198 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
+
+function getGameGenres(game) {
+  const values = Array.isArray(game.genres)
+    ? game.genres
+    : typeof game.genre === 'string'
+      ? game.genre.split(',')
+      : [];
+
+  return values.map((genre) => String(genre).trim()).filter(Boolean);
+}
+
+function isGameUnavailable(game) {
+  return game.available === false
+    || game.available === 0
+    || game.available === '0'
+    || game.availability === 'unavailable';
+}
 
 export default function LibraryPage() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [search, setSearch] = useState('');
+  const [selectedGenre, setSelectedGenre] = useState('');
+  const [availability, setAvailability] = useState('all');
 
   useEffect(() => {
-    if (!user) { setLoading(false); return; }
+    if (!user) {
+      setLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setLoading(true);
+    setLoadError(false);
 
     api.get(`/api/users/${user.id}/library`)
-      .then(data => { setGames(data.games || []); setLoading(false); })
-      .catch(() => setLoading(false));
-  }, [user]);
+      .then((data) => {
+        if (active) setGames(Array.isArray(data?.games) ? data.games : []);
+      })
+      .catch(() => {
+        if (active) setLoadError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
-  if (loading) return <div style={{ color: '#fff', padding: '2rem' }}>{t('common.loading')}</div>;
+    return () => {
+      active = false;
+    };
+  }, [user, reloadKey]);
+
+  const genres = useMemo(
+    () => [...new Set(games.flatMap(getGameGenres))].sort((a, b) => a.localeCompare(b)),
+    [games]
+  );
+
+  const filteredGames = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+
+    return games.filter((game) => {
+      const gameGenres = getGameGenres(game);
+      const matchesSearch = !query
+        || String(game.title || '').toLocaleLowerCase().includes(query)
+        || gameGenres.some((genre) => genre.toLocaleLowerCase().includes(query));
+      const matchesGenre = !selectedGenre || gameGenres.includes(selectedGenre);
+      const unavailable = isGameUnavailable(game);
+      const matchesAvailability = availability === 'all'
+        || (availability === 'available' && !unavailable)
+        || (availability === 'unavailable' && unavailable);
+
+      return matchesSearch && matchesGenre && matchesAvailability;
+    });
+  }, [games, search, selectedGenre, availability]);
+
+  if (loading) {
+    return <div className="library-page library-page__message">{t('common.loading')}</div>;
+  }
+
+  if (loadError) {
+    return (
+      <div className="library-page library-page__message" role="alert">
+        <p>{t('library.loadError')}</p>
+        <button className="btn btn-primary" type="button" onClick={() => setReloadKey((key) => key + 1)}>
+          {t('common.retry')}
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <div className="page" style={{ padding: '2rem' }}>
-      <h1 className="page-title" style={{ color: '#f5eeee' }}>{t('library.title')}</h1>
+    <div className="page library-page">
+      <h1 className="page-title">{t('library.title')}</h1>
 
       {games.length === 0 ? (
-        <div style={{ textAlign: 'center', marginTop: '3rem' }}>
-          <i className="fa-solid fa-box-open" style={{ fontSize: '3rem', color: '#48201a', marginBottom: '1rem' }}></i>
-          <h3 style={{ color: '#f5eeee' }}>{t('library.empty')}</h3>
-          <p style={{ color: '#b9a6a2', marginBottom: '1rem' }}>{t('library.emptySub')}</p>
+        <div className="library-empty">
+          <i className="fa-solid fa-box-open" aria-hidden="true" />
+          <h3>{t('library.empty')}</h3>
+          <p>{t('library.emptySub')}</p>
           <Link to="/store" className="btn btn-primary mt-2">{t('nav.store')}</Link>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
-          {games.map(game => (
-            <div key={game.id} style={{ backgroundColor: '#241411', borderRadius: '8px', border: '1px solid #48201a', overflow: 'hidden' }}>
-              {game.image && <img src={game.image} alt={game.title} style={{ width: '100%', height: '150px', objectFit: 'cover' }} />}
-              <div style={{ padding: '1rem' }}>
-                <h3 style={{ color: '#f5eeee', margin: '0 0 1rem 0' }}>{game.title}</h3>
-                <Link
-                  to={`/game/${game.id}/play`}
-                  style={{ display: 'block', textAlign: 'center', backgroundColor: '#8a1200', color: '#fff', padding: '0.5rem', borderRadius: '4px', textDecoration: 'none', fontWeight: 'bold' }}
-                >
-                  <i className="fa-solid fa-play"></i> {t('library.play')}
-                </Link>
+        <>
+          <div className="library__controls">
+            <label className="library__field library__search">
+              <span>{t('library.search')}</span>
+              <div className="library__input-wrap">
+                <i className="fa-solid fa-magnifying-glass" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder={t('library.searchPlaceholder')}
+                />
               </div>
+            </label>
+
+            <label className="library__field">
+              <span>{t('library.genreFilter')}</span>
+              <select value={selectedGenre} onChange={(event) => setSelectedGenre(event.target.value)}>
+                <option value="">{t('library.allGenres')}</option>
+                {genres.map((genre) => <option key={genre} value={genre}>{genre}</option>)}
+              </select>
+            </label>
+
+            <label className="library__field">
+              <span>{t('library.availabilityFilter')}</span>
+              <select value={availability} onChange={(event) => setAvailability(event.target.value)}>
+                <option value="all">{t('library.allGames')}</option>
+                <option value="available">{t('library.available')}</option>
+                <option value="unavailable">{t('library.unavailable')}</option>
+              </select>
+            </label>
+          </div>
+
+          <p className="library__results" aria-live="polite">
+            {t('library.results')}: {filteredGames.length} / {games.length}
+          </p>
+
+          {filteredGames.length === 0 ? (
+            <div className="library-empty library-empty--filtered">
+              <i className="fa-solid fa-magnifying-glass" aria-hidden="true" />
+              <h3>{t('library.noResults')}</h3>
+              <button
+                className="btn btn-secondary"
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setSelectedGenre('');
+                  setAvailability('all');
+                }}
+              >
+                {t('library.clearFilters')}
+              </button>
             </div>
-          ))}
-        </div>
+          ) : (
+            <div className="library-grid">
+              {filteredGames.map((game) => (
+                <article className="library-card" key={game.id}>
+                  {game.image ? (
+                    <img className="library-card__image" src={game.image} alt={game.title} loading="lazy" />
+                  ) : (
+                    <div className="library-card__placeholder" aria-hidden="true">
+                      <i className="fa-solid fa-gamepad" />
+                    </div>
+                  )}
+                  <div className="library-card__body">
+                    <div className="library-card__heading">
+                      <h2 title={game.title}>{game.title}</h2>
+                      <span className={`library-card__status${isGameUnavailable(game) ? ' is-unavailable' : ''}`}>
+                        <i className={`fa-solid ${isGameUnavailable(game) ? 'fa-circle-exclamation' : 'fa-circle-check'}`} aria-hidden="true" />
+                        {isGameUnavailable(game) ? t('library.unavailable') : t('library.available')}
+                      </span>
+                    </div>
+                    {getGameGenres(game).length > 0 && (
+                      <p className="library-card__genre">{getGameGenres(game).join(' · ')}</p>
+                    )}
+                    <Link to={`/game/${game.id}/play`} className="library-card__play">
+                      <i className="fa-solid fa-play" aria-hidden="true" />
+                      {t('library.play')}
+                    </Link>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

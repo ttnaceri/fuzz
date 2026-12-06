@@ -239,6 +239,9 @@ userApp.post('/promocodes/validate', async (c) => {
       discount_scope: state.promo.discount_scope,
       game_id: state.promo.game_id,
       game_title: state.promo.game_title,
+      expires_at: state.promo.has_date_expiry ? state.promo.expires_at : null,
+      max_redemptions: state.promo.max_redemptions == null ? null : Number(state.promo.max_redemptions),
+      redemption_count: Number(state.promo.redemption_count),
       wallet_redeemed: state.walletRedeemed,
       discount_available: state.discountAvailable,
     });
@@ -264,6 +267,9 @@ userApp.post('/promocodes/redeem', async (c) => {
       discount_scope: state.promo.discount_scope,
       game_id: state.promo.game_id,
       game_title: state.promo.game_title,
+      expires_at: state.promo.has_date_expiry ? state.promo.expires_at : null,
+      max_redemptions: state.promo.max_redemptions == null ? null : Number(state.promo.max_redemptions),
+      redemption_count: Number(state.promo.redemption_count),
       wallet_redeemed: state.walletRedeemed,
       discount_available: state.discountAvailable,
     });

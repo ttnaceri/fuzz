@@ -1,5 +1,6 @@
 const LEGACY_PROMO_TABLES = ['promo_codes', 'promo_code_redemptions'];
 const PROMO_SCHEMA_MIGRATION = 'promo_rewards_v2';
+export const NO_DATE_PROMO_EXPIRY = '9999-12-31T23:59:59.999Z';
 
 export class PromoCodeError extends Error {
   constructor(message, status = 400) {
@@ -20,12 +21,29 @@ export async function ensurePromoCodeTables(db) {
         CHECK (discount_scope IN ('all_games', 'specific_game')),
       game_id TEXT,
       expires_at DATETIME NOT NULL,
+      has_date_expiry INTEGER NOT NULL DEFAULT 1 CHECK (has_date_expiry IN (0, 1)),
+      max_redemptions INTEGER CHECK (max_redemptions IS NULL OR max_redemptions > 0),
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       CHECK (discount_percent IS NULL OR discount_percent BETWEEN 1 AND 100),
       CHECK (discount_percent IS NOT NULL OR credit_amount > 0),
       CHECK (discount_percent IS NULL OR discount_scope = 'all_games' OR game_id IS NOT NULL)
     )
   `).run();
+
+  const promoColumns = await db.prepare('PRAGMA table_info(promo_codes_v2)').all();
+  const columnNames = new Set((promoColumns.results || []).map((column) => column.name));
+  if (!columnNames.has('has_date_expiry')) {
+    await db.prepare(`
+      ALTER TABLE promo_codes_v2
+      ADD COLUMN has_date_expiry INTEGER NOT NULL DEFAULT 1 CHECK (has_date_expiry IN (0, 1))
+    `).run();
+  }
+  if (!columnNames.has('max_redemptions')) {
+    await db.prepare(`
+      ALTER TABLE promo_codes_v2
+      ADD COLUMN max_redemptions INTEGER CHECK (max_redemptions IS NULL OR max_redemptions > 0)
+    `).run();
+  }
 
   await db.prepare(`
     CREATE TABLE IF NOT EXISTS promo_code_redemptions_v2 (
@@ -89,7 +107,21 @@ export async function ensurePromoCodeTables(db) {
 export async function deleteExpiredPromoCodes(db) {
   await ensurePromoCodeTables(db);
   const result = await db.prepare(`
-    DELETE FROM promo_codes_v2 WHERE datetime(expires_at) <= CURRENT_TIMESTAMP
+    DELETE FROM promo_codes_v2
+    WHERE (has_date_expiry = 1 AND datetime(expires_at) <= CURRENT_TIMESTAMP)
+      OR (
+        max_redemptions IS NOT NULL
+        AND (
+          SELECT COUNT(*) FROM promo_code_redemptions_v2 r
+          WHERE r.promo_code_id = promo_codes_v2.id
+        ) >= max_redemptions
+        AND NOT EXISTS (
+          SELECT 1 FROM promo_code_redemptions_v2 r
+          WHERE r.promo_code_id = promo_codes_v2.id
+            AND r.wallet_credited_at IS NOT NULL
+            AND r.discount_redeemed_at IS NULL
+        )
+      )
   `).run();
   const tables = await db.prepare(`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?
@@ -111,10 +143,15 @@ export async function validatePromoCode(db, userId, rawCode, { allowRedeemedWall
   await ensurePromoCodeTables(db);
   const promo = await db.prepare(`
     SELECT p.id, p.code, p.discount_percent, p.credit_amount, p.discount_scope, p.game_id,
-      g.title AS game_title, p.expires_at
+      g.title AS game_title, p.expires_at, p.has_date_expiry, p.max_redemptions,
+      (
+        SELECT COUNT(*) FROM promo_code_redemptions_v2 r
+        WHERE r.promo_code_id = p.id
+      ) AS redemption_count
     FROM promo_codes_v2 p
     LEFT JOIN games g ON g.id = p.game_id
-    WHERE p.code = ? AND datetime(p.expires_at) > CURRENT_TIMESTAMP
+    WHERE p.code = ?
+      AND (p.has_date_expiry = 0 OR datetime(p.expires_at) > CURRENT_TIMESTAMP)
   `).bind(code).first();
   if (!promo) throw new PromoCodeError('Promokod noto‘g‘ri yoki muddati tugagan', 404);
 
@@ -123,6 +160,13 @@ export async function validatePromoCode(db, userId, rawCode, { allowRedeemedWall
     FROM promo_code_redemptions_v2
     WHERE promo_code_id = ? AND user_id = ?
   `).bind(promo.id, userId).first();
+  if (
+    !redemption
+    && promo.max_redemptions != null
+    && Number(promo.redemption_count) >= Number(promo.max_redemptions)
+  ) {
+    throw new PromoCodeError('Bu promokoddan foydalanish limiti tugagan', 409);
+  }
   const walletRedeemed = Boolean(redemption?.wallet_credited_at);
   const discountAvailable = promo.discount_percent != null
     && (!redemption || (walletRedeemed && !redemption.discount_redeemed_at));
@@ -160,7 +204,14 @@ export async function redeemPromoCode(db, userId, rawCode) {
         CASE WHEN p.discount_percent IS NULL THEN CURRENT_TIMESTAMP ELSE NULL END
       FROM promo_codes_v2 p
       WHERE p.id = ? AND p.credit_amount > 0
-        AND datetime(p.expires_at) > CURRENT_TIMESTAMP
+        AND (p.has_date_expiry = 0 OR datetime(p.expires_at) > CURRENT_TIMESTAMP)
+        AND (
+          p.max_redemptions IS NULL
+          OR (
+            SELECT COUNT(*) FROM promo_code_redemptions_v2 r
+            WHERE r.promo_code_id = p.id
+          ) < p.max_redemptions
+        )
         AND EXISTS (SELECT 1 FROM users WHERE id = ?)
         AND NOT EXISTS (
           SELECT 1 FROM promo_code_redemptions_v2

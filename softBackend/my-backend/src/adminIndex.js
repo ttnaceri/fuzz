@@ -3,7 +3,12 @@ import { deleteGame } from './utils/deleteGame.js';
 import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import { API_KEY_SCOPES, ensureApiKeyTable, hashApiKey, parseApiKeyScopes } from './utils/apiKeys.js';
-import { deleteExpiredPromoCodes, ensurePromoCodeTables, normalizePromoCode } from './utils/promoCodes.js';
+import {
+  deleteExpiredPromoCodes,
+  ensurePromoCodeTables,
+  NO_DATE_PROMO_EXPIRY,
+  normalizePromoCode,
+} from './utils/promoCodes.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -295,7 +300,9 @@ adminApp.get('/admin/promocodes', async (c) => {
     await deleteExpiredPromoCodes(c.env.DB);
     const promocodes = await c.env.DB.prepare(`
       SELECT p.id, p.code, p.discount_percent, p.credit_amount, p.discount_scope,
-        p.game_id, g.title AS game_title, p.expires_at, p.created_at,
+        p.game_id, g.title AS game_title,
+        CASE WHEN p.has_date_expiry = 1 THEN p.expires_at ELSE NULL END AS expires_at,
+        p.has_date_expiry, p.max_redemptions, p.created_at,
         COUNT(r.id) AS redemption_count
       FROM promo_codes_v2 p
       LEFT JOIN promo_code_redemptions_v2 r ON r.promo_code_id = p.id
@@ -320,13 +327,18 @@ adminApp.post('/admin/promocodes', async (c) => {
       discount_scope,
       game_id,
       expires_at,
+      max_redemptions,
     } = await c.req.json();
     const code = normalizePromoCode(rawCode);
     const discount = discount_percent === '' || discount_percent == null ? null : Number(discount_percent);
     const credit = Number(credit_amount || 0);
     const scope = discount != null && discount_scope === 'specific_game' ? 'specific_game' : 'all_games';
     const gameId = scope === 'specific_game' && discount != null ? String(game_id || '') : null;
-    const expiresAt = new Date(expires_at);
+    const hasDateExpiry = expires_at != null && expires_at !== '';
+    const expiresAt = hasDateExpiry ? new Date(expires_at) : null;
+    const maxRedemptions = max_redemptions == null || max_redemptions === ''
+      ? null
+      : Number(max_redemptions);
 
     if (!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code)) {
       return c.json({ error: 'Kod 3–32 ta harf, raqam, tire yoki pastki chiziqdan iborat bo‘lsin' }, 400);
@@ -343,7 +355,16 @@ adminApp.post('/admin/promocodes', async (c) => {
     if (discount != null && !['all_games', 'specific_game'].includes(discount_scope)) {
       return c.json({ error: 'Chegirma turini tanlang' }, 400);
     }
-    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+    if (maxRedemptions != null && (!Number.isSafeInteger(maxRedemptions) || maxRedemptions < 1)) {
+      return c.json({ error: 'Foydalanish limiti kamida 1 ta butun son bo‘lishi kerak' }, 400);
+    }
+    if (!hasDateExpiry && maxRedemptions == null) {
+      return c.json({ error: 'Tugash sanasi yoki foydalanish limitidan kamida bittasini belgilang' }, 400);
+    }
+    if (
+      hasDateExpiry
+      && (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now())
+    ) {
       return c.json({ error: 'Tugash sanasi kelajakda bo‘lishi kerak' }, 400);
     }
     if (gameId) {
@@ -357,10 +378,21 @@ adminApp.post('/admin/promocodes', async (c) => {
     const id = crypto.randomUUID();
     await c.env.DB.prepare(`
       INSERT INTO promo_codes_v2 (
-        id, code, discount_percent, credit_amount, discount_scope, game_id, expires_at
+        id, code, discount_percent, credit_amount, discount_scope, game_id,
+        expires_at, has_date_expiry, max_redemptions
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).bind(id, code, discount, credit, scope, gameId, expiresAt.toISOString()).run();
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      id,
+      code,
+      discount,
+      credit,
+      scope,
+      gameId,
+      hasDateExpiry ? expiresAt.toISOString() : NO_DATE_PROMO_EXPIRY,
+      hasDateExpiry ? 1 : 0,
+      maxRedemptions
+    ).run();
     return c.json({ success: true, id }, 201);
   } catch (err) {
     console.error('[admin-promocodes] Failed to create promo code:', err);

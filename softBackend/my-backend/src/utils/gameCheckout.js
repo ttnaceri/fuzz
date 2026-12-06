@@ -103,8 +103,18 @@ export async function checkoutGames(db, userId, gameIds, rawPromoCode = '') {
           id, promo_code_id, user_id, redeemed_at, wallet_credited_at,
           discount_redeemed_at, discount_claim_id
         )
-        VALUES (?, ?, ?, CURRENT_TIMESTAMP, NULL, CURRENT_TIMESTAMP, ?)
-      `).bind(redemptionId, promo.id, userId, claimId));
+        SELECT ?, p.id, ?, CURRENT_TIMESTAMP, NULL, CURRENT_TIMESTAMP, ?
+        FROM promo_codes_v2 p
+        WHERE p.id = ?
+          AND (p.has_date_expiry = 0 OR datetime(p.expires_at) > CURRENT_TIMESTAMP)
+          AND (
+            p.max_redemptions IS NULL
+            OR (
+              SELECT COUNT(*) FROM promo_code_redemptions_v2 r
+              WHERE r.promo_code_id = p.id
+            ) < p.max_redemptions
+          )
+      `).bind(redemptionId, userId, claimId, promo.id));
     }
     promoRedemptionIndex = statements.length - 1;
     for (const game of games) {
@@ -137,6 +147,14 @@ export async function checkoutGames(db, userId, gameIds, rawPromoCode = '') {
 
   if (promo && Number(batchResults?.[promoRedemptionIndex]?.meta?.changes || 0) !== 1) {
     await refundBalance(db, userId, total);
+    try {
+      await validatePromoCode(db, userId, promoCode);
+    } catch (error) {
+      if (error instanceof PromoCodeError) {
+        throw new CheckoutError(error.message, error.status);
+      }
+      throw error;
+    }
     throw new CheckoutError('Bu promokoddan avval foydalangansiz', 409);
   }
 

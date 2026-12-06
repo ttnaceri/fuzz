@@ -23,6 +23,9 @@ function createDb({ games, promo }) {
           throw new Error(`Unexpected query: ${sql}`);
         },
         async all() {
+          if (sql.includes('PRAGMA table_info(promo_codes_v2)')) {
+            return { results: [{ name: 'has_date_expiry' }, { name: 'max_redemptions' }] };
+          }
           if (sql.includes('FROM games')) return { results: games };
           if (sql.includes('FROM user_library')) return { results: [] };
           throw new Error(`Unexpected query: ${sql}`);
@@ -44,6 +47,9 @@ const activePromo = {
   discount_scope: 'specific_game',
   game_id: 'game-1',
   game_title: 'Target Game',
+  has_date_expiry: 1,
+  max_redemptions: null,
+  redemption_count: 0,
   expires_at: new Date(Date.now() + 60_000).toISOString(),
 };
 

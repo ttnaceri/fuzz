@@ -24,7 +24,8 @@ export default function AdminPromocodes() {
     credit_amount: '',
     discount_scope: 'all_games',
     game_id: '',
-    expires_at: localDateTimeAfterDays(7),
+    expires_at: '',
+    max_redemptions: '',
   }));
   const [loading, setLoading] = useState(false);
   const { success, error: toastError } = useToast();
@@ -54,6 +55,10 @@ export default function AdminPromocodes() {
 
   const handleCreate = async (event) => {
     event.preventDefault();
+    if (!form.expires_at && !form.max_redemptions) {
+      toastError(t('admin.promoExpiryRequired'));
+      return;
+    }
     setLoading(true);
     try {
       await api.post('/api/admin/promocodes', {
@@ -62,7 +67,8 @@ export default function AdminPromocodes() {
         discount_percent: form.discount_percent === '' ? null : Number(form.discount_percent),
         credit_amount: form.credit_amount === '' ? 0 : Number(form.credit_amount),
         game_id: form.discount_scope === 'specific_game' ? form.game_id : null,
-        expires_at: new Date(form.expires_at).toISOString(),
+        expires_at: form.expires_at ? new Date(form.expires_at).toISOString() : null,
+        max_redemptions: form.max_redemptions === '' ? null : Number(form.max_redemptions),
       });
       success(t('admin.promoCreated'));
       setForm({
@@ -71,7 +77,8 @@ export default function AdminPromocodes() {
         credit_amount: '',
         discount_scope: 'all_games',
         game_id: '',
-        expires_at: localDateTimeAfterDays(7),
+        expires_at: '',
+        max_redemptions: '',
       });
       await loadPromocodes();
     } catch (err) {
@@ -180,9 +187,8 @@ export default function AdminPromocodes() {
             </label>
           )}
           <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
-            {t('admin.expirationDate')}
+            {t('admin.expirationDate')} ({t('admin.optional')})
             <input
-              required
               type="datetime-local"
               min={localDateTimeAfterDays(0)}
               value={form.expires_at}
@@ -190,6 +196,21 @@ export default function AdminPromocodes() {
               style={{ ...inputStyle, marginTop: '0.4rem' }}
             />
           </label>
+          <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
+            {t('admin.promoMaxRedemptions')} ({t('admin.optional')})
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={form.max_redemptions}
+              onChange={(event) => setForm({ ...form, max_redemptions: event.target.value })}
+              placeholder={t('admin.promoNoUsageLimit')}
+              style={{ ...inputStyle, marginTop: '0.4rem' }}
+            />
+          </label>
+          <p style={{ gridColumn: '1 / -1', color: '#b9a6a2', margin: 0, fontSize: '0.85rem' }}>
+            {t('admin.promoExpiryRule')}
+          </p>
           <button type="submit" className="btn btn-primary" disabled={loading} style={{ minHeight: '44px' }}>
             {loading ? t('admin.saving') : t('admin.createPromocode')}
           </button>
@@ -227,8 +248,15 @@ export default function AdminPromocodes() {
                         </div>
                       )}
                     </td>
-                    <td style={{ padding: '0.8rem' }}>{promo.redemption_count}</td>
-                    <td style={{ padding: '0.8rem', color: '#b9a6a2' }}>{formatDate(promo.expires_at)}</td>
+                    <td style={{ padding: '0.8rem' }}>
+                      {promo.redemption_count}{promo.max_redemptions != null && ` / ${promo.max_redemptions}`}
+                      {promo.max_redemptions != null && Number(promo.redemption_count) >= Number(promo.max_redemptions) && (
+                        <div style={{ color: '#ed5555', fontSize: '0.75rem' }}>{t('admin.promoLimitReached')}</div>
+                      )}
+                    </td>
+                    <td style={{ padding: '0.8rem', color: '#b9a6a2' }}>
+                      {promo.expires_at ? formatDate(promo.expires_at) : t('admin.promoNoDateExpiry')}
+                    </td>
                     <td style={{ padding: '0.8rem' }}>
                       <button type="button" className="btn btn-secondary" onClick={() => handleDelete(promo)} style={{ color: '#ed5555' }}>{t('admin.delete')}</button>
                     </td>

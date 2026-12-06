@@ -85,17 +85,32 @@ integrationApp.post('/promocodes/validate', async (c) => {
     const code = normalizePromoCode(rawCode);
     if (!code) return c.json({ error: 'Promokod kiriting' }, 400);
     const promo = await c.env.DB.prepare(`
-      SELECT code, discount_percent, credit_amount, discount_scope, game_id, expires_at
-      FROM promo_codes_v2
-      WHERE code = ? AND datetime(expires_at) > CURRENT_TIMESTAMP
+      SELECT p.code, p.discount_percent, p.credit_amount, p.discount_scope, p.game_id,
+        CASE WHEN p.has_date_expiry = 1 THEN p.expires_at ELSE NULL END AS expires_at,
+        p.max_redemptions,
+        (
+          SELECT COUNT(*) FROM promo_code_redemptions_v2 r
+          WHERE r.promo_code_id = p.id
+        ) AS redemption_count
+      FROM promo_codes_v2 p
+      WHERE p.code = ?
+        AND (p.has_date_expiry = 0 OR datetime(p.expires_at) > CURRENT_TIMESTAMP)
     `).bind(code).first();
     if (!promo) return c.json({ valid: false, error: 'Promokod noto‘g‘ri yoki muddati tugagan' }, 404);
+    if (
+      promo.max_redemptions != null
+      && Number(promo.redemption_count) >= Number(promo.max_redemptions)
+    ) {
+      return c.json({ valid: false, error: 'Bu promokoddan foydalanish limiti tugagan' }, 409);
+    }
     return c.json({
       valid: true,
       data: {
         ...promo,
         discount_percent: promo.discount_percent == null ? null : Number(promo.discount_percent),
         credit_amount: Number(promo.credit_amount),
+        max_redemptions: promo.max_redemptions == null ? null : Number(promo.max_redemptions),
+        redemption_count: Number(promo.redemption_count),
       },
     });
   } catch (error) {

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { deleteGame } from './utils/deleteGame.js';
 import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 
@@ -173,9 +174,13 @@ adminApp.put('/admin/games/:id', async (c) => {
 
 adminApp.delete('/admin/games/:id', async (c) => {
   try {
-    await c.env.DB.prepare('DELETE FROM games WHERE id = ?').bind(c.req.param('id')).run();
+    const deleted = await deleteGame(c.env.DB, c.req.param('id'));
+    if (!deleted) return c.json({ error: 'O\'yin topilmadi' }, 404);
     return c.json({ success: true });
-  } catch (err) { return c.json({ error: 'Xato' }, 500); }
+  } catch (err) {
+    console.error('[admin-delete-game] Failed to delete game:', err);
+    return c.json({ error: 'O\'yinni o\'chirishda xatolik: ' + err.message }, 500);
+  }
 });
 
 // ==========================================

@@ -10,7 +10,7 @@ import { PENDING_PROMO_CODE_KEY } from '../utils/promoCodeStorage.js';
 
 export default function CartPage() {
   const { items, removeItem, clear } = useCart();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { success, error: toastError } = useToast();
   const { t } = useLanguage();
   const navigate = useNavigate();
@@ -24,10 +24,31 @@ export default function CartPage() {
   const gameItems = items.filter((item) => !item.isBundle);
   const hasBundleItems = gameItems.length !== items.length;
   const gameSubtotal = gameItems.reduce((sum, item) => sum + (Number(item.finalPrice ?? item.price) || 0), 0);
+  const promoTargetGame = appliedPromo
+    ? gameItems.find((item) => String(item.id) === String(appliedPromo.gameId))
+    : null;
+  const promoBase = appliedPromo?.discountScope === 'specific_game'
+    ? Number(promoTargetGame?.finalPrice ?? promoTargetGame?.price) || 0
+    : gameSubtotal;
   const promoDiscount = appliedPromo
-    ? Math.round(gameSubtotal * appliedPromo.discountPercent) / 100
+    ? Math.round(promoBase * appliedPromo.discountPercent) / 100
     : 0;
   const checkoutTotal = Math.max(0, Math.round((gameSubtotal - promoDiscount) * 100) / 100);
+
+  useEffect(() => {
+    if (!appliedPromo) return;
+    const targetGameStillEligible = appliedPromo.discountScope === 'specific_game'
+      ? gameItems.some((item) => String(item.id) === String(appliedPromo.gameId))
+      : gameItems.length > 0;
+    if (targetGameStillEligible) return;
+
+    setAppliedPromo(null);
+    setPromoInput(appliedPromo.code);
+    sessionStorage.setItem(PENDING_PROMO_CODE_KEY, appliedPromo.code);
+    setPromoError(appliedPromo.discountScope === 'specific_game'
+      ? t('promoPage.targetGameRequired', { game: appliedPromo.gameTitle || appliedPromo.gameId })
+      : t('promoPage.addGameRequired'));
+  }, [items, appliedPromo, t]);
 
   useEffect(() => {
     const loadBundleGames = async () => {
@@ -63,6 +84,8 @@ export default function CartPage() {
         gameIds: gameItems.map((item) => item.id),
         promoCode: appliedPromo?.code,
       });
+      sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
+      await refreshUser();
       success(t('cart.checkoutSuccess'));
       clear();
       navigate('/library');
@@ -84,13 +107,54 @@ export default function CartPage() {
     setPromoLoading(true);
     setPromoError('');
     try {
-      const result = await api.post('/api/promocodes/validate', { code });
+      let result = await api.post('/api/promocodes/validate', { code });
+      if (Number(result.credit_amount) > 0 && !result.wallet_redeemed) {
+        result = await api.post('/api/promocodes/redeem', { code });
+      }
+
+      const creditGranted = Number(result.credit_granted) || 0;
+      if (creditGranted > 0) await refreshUser();
+
+      const noEligibleGame = result.discount_scope === 'specific_game'
+        ? !gameItems.some((item) => !item.isBundle && String(item.id) === String(result.game_id))
+        : gameItems.length === 0;
+      if (result.discount_percent != null && noEligibleGame) {
+        sessionStorage.setItem(PENDING_PROMO_CODE_KEY, result.code);
+        setPromoInput(result.code);
+        setAppliedPromo(null);
+        setPromoError(
+          result.discount_scope === 'specific_game'
+            ? t('promoPage.targetGameRequired', { game: result.game_title || result.code })
+            : t('promoPage.addGameRequired')
+        );
+        if (creditGranted > 0) {
+          success(t('promoPage.balanceAdded', { amount: creditGranted.toFixed(2) }));
+        }
+        return;
+      }
+
+      if (result.discount_percent == null) {
+        setAppliedPromo(null);
+        setPromoInput('');
+        sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
+        success(creditGranted > 0
+          ? t('promoPage.balanceAdded', { amount: creditGranted.toFixed(2) })
+          : t('promoPage.balanceRewardUsed'));
+        return;
+      }
+
       setAppliedPromo({
         code: result.code,
         discountPercent: Number(result.discount_percent),
+        discountScope: result.discount_scope,
+        gameId: result.game_id,
+        gameTitle: result.game_title,
       });
       setPromoInput(result.code);
-      sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
+      if (creditGranted > 0) {
+        success(t('promoPage.balanceAdded', { amount: creditGranted.toFixed(2) }));
+      }
+      sessionStorage.setItem(PENDING_PROMO_CODE_KEY, result.code);
     } catch (err) {
       setAppliedPromo(null);
       setPromoError(err.message || t('common.error'));
@@ -217,6 +281,7 @@ export default function CartPage() {
                   setPromoInput(event.target.value.toUpperCase());
                   setAppliedPromo(null);
                   setPromoError('');
+                  sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
                 }}
                 maxLength={32}
                 autoComplete="off"
@@ -233,7 +298,7 @@ export default function CartPage() {
               </button>
             )}
           </div>
-          {appliedPromo && <p style={{ color: '#43b581', margin: '0 0 0.75rem' }}>{t('cart.promoApplied')}: {appliedPromo.code} (-{appliedPromo.discountPercent}%)</p>}
+          {appliedPromo && <p style={{ color: '#43b581', margin: '0 0 0.75rem' }}>{t('cart.promoApplied')}: {appliedPromo.code} (-{appliedPromo.discountPercent}%{appliedPromo.discountScope === 'specific_game' && appliedPromo.gameTitle ? ` — ${appliedPromo.gameTitle}` : ''})</p>}
           {promoError && <p role="alert" style={{ color: '#ed5555', margin: '0 0 0.75rem' }}>{promoError}</p>}
           {hasBundleItems && <p style={{ color: '#f0b44d', margin: '0 0 0.75rem' }}>{t('cart.bundleCheckoutUnsupported')}</p>}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>

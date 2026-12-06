@@ -3,7 +3,7 @@ const DEFAULT_TELEGRAM_BOT_URL = 'https://t.me/FuzzAppBot';
 
 export const config = {
   appName: 'Fuzz',
-  appVersion: '0.3.17',
+  appVersion: '0.3.18',
 
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL,
   apiPrefix: '',

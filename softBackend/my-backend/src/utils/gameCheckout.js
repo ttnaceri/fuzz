@@ -1,4 +1,4 @@
-import { ensurePromoCodeTables, normalizePromoCode } from './promoCodes.js';
+import { PromoCodeError, validatePromoCode } from './promoCodes.js';
 
 export class CheckoutError extends Error {
   constructor(message, status = 400) {
@@ -9,6 +9,18 @@ export class CheckoutError extends Error {
 }
 
 const round2 = (value) => Math.round(value * 100) / 100;
+
+async function refundBalance(db, userId, amount) {
+  if (amount <= 0) return;
+  try {
+    await db.prepare('UPDATE users SET balance = ROUND(balance + ?, 2) WHERE id = ?')
+      .bind(amount, userId)
+      .run();
+  } catch (refundError) {
+    console.error('[checkout] Failed to refund after checkout error:', refundError);
+    throw new Error('Xarid xatolandi va balansni avtomatik qaytarib bo‘lmadi. Yordam xizmatiga murojaat qiling.');
+  }
+}
 
 export async function checkoutGames(db, userId, gameIds, rawPromoCode = '') {
   const ids = [...new Set((Array.isArray(gameIds) ? gameIds : []).map(String).filter(Boolean))];
@@ -29,30 +41,40 @@ export async function checkoutGames(db, userId, gameIds, rawPromoCode = '') {
   `).bind(userId, ...ids).all();
   if ((owned.results || []).length) throw new CheckoutError('Savatda avval sotib olingan o‘yin bor');
 
-  const subtotal = round2(games.reduce((sum, game) => {
+  const gamePrices = games.map((game) => {
     const price = Math.max(0, Number(game.price) || 0);
     const gameDiscount = Math.max(0, Math.min(100, Number(game.discount) || 0));
-    return sum + price * (1 - gameDiscount / 100);
-  }, 0));
+    return { id: String(game.id), price: price * (1 - gameDiscount / 100) };
+  });
+  const subtotal = round2(gamePrices.reduce((sum, game) => sum + game.price, 0));
 
-  const promoCode = normalizePromoCode(rawPromoCode);
+  const promoCode = String(rawPromoCode || '').trim().toUpperCase();
   let promo = null;
   let promoDiscount = 0;
+  let promoState = null;
   if (promoCode) {
-    await ensurePromoCodeTables(db);
-    promo = await db.prepare(`
-      SELECT id, code, discount_percent
-      FROM promo_codes
-      WHERE code = ? AND datetime(expires_at) > CURRENT_TIMESTAMP
-    `).bind(promoCode).first();
-    if (!promo) throw new CheckoutError('Promokod noto‘g‘ri yoki muddati tugagan');
+    try {
+      promoState = await validatePromoCode(db, userId, promoCode);
+    } catch (error) {
+      if (error instanceof PromoCodeError) throw new CheckoutError(error.message, error.status);
+      throw error;
+    }
 
-    const redemption = await db.prepare(`
-      SELECT id FROM promo_code_redemptions
-      WHERE promo_code_id = ? AND user_id = ?
-    `).bind(promo.id, userId).first();
-    if (redemption) throw new CheckoutError('Bu promokoddan avval foydalangansiz');
-    promoDiscount = round2(subtotal * Number(promo.discount_percent) / 100);
+    promo = promoState.promo;
+    if (promo.discount_percent == null || !promoState.discountAvailable) {
+      throw new CheckoutError('Bu promokod xarid chegirmasini bermaydi');
+    }
+    if (Number(promo.credit_amount) > 0 && !promoState.walletRedeemed) {
+      throw new CheckoutError('Avval promokod sahifasida Fuzz balans mukofotini oling');
+    }
+
+    const discountBase = promo.discount_scope === 'specific_game'
+      ? gamePrices.find((game) => game.id === String(promo.game_id))?.price
+      : subtotal;
+    if (discountBase == null) {
+      throw new CheckoutError(`Bu promokod faqat "${promo.game_title || 'belgilangan'}" o‘yini uchun`);
+    }
+    promoDiscount = round2(discountBase * Number(promo.discount_percent) / 100);
   }
 
   const total = round2(Math.max(0, subtotal - promoDiscount));
@@ -64,32 +86,58 @@ export async function checkoutGames(db, userId, gameIds, rawPromoCode = '') {
   `).bind(total, userId, total).first();
   if (!debit) throw new CheckoutError('Balans yetarli emas');
 
-  const statements = games.map((game) =>
-    db.prepare('INSERT INTO user_library (id, user_id, game_id) VALUES (?, ?, ?)')
-      .bind(crypto.randomUUID(), userId, game.id)
-  );
+  const statements = [];
+  let promoRedemptionIndex = -1;
   if (promo) {
-    statements.push(db.prepare(`
-      INSERT INTO promo_code_redemptions (id, promo_code_id, user_id)
-      VALUES (?, ?, ?)
-    `).bind(crypto.randomUUID(), promo.id, userId));
+    const claimId = crypto.randomUUID();
+    const redemptionId = promoState.redemption?.id || crypto.randomUUID();
+    if (promoState.redemption) {
+      statements.push(db.prepare(`
+        UPDATE promo_code_redemptions_v2
+        SET discount_redeemed_at = CURRENT_TIMESTAMP, discount_claim_id = ?
+        WHERE id = ? AND discount_redeemed_at IS NULL
+      `).bind(claimId, redemptionId));
+    } else {
+      statements.push(db.prepare(`
+        INSERT INTO promo_code_redemptions_v2 (
+          id, promo_code_id, user_id, redeemed_at, wallet_credited_at,
+          discount_redeemed_at, discount_claim_id
+        )
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP, NULL, CURRENT_TIMESTAMP, ?)
+      `).bind(redemptionId, promo.id, userId, claimId));
+    }
+    promoRedemptionIndex = statements.length - 1;
+    for (const game of games) {
+      statements.push(db.prepare(`
+        INSERT INTO user_library (id, user_id, game_id)
+        SELECT ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM promo_code_redemptions_v2
+          WHERE id = ? AND discount_claim_id = ?
+        )
+      `).bind(crypto.randomUUID(), userId, game.id, redemptionId, claimId));
+    }
+  } else {
+    statements.push(...games.map((game) =>
+      db.prepare('INSERT INTO user_library (id, user_id, game_id) VALUES (?, ?, ?)')
+        .bind(crypto.randomUUID(), userId, game.id)
+    ));
   }
 
+  let batchResults;
   try {
-    await db.batch(statements);
+    batchResults = await db.batch(statements);
   } catch (error) {
-    try {
-      await db.prepare('UPDATE users SET balance = ROUND(balance + ?, 2) WHERE id = ?')
-        .bind(total, userId)
-        .run();
-    } catch (refundError) {
-      console.error('[checkout] Failed to refund after checkout error:', refundError);
-      throw new Error('Xarid xatolandi va balansni avtomatik qaytarib bo‘lmadi. Yordam xizmatiga murojaat qiling.');
-    }
+    await refundBalance(db, userId, total);
     if (promo && String(error.message).toLowerCase().includes('unique')) {
-      throw new CheckoutError('Bu promokoddan avval foydalangansiz');
+      throw new CheckoutError('Bu promokoddan avval foydalangansiz', 409);
     }
     throw new Error('Xaridni yakunlab bo‘lmadi; mablag‘ balansga qaytarildi.');
+  }
+
+  if (promo && Number(batchResults?.[promoRedemptionIndex]?.meta?.changes || 0) !== 1) {
+    await refundBalance(db, userId, total);
+    throw new CheckoutError('Bu promokoddan avval foydalangansiz', 409);
   }
 
   return {

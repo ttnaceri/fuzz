@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/useCart.js';
+import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { api } from '../services/api.js';
@@ -8,6 +9,7 @@ import { PENDING_PROMO_CODE_KEY } from '../utils/promoCodeStorage.js';
 
 export default function PromocodePage() {
   const { items } = useCart();
+  const { refreshUser } = useAuth();
   const { success, error: toastError } = useToast();
   const { t } = useLanguage();
   const navigate = useNavigate();
@@ -15,7 +17,8 @@ export default function PromocodePage() {
   const [validatedPromo, setValidatedPromo] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const hasGameItems = items.some((item) => !item.isBundle);
+  const eligibleGameInCart = validatedPromo?.discountScope !== 'specific_game'
+    || items.some((item) => !item.isBundle && String(item.id) === String(validatedPromo.gameId));
 
   const handleValidate = async (event) => {
     event.preventDefault();
@@ -27,12 +30,30 @@ export default function PromocodePage() {
     setValidatedPromo(null);
     try {
       sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
-      const result = await api.post('/api/promocodes/validate', { code: normalizedCode });
-      sessionStorage.setItem(PENDING_PROMO_CODE_KEY, result.code);
+      let result = await api.post('/api/promocodes/validate', { code: normalizedCode });
+      if (Number(result.credit_amount) > 0 && !result.wallet_redeemed) {
+        result = await api.post('/api/promocodes/redeem', { code: normalizedCode });
+      }
+
+      const creditGranted = Number(result.credit_granted) || 0;
+      if (creditGranted > 0) await refreshUser();
+      const discountAvailable = result.discount_percent != null && result.discount_available;
+      if (discountAvailable) {
+        sessionStorage.setItem(PENDING_PROMO_CODE_KEY, result.code);
+      } else {
+        sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
+      }
       setCode(result.code);
       setValidatedPromo({
         code: result.code,
-        discountPercent: Number(result.discount_percent),
+        discountPercent: result.discount_percent == null ? null : Number(result.discount_percent),
+        discountScope: result.discount_scope,
+        gameId: result.game_id,
+        gameTitle: result.game_title,
+        creditAmount: Number(result.credit_amount) || 0,
+        creditGranted,
+        walletRedeemed: result.wallet_redeemed,
+        discountAvailable,
       });
       success(t('promoPage.validatedToast'));
     } catch (err) {
@@ -70,6 +91,7 @@ export default function PromocodePage() {
                 setCode(event.target.value.toUpperCase());
                 setValidatedPromo(null);
                 setError('');
+                sessionStorage.removeItem(PENDING_PROMO_CODE_KEY);
               }}
               placeholder={t('promoPage.placeholder')}
               aria-invalid={Boolean(error)}
@@ -99,16 +121,38 @@ export default function PromocodePage() {
             <strong style={{ display: 'block', color: '#43b581', fontSize: '1.05rem', marginBottom: '0.35rem' }}>
               {t('promoPage.validCode')}
             </strong>
-            <p style={{ color: '#f5eeee', margin: '0 0 0.5rem' }}>
-              <code>{validatedPromo.code}</code> — {validatedPromo.discountPercent}% {t('promoPage.discount')}
-            </p>
-            <p style={{ color: '#b9a6a2', margin: '0 0 1rem', lineHeight: 1.5 }}>{t('promoPage.checkoutNote')}</p>
-            {hasGameItems ? (
+            <p style={{ color: '#f5eeee', margin: '0 0 0.5rem' }}><code>{validatedPromo.code}</code></p>
+            {validatedPromo.creditGranted > 0 && (
+              <p style={{ color: '#43b581', margin: '0 0 0.5rem' }}>
+                {t('promoPage.balanceAdded', { amount: validatedPromo.creditGranted.toFixed(2) })}
+              </p>
+            )}
+            {validatedPromo.creditAmount > 0 && validatedPromo.walletRedeemed && validatedPromo.creditGranted === 0 && (
+              <p style={{ color: '#43b581', margin: '0 0 0.5rem' }}>
+                {t('promoPage.balancePreviouslyCredited', { amount: validatedPromo.creditAmount.toFixed(2) })}
+              </p>
+            )}
+            {validatedPromo.discountPercent != null && (
+              <p style={{ color: '#f5eeee', margin: '0 0 0.5rem' }}>
+                {validatedPromo.discountPercent}% {t('promoPage.discount')}
+                {validatedPromo.discountScope === 'specific_game' && ` — ${validatedPromo.gameTitle || validatedPromo.gameId}`}
+              </p>
+            )}
+            {validatedPromo.discountAvailable && (
+              <p style={{ color: '#b9a6a2', margin: '0 0 1rem', lineHeight: 1.5 }}>{t('promoPage.checkoutNote')}</p>
+            )}
+            {validatedPromo.discountAvailable && eligibleGameInCart ? (
               <button type="button" className="btn btn-primary" onClick={() => navigate('/cart')}>
                 {t('promoPage.goToCart')}
               </button>
-            ) : (
+            ) : validatedPromo.discountAvailable && validatedPromo.discountScope === 'specific_game' && validatedPromo.gameId ? (
+              <Link to={`/game/${validatedPromo.gameId}`} className="btn btn-primary">
+                {t('promoPage.openTargetGame', { game: validatedPromo.gameTitle || validatedPromo.gameId })}
+              </Link>
+            ) : validatedPromo.discountAvailable ? (
               <Link to="/store" className="btn btn-primary">{t('promoPage.browseGames')}</Link>
+            ) : (
+              <Link to="/account" className="btn btn-primary">{t('promoPage.viewBalance')}</Link>
             )}
           </div>
         )}

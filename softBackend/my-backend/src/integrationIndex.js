@@ -85,12 +85,19 @@ integrationApp.post('/promocodes/validate', async (c) => {
     const code = normalizePromoCode(rawCode);
     if (!code) return c.json({ error: 'Promokod kiriting' }, 400);
     const promo = await c.env.DB.prepare(`
-      SELECT code, discount_percent, expires_at
-      FROM promo_codes
+      SELECT code, discount_percent, credit_amount, discount_scope, game_id, expires_at
+      FROM promo_codes_v2
       WHERE code = ? AND datetime(expires_at) > CURRENT_TIMESTAMP
     `).bind(code).first();
     if (!promo) return c.json({ valid: false, error: 'Promokod noto‘g‘ri yoki muddati tugagan' }, 404);
-    return c.json({ valid: true, data: promo });
+    return c.json({
+      valid: true,
+      data: {
+        ...promo,
+        discount_percent: promo.discount_percent == null ? null : Number(promo.discount_percent),
+        credit_amount: Number(promo.credit_amount),
+      },
+    });
   } catch (error) {
     console.error('[integration-api] Failed to validate promo code:', error);
     return c.json({ error: 'Promokodni tekshirib bo‘lmadi' }, 500);

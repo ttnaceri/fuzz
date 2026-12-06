@@ -294,10 +294,12 @@ adminApp.get('/admin/promocodes', async (c) => {
   try {
     await deleteExpiredPromoCodes(c.env.DB);
     const promocodes = await c.env.DB.prepare(`
-      SELECT p.id, p.code, p.discount_percent, p.expires_at, p.created_at,
+      SELECT p.id, p.code, p.discount_percent, p.credit_amount, p.discount_scope,
+        p.game_id, g.title AS game_title, p.expires_at, p.created_at,
         COUNT(r.id) AS redemption_count
-      FROM promo_codes p
-      LEFT JOIN promo_code_redemptions r ON r.promo_code_id = p.id
+      FROM promo_codes_v2 p
+      LEFT JOIN promo_code_redemptions_v2 r ON r.promo_code_id = p.id
+      LEFT JOIN games g ON g.id = p.game_id
       GROUP BY p.id
       ORDER BY p.created_at DESC
     `).all();
@@ -311,29 +313,54 @@ adminApp.get('/admin/promocodes', async (c) => {
 adminApp.post('/admin/promocodes', async (c) => {
   try {
     await ensurePromoCodeTables(c.env.DB);
-    const { code: rawCode, discount_percent, expires_at } = await c.req.json();
+    const {
+      code: rawCode,
+      discount_percent,
+      credit_amount,
+      discount_scope,
+      game_id,
+      expires_at,
+    } = await c.req.json();
     const code = normalizePromoCode(rawCode);
-    const discount = Number(discount_percent);
+    const discount = discount_percent === '' || discount_percent == null ? null : Number(discount_percent);
+    const credit = Number(credit_amount || 0);
+    const scope = discount != null && discount_scope === 'specific_game' ? 'specific_game' : 'all_games';
+    const gameId = scope === 'specific_game' && discount != null ? String(game_id || '') : null;
     const expiresAt = new Date(expires_at);
 
     if (!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code)) {
       return c.json({ error: 'Kod 3–32 ta harf, raqam, tire yoki pastki chiziqdan iborat bo‘lsin' }, 400);
     }
-    if (!Number.isInteger(discount) || discount < 1 || discount > 100) {
+    if (!Number.isFinite(credit) || credit < 0 || Math.round(credit * 100) !== credit * 100) {
+      return c.json({ error: 'Fuzz balansi musbat yoki nol va ko‘pi bilan 2 kasr xonali bo‘lishi kerak' }, 400);
+    }
+    if (discount != null && (!Number.isInteger(discount) || discount < 1 || discount > 100)) {
       return c.json({ error: 'Chegirma 1% dan 100% gacha bo‘lishi kerak' }, 400);
+    }
+    if (credit === 0 && discount == null) {
+      return c.json({ error: 'Balans mukofoti yoki chegirmadan kamida bittasini belgilang' }, 400);
+    }
+    if (discount != null && !['all_games', 'specific_game'].includes(discount_scope)) {
+      return c.json({ error: 'Chegirma turini tanlang' }, 400);
     }
     if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
       return c.json({ error: 'Tugash sanasi kelajakda bo‘lishi kerak' }, 400);
     }
+    if (gameId) {
+      const game = await c.env.DB.prepare('SELECT id FROM games WHERE id = ?').bind(gameId).first();
+      if (!game) return c.json({ error: 'Tanlangan o‘yin topilmadi' }, 404);
+    }
 
-    const existing = await c.env.DB.prepare('SELECT id FROM promo_codes WHERE code = ?').bind(code).first();
+    const existing = await c.env.DB.prepare('SELECT id FROM promo_codes_v2 WHERE code = ?').bind(code).first();
     if (existing) return c.json({ error: 'Bu promokod allaqachon mavjud' }, 409);
 
     const id = crypto.randomUUID();
     await c.env.DB.prepare(`
-      INSERT INTO promo_codes (id, code, discount_percent, expires_at)
-      VALUES (?, ?, ?, ?)
-    `).bind(id, code, discount, expiresAt.toISOString()).run();
+      INSERT INTO promo_codes_v2 (
+        id, code, discount_percent, credit_amount, discount_scope, game_id, expires_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(id, code, discount, credit, scope, gameId, expiresAt.toISOString()).run();
     return c.json({ success: true, id }, 201);
   } catch (err) {
     console.error('[admin-promocodes] Failed to create promo code:', err);
@@ -344,7 +371,7 @@ adminApp.post('/admin/promocodes', async (c) => {
 adminApp.delete('/admin/promocodes/:id', async (c) => {
   try {
     await ensurePromoCodeTables(c.env.DB);
-    await c.env.DB.prepare('DELETE FROM promo_codes WHERE id = ?').bind(c.req.param('id')).run();
+    await c.env.DB.prepare('DELETE FROM promo_codes_v2 WHERE id = ?').bind(c.req.param('id')).run();
     return c.json({ success: true });
   } catch (err) {
     console.error('[admin-promocodes] Failed to delete promo code:', err);

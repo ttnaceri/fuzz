@@ -17,9 +17,13 @@ function formatDate(value) {
 export default function AdminPromocodes() {
   const { t } = useLanguage();
   const [promocodes, setPromocodes] = useState([]);
+  const [games, setGames] = useState([]);
   const [form, setForm] = useState(() => ({
     code: '',
-    discount_percent: '10',
+    discount_percent: '',
+    credit_amount: '',
+    discount_scope: 'all_games',
+    game_id: '',
     expires_at: localDateTimeAfterDays(7),
   }));
   const [loading, setLoading] = useState(false);
@@ -34,7 +38,19 @@ export default function AdminPromocodes() {
     }
   };
 
-  useEffect(() => { loadPromocodes(); }, []);
+  const loadGames = async () => {
+    try {
+      const result = await api.get('/api/admin/all-games');
+      setGames(result.games || []);
+    } catch (err) {
+      toastError(err.message || t('admin.promoGamesLoadError'));
+    }
+  };
+
+  useEffect(() => {
+    loadPromocodes();
+    loadGames();
+  }, []);
 
   const handleCreate = async (event) => {
     event.preventDefault();
@@ -43,11 +59,20 @@ export default function AdminPromocodes() {
       await api.post('/api/admin/promocodes', {
         ...form,
         code: form.code.trim().toUpperCase(),
-        discount_percent: Number(form.discount_percent),
+        discount_percent: form.discount_percent === '' ? null : Number(form.discount_percent),
+        credit_amount: form.credit_amount === '' ? 0 : Number(form.credit_amount),
+        game_id: form.discount_scope === 'specific_game' ? form.game_id : null,
         expires_at: new Date(form.expires_at).toISOString(),
       });
       success(t('admin.promoCreated'));
-      setForm({ code: '', discount_percent: '10', expires_at: localDateTimeAfterDays(7) });
+      setForm({
+        code: '',
+        discount_percent: '',
+        credit_amount: '',
+        discount_scope: 'all_games',
+        game_id: '',
+        expires_at: localDateTimeAfterDays(7),
+      });
       await loadPromocodes();
     } catch (err) {
       toastError(err.message || t('admin.promoCreateError'));
@@ -104,9 +129,8 @@ export default function AdminPromocodes() {
             />
           </label>
           <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
-            {t('admin.discountPercent')}
+            {t('admin.discountPercent')} ({t('admin.optional')})
             <input
-              required
               type="number"
               min="1"
               max="100"
@@ -116,6 +140,45 @@ export default function AdminPromocodes() {
               style={{ ...inputStyle, marginTop: '0.4rem' }}
             />
           </label>
+          <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
+            {t('admin.promoWalletCredit')} ($)
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.credit_amount}
+              onChange={(event) => setForm({ ...form, credit_amount: event.target.value })}
+              placeholder="0.00"
+              style={{ ...inputStyle, marginTop: '0.4rem' }}
+            />
+          </label>
+          {form.discount_percent !== '' && (
+            <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
+              {t('admin.promoDiscountScope')}
+              <select
+                value={form.discount_scope}
+                onChange={(event) => setForm({ ...form, discount_scope: event.target.value, game_id: '' })}
+                style={{ ...inputStyle, marginTop: '0.4rem' }}
+              >
+                <option value="all_games">{t('admin.promoAllGames')}</option>
+                <option value="specific_game">{t('admin.promoSpecificGame')}</option>
+              </select>
+            </label>
+          )}
+          {form.discount_percent !== '' && form.discount_scope === 'specific_game' && (
+            <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
+              {t('admin.promoTargetGame')}
+              <select
+                required
+                value={form.game_id}
+                onChange={(event) => setForm({ ...form, game_id: event.target.value })}
+                style={{ ...inputStyle, marginTop: '0.4rem' }}
+              >
+                <option value="">{t('admin.promoSelectGame')}</option>
+                {games.map((game) => <option key={game.id} value={game.id}>{game.title}</option>)}
+              </select>
+            </label>
+          )}
           <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
             {t('admin.expirationDate')}
             <input
@@ -142,11 +205,11 @@ export default function AdminPromocodes() {
           <p style={{ color: '#b9a6a2', margin: 0 }}>{t('admin.noPromocodes')}</p>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '650px' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '750px' }}>
               <thead>
                 <tr style={{ color: '#b9a6a2', textAlign: 'left', borderBottom: '1px solid #48201a' }}>
                   <th style={{ padding: '0.8rem' }}>{t('admin.promoCode')}</th>
-                  <th style={{ padding: '0.8rem' }}>{t('admin.discountPercent')}</th>
+                  <th style={{ padding: '0.8rem' }}>{t('admin.promoRewards')}</th>
                   <th style={{ padding: '0.8rem' }}>{t('admin.redemptions')}</th>
                   <th style={{ padding: '0.8rem' }}>{t('admin.expirationDate')}</th>
                   <th style={{ padding: '0.8rem' }}>{t('admin.action')}</th>
@@ -156,7 +219,14 @@ export default function AdminPromocodes() {
                 {promocodes.map((promo) => (
                   <tr key={promo.id} style={{ color: '#f5eeee', borderBottom: '1px solid #48201a' }}>
                     <td style={{ padding: '0.8rem' }}><code style={{ color: '#f0b44d' }}>{promo.code}</code></td>
-                    <td style={{ padding: '0.8rem' }}>{promo.discount_percent}%</td>
+                    <td style={{ padding: '0.8rem' }}>
+                      {Number(promo.credit_amount) > 0 && <div>${Number(promo.credit_amount).toFixed(2)} {t('admin.promoWalletCredit')}</div>}
+                      {promo.discount_percent != null && (
+                        <div>
+                          {promo.discount_percent}% — {promo.discount_scope === 'specific_game' ? promo.game_title : t('admin.promoAllGames')}
+                        </div>
+                      )}
+                    </td>
                     <td style={{ padding: '0.8rem' }}>{promo.redemption_count}</td>
                     <td style={{ padding: '0.8rem', color: '#b9a6a2' }}>{formatDate(promo.expires_at)}</td>
                     <td style={{ padding: '0.8rem' }}>

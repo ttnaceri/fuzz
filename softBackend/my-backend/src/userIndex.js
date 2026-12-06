@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getAuthUser, requireAuth, requireSelfOrAdmin, isAdminRole } from './middleware/auth.js';
 import { checkoutGames, CheckoutError } from './utils/gameCheckout.js';
-import { ensurePromoCodeTables, normalizePromoCode } from './utils/promoCodes.js';
+import { PromoCodeError, redeemPromoCode, validatePromoCode } from './utils/promoCodes.js';
 
 const userApp = new Hono();
 
@@ -229,28 +229,48 @@ userApp.post('/store/checkout', async (c) => {
 userApp.post('/promocodes/validate', async (c) => {
   try {
     const me = await getAuthUser(c);
-    const { code: rawCode } = await c.req.json();
-    const code = normalizePromoCode(rawCode);
-    if (!code) return c.json({ error: 'Promokod kiriting' }, 400);
-
-    await ensurePromoCodeTables(c.env.DB);
-    const promo = await c.env.DB.prepare(`
-      SELECT id, code, discount_percent, expires_at
-      FROM promo_codes
-      WHERE code = ? AND datetime(expires_at) > CURRENT_TIMESTAMP
-    `).bind(code).first();
-    if (!promo) return c.json({ error: 'Promokod noto‘g‘ri yoki muddati tugagan' }, 404);
-
-    const redemption = await c.env.DB.prepare(`
-      SELECT id FROM promo_code_redemptions
-      WHERE promo_code_id = ? AND user_id = ?
-    `).bind(promo.id, me.id).first();
-    if (redemption) return c.json({ error: 'Bu promokoddan avval foydalangansiz' }, 409);
-
-    return c.json({ valid: true, code: promo.code, discount_percent: promo.discount_percent });
+    const { code } = await c.req.json();
+    const state = await validatePromoCode(c.env.DB, me.id, code);
+    return c.json({
+      valid: true,
+      code: state.promo.code,
+      discount_percent: state.promo.discount_percent == null ? null : Number(state.promo.discount_percent),
+      credit_amount: Number(state.promo.credit_amount),
+      discount_scope: state.promo.discount_scope,
+      game_id: state.promo.game_id,
+      game_title: state.promo.game_title,
+      wallet_redeemed: state.walletRedeemed,
+      discount_available: state.discountAvailable,
+    });
   } catch (err) {
+    if (err instanceof PromoCodeError) return c.json({ error: err.message }, err.status);
     console.error('[promocode-validate] Failed to validate code:', err);
     return c.json({ error: 'Promokodni tekshirib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/promocodes/redeem', async (c) => {
+  try {
+    const me = await getAuthUser(c);
+    const { code } = await c.req.json();
+    const state = await redeemPromoCode(c.env.DB, me.id, code);
+    return c.json({
+      valid: true,
+      code: state.promo.code,
+      discount_percent: state.promo.discount_percent == null ? null : Number(state.promo.discount_percent),
+      credit_amount: Number(state.promo.credit_amount),
+      credit_granted: state.creditGranted,
+      balance: state.balance,
+      discount_scope: state.promo.discount_scope,
+      game_id: state.promo.game_id,
+      game_title: state.promo.game_title,
+      wallet_redeemed: state.walletRedeemed,
+      discount_available: state.discountAvailable,
+    });
+  } catch (err) {
+    if (err instanceof PromoCodeError) return c.json({ error: err.message }, err.status);
+    console.error('[promocode-redeem] Failed to redeem code:', err);
+    return c.json({ error: 'Promokodni ishlatib bo‘lmadi' }, 500);
   }
 });
 

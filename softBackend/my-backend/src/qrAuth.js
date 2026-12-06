@@ -9,7 +9,7 @@ const TOKEN_RE = /^[a-f0-9]{64}$/;
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
 const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, balance: round2(u.balance || 0) });
 
-const MODES = ['my_device', 'fuzz_client', 'guest', 'single_use'];
+export const SESSION_MODES = ['my_device', 'fuzz_client', 'guest', 'single_use'];
 
 function randomToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -22,12 +22,12 @@ function random2Digit() {
 }
 
 // Muddat hisoblash (sekundda)
-function computeTtlSeconds(mode, guestHours) {
+export function getSessionTtlSeconds(mode, guestHours) {
   switch (mode) {
     case 'my_device':   return 60 * 60 * 24 * 365 * 10; // 10 yil
     case 'fuzz_client': return 60 * 60 * 24 * 365 * 10; // 10 yil
     case 'guest': {
-      const hours = Math.max(1, Math.min(72, Number(guestHours) || 1));
+      const hours = Math.floor(Math.max(1, Math.min(72, Number(guestHours) || 1)));
       return hours * 60 * 60;
     }
     case 'single_use':  return 5 * 60; // 5 daqiqa
@@ -122,7 +122,7 @@ qrApp.get('/auth/qr/status', async (c) => {
       const user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(consumed.user_id).first();
       if (!user || user.role === 'banned') return c.json({ status: 'expired' });
 
-      const ttl = computeTtlSeconds(consumed.mode, consumed.guest_hours);
+      const ttl = getSessionTtlSeconds(consumed.mode, consumed.guest_hours);
       const jwt = await createToken({ sub: user.id }, c.env, ttl);
       return c.json({
         status: 'approved',
@@ -153,7 +153,7 @@ qrApp.post('/auth/qr/approve', async (c) => {
     const { token, mode, guestHours } = body;
 
     if (!TOKEN_RE.test(token || '')) return c.json({ error: "Noto'g'ri QR kod" }, 400);
-    if (!MODES.includes(mode)) return c.json({ error: "Noto'g'ri rejim" }, 400);
+    if (!SESSION_MODES.includes(mode)) return c.json({ error: "Noto'g'ri rejim" }, 400);
 
     // My Device uchun 2 xonali kod yuboramiz
     if (mode === 'my_device') {

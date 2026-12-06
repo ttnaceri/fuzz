@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import userApp from './userIndex.js';
 import adminApp from './adminIndex.js';
-import qrApp, { ensureQrTable } from './qrAuth.js';
+import qrApp, { ensureQrTable, getSessionTtlSeconds, SESSION_MODES } from './qrAuth.js';
 import registerAuth, { ensureRegisterTable } from './registerAuth.js';
 import resetAuth, { ensureResetTable } from './resetAuth.js';
 import { createToken } from './utils/jwt.js';
@@ -365,8 +365,9 @@ app.get('/fuzz/api/images/:id', async (c) => {
 // ==========================================
 app.post('/fuzz/api/auth/login', async (c) => {
   try {
-    const { username, password } = await c.req.json();
+    const { username, password, mode = 'my_device', guestHours = 1 } = await c.req.json();
     if (!username || !password) return c.json({ error: 'Parol yoki username xato!' }, 401);
+    if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     const user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
@@ -377,8 +378,9 @@ app.post('/fuzz/api/auth/login', async (c) => {
       await c.env.DB.prepare('UPDATE users SET password = ? WHERE id = ?').bind(await hashPassword(password), user.id).run();
     }
 
-    const token = await createToken({ sub: user.id }, c.env);
-    return c.json({ token, user: publicUser(user) });
+    const ttlSeconds = getSessionTtlSeconds(mode, guestHours);
+    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
+    return c.json({ token, user: publicUser(user), mode, ttlSeconds });
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
 

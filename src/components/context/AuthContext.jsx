@@ -24,28 +24,67 @@ function getAuthSource() {
   return null;
 }
 
+function getTokenExpiryMs(token) {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+    const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const claims = JSON.parse(window.atob(padded));
+    return Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function isExpired(auth) {
+  const expiresAt = getTokenExpiryMs(auth?.token || '');
+  return expiresAt !== null && expiresAt <= Date.now();
+}
+
+function clearStoredAuth(source, auth) {
+  if (source === 'session') {
+    storage.clearAuthSession();
+  } else {
+    storage.clearAuth();
+    if (!auth?.mode || auth.mode === 'my_device') {
+      if (auth?.user?.id) removeAccount(auth.user.id);
+    }
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
 
   const refreshUser = useCallback(async () => {
+    const cached = getStoredAuth();
+    const source = getAuthSource();
+    if (!cached?.user?.id) return null;
+    if (isExpired(cached)) {
+      clearStoredAuth(source, cached);
+      setUser(null);
+      return null;
+    }
+
     try {
-      const cached = getStoredAuth();
-      if (!cached?.user?.id) return null;
       const res = await authService.me();
       if (!res?.user) return null;
       const normalized = normalizeUser(res.user);
-      const source = getAuthSource();
       if (source === 'session') {
-        storage.setAuthSession({ user: normalized, token: cached.token });
+        storage.setAuthSession({ ...cached, user: normalized });
       } else {
-        storage.setAuth({ user: normalized, token: cached.token });
-        saveAccount(normalized, cached.token);
+        storage.setAuth({ ...cached, user: normalized });
+        if (!cached.mode || cached.mode === 'my_device') saveAccount(normalized, cached.token);
       }
       setUser(normalized);
       return normalized;
     } catch (e) {
+      if (e?.status === 401 || e?.status === 403) {
+        clearStoredAuth(source, cached);
+        setUser(null);
+      }
       return null;
     }
   }, []);
@@ -64,13 +103,17 @@ export function AuthProvider({ children }) {
   const setSession = useCallback((sessionUser, sessionToken, mode = 'local') => {
     if (!sessionUser || !sessionToken) return;
     const normalized = normalizeUser(sessionUser);
-    if (mode === 'session') {
+    const authMode = mode === 'session'
+      ? 'fuzz_client'
+      : mode === 'local' ? 'my_device' : mode;
+    const sessionAuth = { user: normalized, token: sessionToken, mode: authMode };
+    if (authMode === 'fuzz_client') {
       storage.clearAuth();
-      storage.setAuthSession({ user: normalized, token: sessionToken });
+      storage.setAuthSession(sessionAuth);
     } else {
       storage.clearAuthSession();
-      storage.setAuth({ user: normalized, token: sessionToken });
-      saveAccount(normalized, sessionToken);
+      storage.setAuth(sessionAuth);
+      if (authMode === 'my_device') saveAccount(normalized, sessionToken);
     }
     setUser(normalized);
   }, []);
@@ -78,16 +121,45 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const cached = getStoredAuth();
     if (cached?.user) {
-      setUser(normalizeUser(cached.user));
-      refreshUser().catch(() => {});
+      if (isExpired(cached)) {
+        clearStoredAuth(getAuthSource(), cached);
+      } else {
+        setUser(normalizeUser(cached.user));
+        refreshUser().catch(() => {});
+      }
     }
     setLoading(false);
   }, [refreshUser]);
 
   useEffect(() => {
     if (!user) return;
+    const checkSession = () => {
+      const cached = getStoredAuth();
+      if (cached && isExpired(cached)) {
+        clearStoredAuth(getAuthSource(), cached);
+        setUser(null);
+        return;
+      }
+      refreshUser().catch(() => {});
+    };
     const interval = setInterval(() => { refreshUser().catch(() => {}); }, 30000);
-    return () => clearInterval(interval);
+    const cached = getStoredAuth();
+    const expiresAt = getTokenExpiryMs(cached?.token || '');
+    const expiryDelay = expiresAt === null ? null : expiresAt - Date.now();
+    const timeout = expiryDelay === null || expiryDelay > 2147483647
+      ? null
+      : setTimeout(checkSession, Math.max(0, expiryDelay));
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') checkSession();
+    };
+    window.addEventListener('focus', checkSession);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      clearInterval(interval);
+      if (timeout !== null) clearTimeout(timeout);
+      window.removeEventListener('focus', checkSession);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [user, refreshUser]);
 
   const login = useCallback(async (credentials) => {
@@ -95,11 +167,9 @@ export function AuthProvider({ children }) {
     if (!res || !res.user || !res.token) throw new Error(res?.error || 'Token olinmadi');
     const normalized = normalizeUser(res.user);
     setUser(normalized);
-    storage.clearAuthSession();
-    storage.setAuth({ user: normalized, token: res.token });
-    saveAccount(normalized, res.token);
+    setSession(normalized, res.token, credentials.mode || 'my_device');
     return normalized;
-  }, []);
+  }, [setSession]);
 
   // Faqat joriy sessiyani tozalaydi (logout tugmasi uchun emas — signOut ishlatiladi)
   const logout = useCallback(async () => {
@@ -115,7 +185,7 @@ export function AuthProvider({ children }) {
     const normalized = normalizeUser(accountUser);
     setUser(normalized);
     storage.clearAuthSession();
-    storage.setAuth({ user: normalized, token: accountToken });
+    storage.setAuth({ user: normalized, token: accountToken, mode: 'my_device' });
     saveAccount(normalized, accountToken);
   }, []);
 
@@ -146,7 +216,7 @@ export function AuthProvider({ children }) {
       const normalized = normalizeUser(nextAccount.user);
       setUser(normalized);
       storage.clearAuthSession();
-      storage.setAuth({ user: normalized, token: nextAccount.token });
+      storage.setAuth({ user: normalized, token: nextAccount.token, mode: 'my_device' });
       saveAccount(normalized, nextAccount.token); // lastUsed yangilanadi
       return normalized;
     }

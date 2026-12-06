@@ -5,7 +5,6 @@ import useToast from '../hooks/useToast.js';
 import useAuth from '../hooks/useAuth.js';
 import { api } from '../services/api.js';
 import { config } from '../config/config.js';
-import { storage } from '../utils/storage.js';
 import { useLanguage } from '../context/useLanguage.js';
 
 class QRBoundary extends Component {
@@ -81,6 +80,8 @@ export default function LoginPage() {
   const returnFrom = location.state?.from || '/account';
 
   const [form, setForm] = useState({ username: '', password: '' });
+  const [sessionMode, setSessionMode] = useState('my_device');
+  const [guestHours, setGuestHours] = useState(1);
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth <= 1024);
@@ -134,14 +135,7 @@ export default function LoginPage() {
 
         setTimeout(() => {
           if (!isMountedRef.current) return;
-          if (mode === 'fuzz_client') {
-            storage.clearAuth();
-            storage.setAuthSession({ user: res.user, token: res.token });
-          } else {
-            storage.clearAuthSession();
-            storage.setAuth({ user: res.user, token: res.token });
-          }
-          setSession(res.user, res.token, mode === 'fuzz_client' ? 'session' : 'local');
+          setSession(res.user, res.token, mode);
           setSuccessPhase('success');
           success(t('common.success'));
 
@@ -161,6 +155,12 @@ export default function LoginPage() {
         return;
       }
 
+      if (res?.status === 'rejected') {
+        setQrStatus('rejected');
+        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+        return;
+      }
+
       setQrStatus('pending');
     } catch (err) {
       if (!isMountedRef.current) return;
@@ -174,14 +174,13 @@ export default function LoginPage() {
 
   useEffect(() => {
     isMountedRef.current = true;
-    if (isMobile) return;
     if (!qrToken) { createQrChallenge(); return; }
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(() => pollStatus(qrToken), POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     };
-  }, [qrToken, isMobile, createQrChallenge, pollStatus]);
+  }, [qrToken, createQrChallenge, pollStatus]);
 
   useEffect(() => {
     return () => {
@@ -218,7 +217,7 @@ export default function LoginPage() {
     }
     setLoading(true);
     try {
-      await login(form);
+      await login({ ...form, mode: sessionMode, guestHours });
       success(t('common.success'));
       navigate(returnFrom, { replace: true });
     } catch (err) {
@@ -233,17 +232,19 @@ export default function LoginPage() {
   const showSuccessOverlay = successPhase !== null;
 
   const styles = {
-    wrapper: { minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#100b0a', padding: '2rem 1rem' },
-    box: { backgroundColor: '#241411', border: '1px solid #48201a', borderRadius: '8px', width: '100%', maxWidth: '800px', boxShadow: '0 10px 40px rgba(0,0,0,0.8)', position: 'relative' },
-    body: { display: 'flex', flexDirection: isMobile ? 'column' : 'row', padding: '2rem', gap: '2rem' },
-    formSide: { flex: '1 1 300px', display: 'flex', flexDirection: 'column' },
-    qrSide: { flex: '0 1 280px', borderLeft: isMobile ? 'none' : '1px solid #48201a', borderTop: isMobile ? '1px solid #48201a' : 'none', paddingLeft: isMobile ? '0' : '2rem', paddingTop: isMobile ? '2rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
-    title: { color: '#8a1200', fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '1.5rem', fontWeight: '700' },
-    input: { width: '100%', padding: '0.8rem 1rem', backgroundColor: '#100b0a', border: '1px solid #48201a', borderRadius: '4px', color: '#f5eeee', outline: 'none', fontSize: '1rem', boxSizing: 'border-box' },
-    errorBox: { backgroundColor: 'rgba(237, 85, 85, 0.1)', border: '1px solid #ed5555', padding: '0.8rem', borderRadius: '4px', color: '#ed5555', marginBottom: '1rem', fontSize: '0.85rem' },
-    btnPrimary: { width: '100%', padding: '0.8rem', color: '#fff', border: 'none', borderRadius: '4px', fontWeight: '600', fontSize: '1rem', cursor: 'pointer', background: 'linear-gradient(90deg, #8a1200 0%, #3d0500 100%)' },
-    footer: { backgroundColor: '#19100e', padding: '1.2rem 2rem', display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #48201a', fontSize: '0.85rem', color: '#b9a6a2' },
-    qrBox: { backgroundColor: '#fff', padding: '1rem', borderRadius: '8px', margin: '1rem 0', position: 'relative', minHeight: 182, minWidth: 182 },
+    wrapper: { minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 15% 15%, rgba(138,18,0,0.2), transparent 34%), #100b0a', padding: 'clamp(1rem, 4vw, 3rem)' },
+    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: '18px', width: '100%', maxWidth: '1080px', boxShadow: '0 24px 80px rgba(0,0,0,0.55)', position: 'relative', overflow: 'hidden' },
+    body: { display: 'flex', flexDirection: isMobile ? 'column' : 'row', padding: 'clamp(1.25rem, 4vw, 3.25rem)', gap: 'clamp(1.5rem, 4vw, 3.5rem)' },
+    formSide: { flex: '1 1 480px', display: 'flex', flexDirection: 'column', minWidth: 0 },
+    qrSide: { flex: '0 1 380px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : 'clamp(1.5rem, 4vw, 3rem)', paddingTop: isMobile ? '2rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
+    title: { color: '#f0b44d', fontSize: '1.2rem', textTransform: 'uppercase', letterSpacing: '0.12em', margin: '0 0 1.5rem', fontWeight: '800' },
+    input: { width: '100%', padding: '1rem 1.1rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '8px', color: '#f5eeee', outline: 'none', fontSize: '1.08rem', boxSizing: 'border-box' },
+    errorBox: { backgroundColor: 'rgba(237, 85, 85, 0.1)', border: '1px solid #ed5555', padding: '0.9rem 1rem', borderRadius: '8px', color: '#ed5555', marginBottom: '1rem', fontSize: '0.95rem' },
+    btnPrimary: { width: '100%', padding: '1rem', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '700', fontSize: '1.05rem', cursor: 'pointer', background: 'linear-gradient(90deg, #9e1b06 0%, #560a02 100%)' },
+    footer: { backgroundColor: '#160d0b', padding: '1.25rem clamp(1.25rem, 4vw, 3.25rem)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', borderTop: '1px solid #48201a', fontSize: '1rem', color: '#b9a6a2' },
+    qrBox: { backgroundColor: '#fff', padding: '1rem', borderRadius: '14px', margin: '1rem 0', position: 'relative', width: 276, height: 276, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', boxShadow: '0 12px 35px rgba(0,0,0,0.28)' },
+    sessionFieldset: { border: '1px solid #48201a', borderRadius: '10px', padding: '0.85rem 1rem 1rem', margin: '0 0 1.25rem', color: '#b9a6a2' },
+    sessionOption: { display: 'flex', alignItems: 'flex-start', gap: '0.7rem', padding: '0.55rem 0', cursor: 'pointer' },
   };
 
   return (
@@ -270,20 +271,52 @@ export default function LoginPage() {
         <div style={styles.body}>
 
           <div style={styles.formSide}>
+            <div style={{ color: '#b9a6a2', fontSize: '0.95rem', marginBottom: '0.6rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>FUZZ</div>
             <h3 style={styles.title}>{t('auth.loginTitle')}</h3>
             {apiError && <div style={styles.errorBox}>{apiError}</div>}
 
             <form onSubmit={handleLogin}>
               <div style={{ marginBottom: '1.2rem' }}>
-                <input type="text" style={styles.input} placeholder={t('auth.usernamePlaceholder')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="username" />
+                <label htmlFor="login-username" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.usernamePlaceholder')}</label>
+                <input id="login-username" type="text" style={styles.input} placeholder={t('auth.usernamePlaceholder')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="username" />
               </div>
               <div style={{ marginBottom: '1.2rem' }}>
-                <input type="password" style={styles.input} placeholder={t('auth.passwordPlaceholder')} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="current-password" />
+                <label htmlFor="login-password" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.passwordPlaceholder')}</label>
+                <input id="login-password" type="password" style={styles.input} placeholder={t('auth.passwordPlaceholder')} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="current-password" />
               </div>
-              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', color: '#b9a6a2', fontSize: '0.85rem' }}>
-                <input type="checkbox" id="remember" style={{ accentColor: '#8a1200' }} />
-                <label htmlFor="remember">{t('auth.rememberMe')}</label>
-              </div>
+              <fieldset style={styles.sessionFieldset}>
+                <legend style={{ padding: '0 0.4rem', color: '#f5eeee', fontWeight: 700 }}>{t('auth.sessionType')}</legend>
+                {['my_device', 'fuzz_client', 'guest', 'single_use'].map((mode) => (
+                  <label key={mode} style={styles.sessionOption}>
+                    <input
+                      type="radio"
+                      name="login-session-mode"
+                      value={mode}
+                      checked={sessionMode === mode}
+                      onChange={() => setSessionMode(mode)}
+                      style={{ marginTop: '0.25rem', accentColor: '#f0b44d' }}
+                    />
+                    <span>
+                      <strong style={{ display: 'block', color: '#f5eeee', fontSize: '0.95rem' }}>{t(`auth.sessionModes.${mode}.title`)}</strong>
+                      <span style={{ display: 'block', fontSize: '0.82rem', lineHeight: 1.45 }}>{t(`auth.sessionModes.${mode}.description`)}</span>
+                    </span>
+                  </label>
+                ))}
+                {sessionMode === 'guest' && (
+                  <label style={{ display: 'block', paddingTop: '0.8rem', color: '#f5eeee', fontSize: '0.9rem' }}>
+                    {t('auth.sessionDuration')}: <strong style={{ color: '#f0b44d' }}>{guestHours} {t('auth.hours')}</strong>
+                    <input
+                      type="range"
+                      min="1"
+                      max="72"
+                      value={guestHours}
+                      onChange={(event) => setGuestHours(Number(event.target.value))}
+                      aria-label={t('auth.sessionDuration')}
+                      style={{ display: 'block', width: '100%', marginTop: '0.65rem', accentColor: '#f0b44d' }}
+                    />
+                  </label>
+                )}
+              </fieldset>
               <button type="submit" style={styles.btnPrimary} disabled={loading}>
                 {loading ? t('auth.signingIn') : t('auth.signIn')}
               </button>
@@ -294,22 +327,23 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {!isMobile && (
-            <div style={styles.qrSide}>
+          <div style={styles.qrSide}>
               <h3 style={styles.title}>{t('auth.qrTitle')}</h3>
               <QRBoundary>
                 <div style={styles.qrBox}>
                   {qrStatus === 'pending' && qrUrl && !showSuccessOverlay && (
-                    <QRCodeSVG value={qrUrl} size={150} />
+                    <QRCodeSVG value={qrUrl} size={240} />
                   )}
                   {qrStatus === 'initializing' && !showSuccessOverlay && (
-                    <div style={{ width: 150, height: 150, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#241411' }}>
+                    <div style={{ width: 240, height: 240, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#241411' }}>
                       <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2rem' }} />
                     </div>
                   )}
-                  {(qrStatus === 'error' || qrStatus === 'expired') && !showSuccessOverlay && (
-                    <div style={{ width: 150, height: 150, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8a1200', fontSize: '0.75rem', textAlign: 'center', padding: '0.5rem' }}>
-                      {qrStatus === 'expired' ? t('auth.qrExpired') : (qrError || t('common.error'))}
+                  {(qrStatus === 'error' || qrStatus === 'expired' || qrStatus === 'rejected') && !showSuccessOverlay && (
+                    <div style={{ width: 240, height: 240, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8a1200', fontSize: '0.95rem', textAlign: 'center', padding: '1rem', boxSizing: 'border-box' }}>
+                      {qrStatus === 'expired'
+                        ? t('auth.qrExpired')
+                        : qrStatus === 'rejected' ? t('auth.qrRejected') : (qrError || t('common.error'))}
                     </div>
                   )}
                   {showSuccessOverlay && (
@@ -317,19 +351,18 @@ export default function LoginPage() {
                   )}
                 </div>
               </QRBoundary>
-              <p style={{ fontSize: '0.8rem', color: '#b9a6a2', textAlign: 'center', lineHeight: 1.4 }}>
+              <p style={{ fontSize: '0.95rem', color: '#c4b1ac', textAlign: 'center', lineHeight: 1.55, maxWidth: '320px' }}>
                 {t('auth.qrInfo')}
               </p>
               {qrStatus === 'pending' && !showSuccessOverlay && (
-                <p style={{ fontSize: '0.7rem', color: '#6b524e', marginTop: '0.5rem' }}>{t('auth.qrTtl')}</p>
+                <p style={{ fontSize: '0.85rem', color: '#92746d', marginTop: '0.4rem' }}>{t('auth.qrTtl')}</p>
               )}
-              {qrStatus === 'error' && !showSuccessOverlay && (
-                <button type="button" onClick={createQrChallenge} style={{ marginTop: '0.5rem', background: 'transparent', color: '#b9a6a2', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: 4, cursor: 'pointer', fontSize: '0.8rem' }}>
+              {(qrStatus === 'error' || qrStatus === 'rejected') && !showSuccessOverlay && (
+                <button type="button" onClick={createQrChallenge} style={{ marginTop: '0.5rem', background: 'transparent', color: '#b9a6a2', border: '1px solid #48201a', padding: '0.65rem 1rem', borderRadius: 6, cursor: 'pointer', fontSize: '0.95rem' }}>
                   {t('common.retry')}
                 </button>
               )}
-            </div>
-          )}
+          </div>
 
         </div>
 

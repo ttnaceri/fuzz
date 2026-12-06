@@ -44,7 +44,7 @@ async function request(method, path, { params, body, headers = {} } = {}) {
   const timeout = setTimeout(() => controller.abort(), config.requestTimeout || 15000);
 
   const finalHeaders = { 'Accept': 'application/json', ...headers };
-  const authToken = storage.getAuth()?.token;
+  const authToken = storage.getAuth()?.token || storage.getAuthSession()?.token;
   if (authToken && !finalHeaders.Authorization) finalHeaders.Authorization = `Bearer ${authToken}`;
   let finalBody;
   

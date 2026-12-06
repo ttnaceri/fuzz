@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import useAuth from '../hooks/useAuth.js';
 import { storage } from '../utils/storage.js';
 import { config } from '../config/config.js';
+import { useLanguage } from '../context/useLanguage.js';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 
@@ -10,6 +11,7 @@ export default function QrAuthPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { user, logout, loading } = useAuth();
+  const { t } = useLanguage();
   const token = params.get('token') || '';
 
   const [state, setState] = useState('confirm'); // confirm | guest_hours | pending_code | sending | approved | rejected | error
@@ -19,7 +21,7 @@ export default function QrAuthPage() {
   const [code, setCode] = useState('');
   const [selectedLabel, setSelectedLabel] = useState('');
 
-  const hasSessionToken = Boolean(storage.getAuth()?.token);
+  const hasSessionToken = Boolean(storage.getAuth()?.token || storage.getAuthSession()?.token);
 
   useEffect(() => {
     if (state !== 'approved') return;
@@ -33,7 +35,7 @@ export default function QrAuthPage() {
     navigate('/login', { replace: true, state: { from: `/qr-auth?token=${token}` } });
   };
 
-  const getJwt = () => storage.getAuth()?.token;
+  const getJwt = () => storage.getAuth()?.token || storage.getAuthSession()?.token;
 
   const callApi = async (endpoint, body) => {
     const jwt = getJwt();
@@ -371,9 +373,9 @@ export default function QrAuthPage() {
         <button type="button" style={primary} disabled={state === 'sending'} onClick={() => chooseMode('my_device', 'My Device')}>
           <i className="fa-solid fa-mobile-screen" style={{ width: 20 }} />
           <span style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700 }}>My Device</div>
+            <div style={{ fontWeight: 700 }}>{t('auth.sessionModes.my_device.title')}</div>
             <div style={{ fontSize: '0.75rem', fontWeight: 400, opacity: 0.85 }}>
-              Cheksiz (Sign Out qilmaguncha) · Telegram kod bilan
+              {t('auth.sessionModes.my_device.description')} · Telegram kod bilan
             </div>
           </span>
         </button>
@@ -381,9 +383,9 @@ export default function QrAuthPage() {
         <button type="button" style={primary} disabled={state === 'sending'} onClick={() => chooseMode('fuzz_client', 'Fuzz Client')}>
           <i className="fa-solid fa-desktop" style={{ width: 20 }} />
           <span style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700 }}>Fuzz Client</div>
+            <div style={{ fontWeight: 700 }}>{t('auth.sessionModes.fuzz_client.title')}</div>
             <div style={{ fontSize: '0.75rem', fontWeight: 400, opacity: 0.85 }}>
-              Cheksiz (Sign Out qilmaguncha)
+              {t('auth.sessionModes.fuzz_client.description')}
             </div>
           </span>
         </button>
@@ -391,9 +393,9 @@ export default function QrAuthPage() {
         <button type="button" style={secondary} disabled={state === 'sending'} onClick={() => chooseMode('guest', 'Guest Session')}>
           <i className="fa-solid fa-user-clock" style={{ width: 20 }} />
           <span style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700 }}>Guest Session</div>
+            <div style={{ fontWeight: 700 }}>{t('auth.sessionModes.guest.title')}</div>
             <div style={{ fontSize: '0.75rem', fontWeight: 400, opacity: 0.7 }}>
-              1 daqiqa – 72 soat (o'zingiz tanlaysiz)
+              {t('auth.sessionModes.guest.description')}
             </div>
           </span>
         </button>
@@ -401,16 +403,16 @@ export default function QrAuthPage() {
         <button type="button" style={secondary} disabled={state === 'sending'} onClick={() => chooseMode('single_use', 'Single Use')}>
           <i className="fa-solid fa-clock" style={{ width: 20 }} />
           <span style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700 }}>Single Use</div>
+            <div style={{ fontWeight: 700 }}>{t('auth.sessionModes.single_use.title')}</div>
             <div style={{ fontSize: '0.75rem', fontWeight: 400, opacity: 0.7 }}>
-              5 daqiqa · bitta harakat uchun
+              {t('auth.sessionModes.single_use.description')}
             </div>
           </span>
         </button>
 
         <button type="button" style={{ ...danger, marginTop: '0.5rem', justifyContent: 'center' }} disabled={state === 'sending'} onClick={reject}>
           <i className="fa-solid fa-ban" />
-          <span>Cancel (Rad etish)</span>
+          <span>{t('auth.reject')}</span>
         </button>
       </div>
     </div>

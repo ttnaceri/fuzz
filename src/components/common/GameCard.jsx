@@ -2,7 +2,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
 import { formatPrice } from '../utils/formatters.js';
 
-export default function GameCard({ game, onAddToCart }) {
+export default function GameCard({ game, onAddToCart, isOwned = false }) {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const cover = game.image || game.cover;
@@ -145,21 +145,32 @@ export default function GameCard({ game, onAddToCart }) {
           >
             <i className="fa-solid fa-circle-info" /> <span>{isMobile ? '' : t('game.details')}</span>
           </Link>
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAddToCart?.(game);
-            }}
-            disabled={isUnavailable}
-            title={isUnavailable ? t('game.unavailable') : t('game.addToCart')}
-            style={{
-              padding: isMobile ? '0.3rem 0.5rem' : '0.5rem',
-              fontSize: isMobile ? '0.7rem' : '1rem',
-            }}
-          >
-            <i className="fa-solid fa-cart-plus" />
-          </button>
+          {isOwned ? (
+            <span className="badge badge-success" style={{ alignSelf: 'center' }}>
+              {t('library.inLibrary')}
+            </span>
+          ) : isOwned === null ? (
+            <button className="btn btn-secondary btn-sm" type="button" disabled>
+              {t('common.loading')}
+            </button>
+          ) : (
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddToCart?.(game);
+              }}
+              disabled={isUnavailable}
+              title={isUnavailable ? t('game.unavailable') : t('game.addToCart')}
+              style={{
+                padding: isMobile ? '0.3rem 0.5rem' : '0.5rem',
+                fontSize: isMobile ? '0.7rem' : '1rem',
+              }}
+            >
+              <i className="fa-solid fa-cart-plus" />
+              <span>{t('game.addToCart')}</span>
+            </button>
+          )}
         </div>
       </div>
     </article>

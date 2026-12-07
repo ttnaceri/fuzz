@@ -19,7 +19,7 @@ export default function OfflineBanner() {
   if (!isOffline) return null;
 
   return (
-    <div style={{
+    <div className="offline-banner" style={{
       position: 'fixed',
       bottom: '1rem',
       left: '50%',

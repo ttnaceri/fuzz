@@ -9,7 +9,7 @@ import { useCart } from '../context/useCart.js';
 import { useLanguage } from '../context/useLanguage.js';
 import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
-import { isMobileDevice } from '../utils/device.js';
+import { installOwnedGameShortcut } from '../services/desktopGameService.js';
 
 export default function GameDetailsPage() {
   const { id } = useParams();
@@ -17,12 +17,17 @@ export default function GameDetailsPage() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const isDesktopApp = Boolean(window.fuzzDesktop);
-  const isMobile = isMobileDevice();
 
   const [game, setGame] = useState(null);
   const [bundles, setBundles] = useState([]);
   const [inWishlist, setInWishlist] = useState(false);
   const [inLibrary, setInLibrary] = useState(false); // Sotib olinganmi?
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [ownershipLoading, setOwnershipLoading] = useState(Boolean(user));
+  const [ownershipError, setOwnershipError] = useState('');
+  const [installStatusError, setInstallStatusError] = useState('');
+  const [installError, setInstallError] = useState('');
   const [wishlistLoading, setWishlistLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -32,8 +37,15 @@ export default function GameDetailsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    let active = true;
     setLoading(true);
     setError(null);
+    setInLibrary(false);
+    setOwnershipLoading(Boolean(user));
+    setOwnershipError('');
+    setInstallStatusError('');
+    setInstallError('');
+    setIsInstalled(false);
 
     gameService
       .getGameById(id, { signal: controller.signal })
@@ -57,21 +69,45 @@ export default function GameDetailsPage() {
             })
             .catch(() => {});
 
-          // Agar user login qilgan bo'lsa, u o'yinni sotib olganmi-yo'qmi tekshiramiz
           if (user) {
             api.get(`/api/users/${user.id}/owns/${g.id}`)
-              .then(res => setInLibrary(res.owned || false))
-              .catch(() => {});
+              .then(async (res) => {
+                if (!active) return;
+                const owned = Boolean(res.owned);
+                setInLibrary(owned);
+                if (owned && isDesktopApp) {
+                  try {
+                    setIsInstalled(await window.fuzzDesktop.isGameInstalled(g.id));
+                  } catch (statusError) {
+                    setInstallStatusError(statusError.message || t('common.error'));
+                  }
+                }
+              })
+              .catch((ownershipRequestError) => {
+                if (active) setOwnershipError(ownershipRequestError.message || t('common.error'));
+              })
+              .finally(() => {
+                if (active) setOwnershipLoading(false);
+              });
+          } else {
+            setInLibrary(false);
+            setOwnershipLoading(false);
           }
+        } else {
+          setInLibrary(false);
+          setOwnershipLoading(false);
         }
       })
       .catch((err) => {
-        if (err.name !== 'AbortError') setError(err);
+        if (err.name !== 'AbortError' && active) setError(err);
       })
       .finally(() => setLoading(false));
 
-    return () => controller.abort();
-  }, [id, user]);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [id, user, isDesktopApp, t]);
 
   useEffect(() => {
     if (user && game) {
@@ -100,6 +136,21 @@ export default function GameDetailsPage() {
     if (inLibrary) return; // Sotib olingan bo'lsa savatga qo'shmaymiz
     addItem({ ...game, finalPrice }); // finalPrice ni saqlaymiz (savatda to'g'ri ko'rsatish uchun)
     success(`"${game.title}" ${t('game.addedToCart')}`);
+  };
+
+  const handleInstall = async () => {
+    setInstalling(true);
+    setInstallError('');
+    try {
+      await installOwnedGameShortcut(game);
+      setIsInstalled(true);
+      success(`${game.title}: ${t('library.installed')}`);
+    } catch (installError) {
+      setInstallError(installError.message || t('common.error'));
+      toastError(installError.message || t('common.error'));
+    } finally {
+      setInstalling(false);
+    }
   };
 
   const toggleWishlist = async () => {
@@ -201,20 +252,37 @@ export default function GameDetailsPage() {
           <div className="game-details__actions" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             {inLibrary ? (
               isDesktopApp ? (
-                <Link to={`/game/${game.id}/play`} className="btn btn-primary btn-block">
-                  <i className="fa-solid fa-play" /> {t('library.play')}
-                </Link>
-              ) : isMobile ? (
-                <p className="text-muted">{t('game.desktopOnly')}</p>
+                installStatusError ? (
+                  <p className="form-error" role="alert">{installStatusError}</p>
+                ) : isInstalled ? (
+                  <Link to={`/game/${game.id}/play`} className="btn btn-primary btn-block">
+                    <i className="fa-solid fa-play" /> {t('library.play')}
+                  </Link>
+                ) : (
+                  <>
+                    <button
+                      className="btn btn-primary btn-block"
+                      type="button"
+                      onClick={handleInstall}
+                      disabled={installing || unavailable || Boolean(installStatusError)}
+                    >
+                      <i className={`fa-solid ${installing ? 'fa-spinner fa-spin' : 'fa-download'}`} />
+                      {installing ? t('library.installing') : t('library.install')}
+                    </button>
+                    {installError && <p className="form-error" role="alert">{installError}</p>}
+                  </>
+                )
               ) : (
-                <a
-                  href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
-                  className="btn btn-primary btn-block"
-                  download
-                >
-                  <i className="fa-solid fa-download" /> {t('header.setupDownload')}
-                </a>
+                <span className="btn btn-secondary btn-block" aria-label={t('library.inLibrary')}>
+                  <i className="fa-solid fa-check" /> {t('library.inLibrary')}
+                </span>
               )
+            ) : ownershipLoading ? (
+              <button className="btn btn-secondary btn-block" type="button" disabled>
+                <i className="fa-solid fa-spinner fa-spin" /> {t('common.loading')}
+              </button>
+            ) : ownershipError ? (
+              <p className="form-error" role="alert">{ownershipError}</p>
             ) : (
               <button
                 className="btn btn-primary btn-block"

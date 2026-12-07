@@ -208,6 +208,65 @@
   gap: 1.25rem;
 }
 
+html.fuzz-break-menu-open,
+html.fuzz-break-menu-open body,
+html.fuzz-break-menu-open #root,
+html.fuzz-break-menu-open .app-shell {
+  min-height: 100%;
+  background: transparent !important;
+}
+html.fuzz-break-menu-open .toast-host,
+html.fuzz-break-menu-open .offline-banner {
+  display: none !important;
+}
+.break-menu-overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.66);
+  color: #f5eeee;
+  backdrop-filter: blur(3px);
+}
+.break-menu-card {
+  width: min(440px, 100%);
+  padding: 2rem;
+  border: 1px solid rgba(240, 180, 77, 0.38);
+  border-radius: 18px;
+  background: rgba(24, 13, 11, 0.96);
+  box-shadow: 0 24px 90px rgba(0, 0, 0, 0.5);
+  text-align: center;
+}
+.break-menu-card__logo {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+}
+.break-menu-card__eyebrow {
+  margin: 0.6rem 0 0;
+  color: #f0b44d;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+}
+.break-menu-card h1 {
+  margin: 0.35rem 0;
+  font-size: clamp(1.7rem, 5vw, 2.2rem);
+}
+.break-menu-card__subtitle,
+.break-menu-card__hint {
+  color: #c9b8b2;
+}
+.break-menu-card__resume {
+  width: 100%;
+  margin-top: 1rem;
+}
+.break-menu-card__hint {
+  margin: 1rem 0 0;
+  font-size: 0.82rem;
+}
+
 /* =========================================
    6. HEADER & NAVBAR
    ========================================= */

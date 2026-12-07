@@ -6,6 +6,8 @@ const test = require('node:test');
 const {
   ensureAccountData,
   ensureRuntimeLayout,
+  isGameInstalled,
+  resolveGameShortcutPaths,
   resolveInstalledGameShortcut,
 } = require('./runtime-layout.cjs');
 
@@ -84,4 +86,35 @@ test('resolves the installed game shortcut and rejects invalid or missing instal
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('reports whether a game shortcut is installed', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-install-status-'));
+  try {
+    assert.equal(await isGameInstalled(root, 'game-123'), false);
+    const gameDirectory = path.join(root, 'games', 'installed', 'game-123');
+    await fs.mkdir(gameDirectory, { recursive: true });
+    await fs.writeFile(path.join(gameDirectory, 'game-123.lnk'), '');
+    assert.equal(await isGameInstalled(root, 'game-123'), true);
+    await assert.rejects(isGameInstalled(root, '../unsafe'), /valid game ID/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('builds safe per-game shortcut paths and rejects unsafe launch URLs', () => {
+  const root = path.join(os.tmpdir(), 'fuzz-install-paths');
+  const paths = resolveGameShortcutPaths(root, 'game-123', 'Example: Game?', 'https://example.com/play');
+  assert.equal(paths.gameDirectory, path.join(root, 'games', 'installed', 'game-123'));
+  assert.equal(paths.shortcutPath, path.join(paths.gameDirectory, 'game-123.lnk'));
+  assert.equal(paths.gameUrl, 'https://example.com/play');
+
+  assert.throws(
+    () => resolveGameShortcutPaths(root, 'game-123', 'Example Game', 'javascript:alert(1)'),
+    /HTTP or HTTPS/,
+  );
+  assert.throws(
+    () => resolveGameShortcutPaths(root, '../unsafe', 'Example Game', 'https://example.com'),
+    /valid game ID/,
+  );
 });

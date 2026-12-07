@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { api } from '../services/api.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
-import { isMobileDevice } from '../utils/device.js';
+import { installOwnedGameShortcut } from '../services/desktopGameService.js';
+import useToast from '../hooks/useToast.js';
 
 function getGameGenres(game) {
   const values = Array.isArray(game.genres)
@@ -26,7 +27,6 @@ export default function LibraryPage() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const isDesktopApp = Boolean(window.fuzzDesktop);
-  const isMobile = isMobileDevice();
   const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -34,6 +34,12 @@ export default function LibraryPage() {
   const [search, setSearch] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('');
   const [availability, setAvailability] = useState('all');
+  const [installedIds, setInstalledIds] = useState(new Set());
+  const [installStatusLoading, setInstallStatusLoading] = useState(isDesktopApp);
+  const [installStatusError, setInstallStatusError] = useState('');
+  const [installingGameId, setInstallingGameId] = useState('');
+  const [installError, setInstallError] = useState('');
+  const { success, error: toastError } = useToast();
 
   useEffect(() => {
     if (!user) {
@@ -44,10 +50,32 @@ export default function LibraryPage() {
     let active = true;
     setLoading(true);
     setLoadError(false);
+    setInstallError('');
+    setInstallStatusError('');
+    setInstallStatusLoading(isDesktopApp);
 
     api.get(`/api/users/${user.id}/library`)
       .then((data) => {
-        if (active) setGames(Array.isArray(data?.games) ? data.games : []);
+        if (!active) return;
+        const libraryGames = Array.isArray(data?.games) ? data.games : [];
+        setGames(libraryGames);
+        if (isDesktopApp) {
+          Promise.all(libraryGames.map(async (game) => (
+            [String(game.id), await window.fuzzDesktop.isGameInstalled(game.id)]
+          )))
+            .then((statuses) => {
+              if (active) setInstalledIds(new Set(statuses.filter(([, installed]) => installed).map(([id]) => id)));
+            })
+            .catch((statusError) => {
+              if (active) setInstallStatusError(statusError.message || t('common.error'));
+            })
+            .finally(() => {
+              if (active) setInstallStatusLoading(false);
+            });
+        } else {
+          setInstalledIds(new Set());
+          setInstallStatusLoading(false);
+        }
       })
       .catch(() => {
         if (active) setLoadError(true);
@@ -59,7 +87,23 @@ export default function LibraryPage() {
     return () => {
       active = false;
     };
-  }, [user, reloadKey]);
+  }, [user, reloadKey, isDesktopApp, t]);
+
+  const handleInstall = async (game) => {
+    const gameId = String(game.id);
+    setInstallingGameId(gameId);
+    setInstallError('');
+    try {
+      await installOwnedGameShortcut(game);
+      setInstalledIds((ids) => new Set([...ids, gameId]));
+      success(`${game.title}: ${t('library.installed')}`);
+    } catch (error) {
+      setInstallError(error.message || t('common.error'));
+      toastError(error.message || t('common.error'));
+    } finally {
+      setInstallingGameId('');
+    }
+  };
 
   const genres = useMemo(
     () => [...new Set(games.flatMap(getGameGenres))].sort((a, b) => a.localeCompare(b)),
@@ -148,6 +192,9 @@ export default function LibraryPage() {
             {t('library.results')}: {filteredGames.length} / {games.length}
           </p>
 
+          {installStatusError && <p className="form-error" role="alert">{installStatusError}</p>}
+          {installError && <p className="form-error" role="alert">{installError}</p>}
+
           {filteredGames.length === 0 ? (
             <div className="library-empty library-empty--filtered">
               <i className="fa-solid fa-magnifying-glass" aria-hidden="true" />
@@ -195,22 +242,33 @@ export default function LibraryPage() {
                           ))}
                         </div>
                       )}
-                      {isDesktopApp ? (
+                      {isDesktopApp ? installStatusLoading ? (
+                        <button className="library-card__play" type="button" disabled>
+                          <i className="fa-solid fa-spinner fa-spin" aria-hidden="true" />
+                          {t('common.loading')}
+                        </button>
+                      ) : installStatusError ? (
+                        <span className="text-muted">{t('library.notInstalled')}</span>
+                      ) : installedIds.has(String(game.id)) ? (
                         <Link to={`/game/${game.id}/play`} className="library-card__play">
                           <i className="fa-solid fa-play" aria-hidden="true" />
                           {t('library.play')}
                         </Link>
-                      ) : isMobile ? (
-                        <p className="text-muted">{t('game.desktopOnly')}</p>
                       ) : (
-                        <a
-                          href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
+                        <button
                           className="library-card__play"
-                          download
+                          type="button"
+                          onClick={() => handleInstall(game)}
+                          disabled={installingGameId === String(game.id) || isGameUnavailable(game)}
                         >
-                          <i className="fa-solid fa-download" aria-hidden="true" />
-                          {t('header.setupDownload')}
-                        </a>
+                          <i className={`fa-solid ${installingGameId === String(game.id) ? 'fa-spinner fa-spin' : 'fa-download'}`} aria-hidden="true" />
+                          {installingGameId === String(game.id) ? t('library.installing') : t('library.install')}
+                        </button>
+                      ) : (
+                        <span className="library-card__play" aria-label={t('library.inLibrary')}>
+                          <i className="fa-solid fa-check" aria-hidden="true" />
+                          {t('library.inLibrary')}
+                        </span>
                       )}
                     </div>
                   </article>

@@ -19,6 +19,7 @@ const DIRECTORY_PATHS = [
 ];
 
 const GAME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const GAME_TITLE_PATTERN = /[<>:"/\\|?*\x00-\x1f]/g;
 
 const DEFAULT_FILES = {
   'config/client.json': { language: 'uz', theme: 'dark', autoStart: false },
@@ -92,7 +93,11 @@ async function resolveInstalledGameShortcut(root, gameId) {
   try {
     entries = await fs.readdir(gameDirectory, { withFileTypes: true });
   } catch (error) {
-    if (error.code === 'ENOENT') throw new Error('This game is not installed in Fuzz Setup.');
+    if (error.code === 'ENOENT') {
+      const notInstalledError = new Error('This game is not installed in Fuzz Setup.');
+      notInstalledError.code = 'GAME_NOT_INSTALLED';
+      throw notInstalledError;
+    }
     throw error;
   }
 
@@ -100,12 +105,62 @@ async function resolveInstalledGameShortcut(root, gameId) {
     (entry) => entry.isFile() && path.extname(entry.name).toLowerCase() === '.lnk',
   );
   if (shortcuts.length !== 1) {
-    throw new Error(shortcuts.length === 0
+    const error = new Error(shortcuts.length === 0
       ? 'The installed game shortcut was not found.'
       : 'Multiple shortcuts were found for this installed game.');
+    error.code = shortcuts.length === 0 ? 'GAME_NOT_INSTALLED' : 'GAME_SHORTCUT_AMBIGUOUS';
+    throw error;
   }
 
   return path.join(gameDirectory, shortcuts[0].name);
 }
 
-module.exports = { ensureAccountData, ensureRuntimeLayout, resolveInstalledGameShortcut };
+async function isGameInstalled(root, gameId) {
+  try {
+    await resolveInstalledGameShortcut(root, gameId);
+    return true;
+  } catch (error) {
+    if (error.code === 'GAME_NOT_INSTALLED' || error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function resolveGameShortcutPaths(root, gameId, title, rawUrl) {
+  const id = String(gameId || '');
+  if (!GAME_ID_PATTERN.test(id)) {
+    throw new Error('A valid game ID is required to install a game.');
+  }
+
+  const name = String(title || '').trim();
+  if (!name) throw new Error('A game title is required to install a game.');
+
+  let gameUrl;
+  try {
+    gameUrl = new URL(String(rawUrl || ''));
+  } catch {
+    throw new Error('A valid game URL is required to install a game.');
+  }
+  if (!['http:', 'https:'].includes(gameUrl.protocol) || gameUrl.username || gameUrl.password) {
+    throw new Error('Game URLs must use HTTP or HTTPS and cannot contain credentials.');
+  }
+
+  const safeTitle = name.replace(GAME_TITLE_PATTERN, '').replace(/[. ]+$/g, '').slice(0, 100).trim();
+  if (!safeTitle) throw new Error('The game title cannot be used as a shortcut name.');
+
+  const gameDirectory = path.join(root, 'games', 'installed', id);
+  return {
+    gameDirectory,
+    shortcutPath: path.join(gameDirectory, `${id}.lnk`),
+    manifestPath: path.join(root, 'games', 'manifests', `${id}.json`),
+    title: name,
+    gameUrl: gameUrl.toString(),
+  };
+}
+
+module.exports = {
+  ensureAccountData,
+  ensureRuntimeLayout,
+  isGameInstalled,
+  resolveGameShortcutPaths,
+  resolveInstalledGameShortcut,
+};

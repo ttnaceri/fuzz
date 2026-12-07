@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useAuth from '../hooks/useAuth.js';
+import { useTheme } from '../context/useTheme.js';
 import { api } from '../services/api.js';
 
 const HELP = {
@@ -11,6 +12,46 @@ const HELP = {
   refill: 'Use "refill stars <amount>" for a Telegram Stars invoice, or "refill card" to see cards and request a card top-up.',
   cancel: 'Cancels your latest pending card top-up request.',
   clear: 'Clears the console output.',
+  cls: 'Clears the console output.',
+  open: 'Opens a Fuzz page. Examples: open store, open library, open wallet/topup.',
+  darkmode: 'Use "darkmode true" to enable dark mode or "darkmode false" to disable it.',
+};
+
+const OPENABLE_PAGES = {
+  home: '/',
+  store: '/store',
+  categories: '/categories',
+  'new-releases': '/new-releases',
+  'special-offers': '/special-offers',
+  'free-games': '/free-games',
+  'top-sellers': '/top-sellers',
+  search: '/search',
+  companies: '/companies',
+  library: '/library',
+  downloads: '/downloads',
+  wishlist: '/wishlist',
+  cart: '/cart',
+  'wallet/history': '/wallet/history',
+  'wallet/topup': '/wallet/topup',
+  'wallet/refund': '/wallet/refund',
+  promocodes: '/promocodes',
+  purchases: '/purchases',
+  profile: '/profile',
+  account: '/account',
+  settings: '/settings',
+  security: '/security',
+  'qr-scan': '/qr-scan',
+  community: '/community',
+  discussions: '/discussions',
+  activity: '/activity',
+  friends: '/friends',
+  groups: '/groups',
+  reviews: '/reviews',
+  news: '/news',
+  events: '/events',
+  support: '/support',
+  about: '/about',
+  notifications: '/notifications',
 };
 
 function isEditableTarget(target) {
@@ -24,6 +65,7 @@ export default function UserConsole() {
   const { isAuthenticated, loading: authLoading, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const { setTheme } = useTheme();
   const [isOpen, setIsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [input, setInput] = useState('');
@@ -123,6 +165,32 @@ export default function UserConsole() {
     }
     if (normalized === 'clear' || normalized === 'cls') {
       setHistory([]);
+      return;
+    }
+    const darkModeMatch = normalized.match(/^darkmode\s+(true|false)$/);
+    if (darkModeMatch) {
+      const theme = darkModeMatch[1] === 'true' ? 'dark' : 'light';
+      setTheme(theme);
+      appendOutput(`${theme === 'dark' ? 'Dark mode' : 'Light mode'} enabled.`);
+      return;
+    }
+    if (normalized === 'darkmode' || normalized.startsWith('darkmode ')) {
+      appendOutput('Usage: darkmode <true|false>');
+      return;
+    }
+    const openMatch = normalized.match(/^open\s+([a-z0-9-]+(?:\/[a-z0-9-]+)*)$/);
+    if (openMatch) {
+      const page = OPENABLE_PAGES[openMatch[1]];
+      if (!page) {
+        appendOutput(`Unknown page "${openMatch[1]}". Use "help open" for available pages.`);
+        return;
+      }
+      await closeConsole();
+      navigate(page);
+      return;
+    }
+    if (normalized === 'open' || normalized.startsWith('open ')) {
+      appendOutput('Usage: open <page_name>');
       return;
     }
     if (normalized === '/logout') {

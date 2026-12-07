@@ -10,6 +10,7 @@ import { hashPassword, verifyPassword, randomPasswordHash } from './utils/passwo
 import {
   ensureRoleSchema,
   getAuthUser,
+  isAdminRole,
   parseRolePermissions,
   requireAuth,
   requireAdmin,
@@ -549,6 +550,31 @@ app.post('/fuzz/api/admin/console', async (c) => {
         }
       }
       response = `Chegirma qo'llanildi.`;
+    } else if (action === 'edittgid') {
+      const currentUser = c.get('user');
+      if (!isAdminRole(currentUser.role) && !currentUser.permissions.includes('manage_users')) {
+        return c.json({ error: 'edittgid uchun manage_users ruxsati kerak' }, 403);
+      }
+
+      const oldTelegramId = parts[1];
+      const newTelegramId = parts[2];
+      if (parts.length !== 3 || !/^\d{6,15}$/.test(oldTelegramId || '') || !/^\d{6,15}$/.test(newTelegramId || '')) {
+        return c.json({ error: 'Foydalanish: edittgid <eski_id> <yangi_id> (har biri 6–15 raqam)' }, 400);
+      }
+      if (oldTelegramId === newTelegramId) {
+        return c.json({ error: 'Eski va yangi Telegram ID bir xil' }, 400);
+      }
+
+      const user = await c.env.DB.prepare('SELECT id, username FROM users WHERE telegram_id = ?')
+        .bind(oldTelegramId).first();
+      if (!user) return c.json({ error: 'Eski Telegram ID bilan foydalanuvchi topilmadi' }, 404);
+      const existing = await c.env.DB.prepare('SELECT id FROM users WHERE telegram_id = ? AND id != ?')
+        .bind(newTelegramId, user.id).first();
+      if (existing) return c.json({ error: 'Yangi Telegram ID boshqa foydalanuvchiga biriktirilgan' }, 409);
+
+      await c.env.DB.prepare('UPDATE users SET telegram_id = ? WHERE id = ?')
+        .bind(newTelegramId, user.id).run();
+      response = `${user.username} foydalanuvchisining Telegram ID si yangilandi.`;
     } else if (action === 'newname' || action === 'newuser') {
       const newName = parts[1];
       const newBalance = parseFloat(parts[2]) || 0;
@@ -570,7 +596,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
       await c.env.DB.prepare('UPDATE users SET role = "user" WHERE username = ?').bind(username).run();
       response = `${username} blokdan chiqarildi.`;
     } else if (action === 'help') {
-      response = 'kill, give, take, discount, newName, newUpd, ban, unBan, open, clear, exit';
+      response = 'kill, give, take, discount, newName, newUpd, ban, unBan, edittgid, open, darkmode, clear, cls, exit';
     }
 
     return c.json({ message: response });

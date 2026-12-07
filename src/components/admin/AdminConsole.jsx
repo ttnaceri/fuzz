@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api.js';
+import { useTheme } from '../context/useTheme.js';
 
-const COMMANDS = ['help', 'cls', 'clear', 'exit', 'kill', 'give', 'take', 'discount', 'newName', 'newUpd', 'ban', 'unBan', 'open'];
+const COMMANDS = ['help', 'cls', 'clear', 'exit', 'kill', 'give', 'take', 'discount', 'newName', 'newUpd', 'ban', 'unBan', 'open', 'darkmode', 'edittgid'];
 
 export default function AdminConsole() {
   const [isOpen, setIsOpen] = useState(false);
@@ -11,6 +12,7 @@ export default function AdminConsole() {
   const [suggestions, setSuggestions] = useState([]);
   const inputRef = useRef(null);
   const navigate = useNavigate();
+  const { setTheme } = useTheme();
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -46,6 +48,18 @@ export default function AdminConsole() {
     if (cmd === 'clear') { setHistory([]); return; }
     if (cmd === 'cls') { setHistory([]); return; }
     if (cmd === 'exit') { setIsOpen(false); navigate('/'); return; }
+
+    const darkModeMatch = cmd.match(/^darkmode\s+(true|false)$/);
+    if (darkModeMatch) {
+      const theme = darkModeMatch[1] === 'true' ? 'dark' : 'light';
+      setTheme(theme);
+      setHistory(prev => [...prev, { type: 'output', text: `${theme === 'dark' ? 'Dark mode' : 'Light mode'} enabled.` }]);
+      return;
+    }
+    if (cmd === 'darkmode' || cmd.startsWith('darkmode ')) {
+      setHistory(prev => [...prev, { type: 'output', text: 'Usage: darkmode <true|false>' }]);
+      return;
+    }
     
     // Sahifaga o'tish
     if (cmd.startsWith('open ')) {
@@ -82,7 +96,7 @@ export default function AdminConsole() {
       
       <div style={{ flex: 1, padding: '1rem', overflowY: 'auto', backgroundColor: '#100b0a', fontFamily: 'monospace', fontSize: '0.85rem' }}>
         <div style={{ color: '#b9a6a2', marginBottom: '1rem' }}>
-          Buyruqlar: kill, give, take, discount, newName, newUpd, ban, unBan, open, clear, exit.<br/>
+          Buyruqlar: kill, give, take, discount, newName, newUpd, ban, unBan, edittgid, open, darkmode, clear, cls, exit.<br/>
           Yordam uchun <strong>help</strong> deb yozing.
         </div>
         {history.map((h, i) => <div key={i} style={{ color: h.type === 'input' ? '#f5eeee' : '#43b581', marginBottom: '0.3rem' }}>{h.type === 'input' ? '> ' : ''}{h.text}</div>)}

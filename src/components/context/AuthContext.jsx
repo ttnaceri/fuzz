@@ -198,6 +198,13 @@ export function AuthProvider({ children }) {
     };
   }, [user?.id]);
 
+  useEffect(() => {
+    if (!window.fuzzDesktop || !user?.telegram_id) return;
+    window.fuzzDesktop.ensureAccountData(user).catch((error) => {
+      console.error('[desktop] Could not sync local account files:', error);
+    });
+  }, [user?.id, user?.telegram_id, user?.username, user?.email, user?.role, user?.balance]);
+
   const login = useCallback(async (credentials) => {
     const res = await authService.login(credentials);
     if (!res || !res.user || !res.token) throw new Error(res?.error || 'Token olinmadi');

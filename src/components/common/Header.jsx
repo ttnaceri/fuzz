@@ -101,6 +101,16 @@ export default function Header() {
 
         <div className="header__actions" style={{ marginLeft: '1rem', flexShrink: 0 }}>
           {!isMobile && (
+            <a
+              href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
+              className="btn btn-primary btn-sm"
+              download
+            >
+              <i className="fa-solid fa-download" style={{ marginRight: '0.4rem' }} />
+              {t('header.download')}
+            </a>
+          )}
+          {!isMobile && (
             <button onClick={() => setLang(lang === 'uz' ? 'ru' : lang === 'ru' ? 'en' : 'uz')} className="btn btn-ghost btn-sm" style={{ fontWeight: 'bold' }}>
               {lang.toUpperCase()}
             </button>

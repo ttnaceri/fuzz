@@ -21,11 +21,17 @@ import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import integrationApp from './integrationIndex.js';
 import { deleteExpiredPromoCodes } from './utils/promoCodes.js';
+import {
+  requestAdminTelegramIdChange,
+  verifyAdminTelegramIdChange,
+} from './utils/adminTelegramIdChange.js';
 
 const app = new Hono();
 
+const allowedOrigins = ['https://fuzz-tau.vercel.app', 'http://localhost:5173', 'http://localhost:3000', 'fuzz://app'];
+
 app.use('*', cors({
-  origin: ['https://fuzz-tau.vercel.app', 'http://localhost:5173', 'http://localhost:3000'],
+  origin: (origin) => allowedOrigins.includes(origin) ? origin : undefined,
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
@@ -556,6 +562,20 @@ app.post('/fuzz/api/admin/console', async (c) => {
         return c.json({ error: 'edittgid uchun manage_users ruxsati kerak' }, 403);
       }
 
+      if (parts[1]?.toLowerCase() === 'verify') {
+        const oldTelegramId = parts[2];
+        const code = parts[3];
+        if (parts.length !== 4 || !/^\d{6,15}$/.test(oldTelegramId || '')) {
+          return c.json({ error: 'Foydalanish: edittgid verify <eski_id> <3_xonali_kod>' }, 400);
+        }
+        const result = await verifyAdminTelegramIdChange({
+          db: c.env.DB,
+          oldTelegramId,
+          code,
+        });
+        return c.json(result.error ? { error: result.error } : { message: result.message }, result.status);
+      }
+
       const oldTelegramId = parts[1];
       const newTelegramId = parts[2];
       if (parts.length !== 3 || !/^\d{6,15}$/.test(oldTelegramId || '') || !/^\d{6,15}$/.test(newTelegramId || '')) {
@@ -565,16 +585,14 @@ app.post('/fuzz/api/admin/console', async (c) => {
         return c.json({ error: 'Eski va yangi Telegram ID bir xil' }, 400);
       }
 
-      const user = await c.env.DB.prepare('SELECT id, username FROM users WHERE telegram_id = ?')
-        .bind(oldTelegramId).first();
-      if (!user) return c.json({ error: 'Eski Telegram ID bilan foydalanuvchi topilmadi' }, 404);
-      const existing = await c.env.DB.prepare('SELECT id FROM users WHERE telegram_id = ? AND id != ?')
-        .bind(newTelegramId, user.id).first();
-      if (existing) return c.json({ error: 'Yangi Telegram ID boshqa foydalanuvchiga biriktirilgan' }, 409);
-
-      await c.env.DB.prepare('UPDATE users SET telegram_id = ? WHERE id = ?')
-        .bind(newTelegramId, user.id).run();
-      response = `${user.username} foydalanuvchisining Telegram ID si yangilandi.`;
+      const result = await requestAdminTelegramIdChange({
+        db: c.env.DB,
+        botToken: c.env.BOT_TOKEN,
+        oldTelegramId,
+        newTelegramId,
+      });
+      if (result.error) return c.json({ error: result.error }, result.status);
+      response = result.message;
     } else if (action === 'newname' || action === 'newuser') {
       const newName = parts[1];
       const newBalance = parseFloat(parts[2]) || 0;
@@ -596,7 +614,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
       await c.env.DB.prepare('UPDATE users SET role = "user" WHERE username = ?').bind(username).run();
       response = `${username} blokdan chiqarildi.`;
     } else if (action === 'help') {
-      response = 'kill, give, take, discount, newName, newUpd, ban, unBan, edittgid, open, darkmode, clear, cls, exit';
+      response = 'kill, give, take, discount, newName, newUpd, ban, unBan, edittgid <eski_id> <yangi_id>, edittgid verify <eski_id> <3_xonali_kod>, open, darkmode, clear, cls, exit';
     }
 
     return c.json({ message: response });

@@ -96,7 +96,7 @@ export default function AdminConsole() {
       
       <div style={{ flex: 1, padding: '1rem', overflowY: 'auto', backgroundColor: '#100b0a', fontFamily: 'monospace', fontSize: '0.85rem' }}>
         <div style={{ color: '#b9a6a2', marginBottom: '1rem' }}>
-          Buyruqlar: kill, give, take, discount, newName, newUpd, ban, unBan, edittgid, open, darkmode, clear, cls, exit.<br/>
+          Buyruqlar: kill, give, take, discount, newName, newUpd, ban, unBan, edittgid &lt;eski_id&gt; &lt;yangi_id&gt;, edittgid verify &lt;eski_id&gt; &lt;3_xonali_kod&gt;, open, darkmode, clear, cls, exit.<br/>
           Yordam uchun <strong>help</strong> deb yozing.
         </div>
         {history.map((h, i) => <div key={i} style={{ color: h.type === 'input' ? '#f5eeee' : '#43b581', marginBottom: '0.3rem' }}>{h.type === 'input' ? '> ' : ''}{h.text}</div>)}

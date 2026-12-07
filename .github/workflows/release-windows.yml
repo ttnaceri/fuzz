@@ -1,0 +1,55 @@
+name: Build Windows installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download Electron runtime
+        run: node node_modules/electron/install.js
+
+      - name: Build updater helper
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-build\bin | Out-Null
+          go build -trimpath -ldflags "-s -w" -o release-build\bin\updater.exe .\desktop\updater\main.go
+
+      - name: Build Windows installer
+        run: npm run desktop:dist
+
+      - name: Publish GitHub release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @("release\FuzzSetup.exe", "release\latest.yml")
+          if (Test-Path "release\FuzzSetup.exe.blockmap") {
+            $assets += "release\FuzzSetup.exe.blockmap"
+          }
+          gh release create $env:GITHUB_REF_NAME @assets `
+            --title "Fuzz $env:GITHUB_REF_NAME" `
+            --generate-notes

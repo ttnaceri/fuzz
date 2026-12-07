@@ -10,6 +10,8 @@
 # Node
 node_modules/
 dist/
+release/
+release-build/
 .vite/
 
 # Wrangler

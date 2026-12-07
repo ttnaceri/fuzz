@@ -1,0 +1,67 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { ensureAccountData, ensureRuntimeLayout } = require('./runtime-layout.cjs');
+
+test('creates the documented Fuzz runtime folders and default config', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-layout-'));
+  try {
+    await ensureRuntimeLayout(root);
+    for (const relativePath of [
+      'bin/resources',
+      'config',
+      'userdata',
+      'games/installed',
+      'games/manifests',
+      'games/downloading',
+      'games/staging',
+      'cache/images',
+      'cache/web',
+      'cache/catalog',
+      'logs',
+      'updates/downloading',
+      'updates/staging',
+      'temp',
+    ]) {
+      assert.equal((await fs.stat(path.join(root, relativePath))).isDirectory(), true);
+    }
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'config/libraries.json'), 'utf8')), []);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'config/client.json'), 'utf8')), {
+      language: 'uz',
+      theme: 'dark',
+      autoStart: false,
+    });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('creates per-Telegram account files without overwriting user data', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-account-'));
+  const user = { id: 'user-id', username: 'test-user', telegram_id: '123456789', balance: 12.5 };
+  try {
+    const accountRoot = await ensureAccountData(root, user);
+    const wishlistPath = path.join(accountRoot, 'wishlist.json');
+    await fs.writeFile(wishlistPath, '["saved-game"]');
+    await ensureAccountData(root, user);
+
+    assert.equal(path.basename(accountRoot), user.telegram_id);
+    assert.deepEqual(JSON.parse(await fs.readFile(wishlistPath, 'utf8')), ['saved-game']);
+    assert.equal(JSON.parse(await fs.readFile(path.join(accountRoot, 'profile.json'), 'utf8')).balance, 12.5);
+    assert.equal((await fs.stat(path.join(accountRoot, 'impressions'))).isDirectory(), true);
+    assert.equal((await fs.stat(path.join(accountRoot, 'games'))).isDirectory(), true);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects invalid Telegram IDs instead of creating unsafe account paths', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-invalid-account-'));
+  try {
+    await assert.rejects(ensureAccountData(root, { telegram_id: '../unsafe' }), /valid Telegram ID/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

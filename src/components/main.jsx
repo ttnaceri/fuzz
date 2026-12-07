@@ -5,7 +5,9 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.jsx';
 import './styles/main.css';
 
-registerSW({ immediate: true });
+if (!window.fuzzDesktop) {
+  registerSW({ immediate: true });
+}
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

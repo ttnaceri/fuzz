@@ -1,7 +1,7 @@
 {
   "name": "fuzz",
   "private": true,
-  "version": "0.3.26",
+  "version": "0.3.27",
   "type": "module",
   "main": "desktop/main.cjs",
   "description": "Fuzz — Professional PC Gaming Platform",

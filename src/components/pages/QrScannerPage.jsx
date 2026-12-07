@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import jsQR from 'jsqr';
 import useToast from '../hooks/useToast.js';
+import { useLanguage } from '../context/useLanguage.js';
+import { isMobileDevice } from '../utils/device.js';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 const ALLOWED_ORIGINS = new Set([
@@ -33,8 +35,11 @@ export default function QrScannerPage() {
   const [cameraReady, setCameraReady] = useState(false);
   const navigate = useNavigate();
   const { error: toastError } = useToast();
+  const { t } = useLanguage();
+  const isPhone = isMobileDevice();
 
   useEffect(() => {
+    if (!isPhone) return undefined;
     scanningRef.current = true;
     let cancelled = false;
 
@@ -131,6 +136,18 @@ export default function QrScannerPage() {
     // MUHIM: dependency faqat navigate va toastError — scanningRef orqali boshqariladi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigate]);
+
+  if (!isPhone) {
+    return (
+      <div style={{ minHeight: '70vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '1rem', padding: '2rem', color: '#f5eeee', textAlign: 'center' }}>
+        <i className="fa-solid fa-mobile-screen-button" style={{ fontSize: '3rem', color: '#f0b44d' }} />
+        <h1>{t('auth.phoneScannerOnly')}</h1>
+        <Link to="/login" style={{ padding: '0.8rem 2rem', backgroundColor: '#48201a', color: '#fff', textDecoration: 'none', borderRadius: '4px', fontWeight: 'bold' }}>
+          {t('auth.backToLogin')}
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#100b0a', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '2rem 1rem' }}>

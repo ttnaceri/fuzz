@@ -254,7 +254,11 @@ export function AuthProvider({ children }) {
     () => ({
       user,
       isAuthenticated: !!user,
-      isAdmin: !!user && (user.role === 'admin' || user.role === 'super_admin'),
+      isAdmin: !!user && (
+        user.role === 'admin' ||
+        user.role === 'super_admin' ||
+        (Array.isArray(user.permissions) && user.permissions.length > 0)
+      ),
       loading,
       isOffline,
       login,

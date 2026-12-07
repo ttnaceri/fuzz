@@ -1,4 +1,10 @@
 import { Hono } from 'hono';
+import {
+  actorCanGrantRolePermissions,
+  isAdminRole,
+  parseRolePermissions,
+  ROLE_PERMISSION_KEYS,
+} from './middleware/auth.js';
 import { deleteGame } from './utils/deleteGame.js';
 import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
@@ -12,6 +18,10 @@ import {
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
+const normalizePermissions = (permissions) => (
+  Array.isArray(permissions) ? [...new Set(permissions)] : []
+);
+const permissionsAreValid = (permissions) => permissions.every((permission) => ROLE_PERMISSION_KEYS.includes(permission));
 
 // ==========================================
 // STATS
@@ -51,7 +61,11 @@ adminApp.get('/admin/payments', async (c) => {
 // ==========================================
 adminApp.get('/admin/users', async (c) => {
   try {
-    const users = await c.env.DB.prepare('SELECT id, username, email, role, balance, telegram_id, language, created_at FROM users').all();
+    const users = await c.env.DB.prepare(`
+      SELECT users.id, users.username, users.email, users.role, users.role_id,
+        roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at
+      FROM users LEFT JOIN roles ON roles.id = users.role_id
+    `).all();
     return c.json({ users: (users.results || []).map(u => ({ ...u, balance: round2(u.balance || 0) })) });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
 });
@@ -61,7 +75,10 @@ adminApp.get('/admin/users/search', async (c) => {
     const query = c.req.query('q');
     if (!query) return c.json({ users: [] });
     const users = await c.env.DB.prepare(
-      'SELECT id, username, email, role, balance, telegram_id, language, created_at FROM users WHERE username LIKE ? OR email LIKE ? OR telegram_id LIKE ?'
+      `SELECT users.id, users.username, users.email, users.role, users.role_id,
+        roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at
+       FROM users LEFT JOIN roles ON roles.id = users.role_id
+       WHERE users.username LIKE ? OR users.email LIKE ? OR users.telegram_id LIKE ?`
     ).bind(`%${query}%`, `%${query}%`, `%${query}%`).all();
     return c.json({ users: (users.results || []).map(u => ({ ...u, balance: round2(u.balance || 0) })) });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
@@ -69,13 +86,46 @@ adminApp.get('/admin/users/search', async (c) => {
 
 adminApp.put('/admin/users/:id', async (c) => {
   try {
-    const { username, email, balance, role, telegram_id } = await c.req.json();
+    const { username, email, balance, role = 'user', role_id = null, telegram_id } = await c.req.json();
+    const actor = c.get('user');
+    if (role_id !== null && role_id !== '' && typeof role_id !== 'string') {
+      return c.json({ error: 'Role ID noto‘g‘ri' }, 400);
+    }
+    const targetUser = await c.env.DB.prepare('SELECT role, role_id FROM users WHERE id = ?')
+      .bind(c.req.param('id')).first();
+    if (!targetUser) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    if (!isAdminRole(actor.role)) {
+      if (targetUser.role !== 'user') return c.json({ error: 'Bu foydalanuvchi role ini faqat admin tahrirlay oladi' }, 403);
+      if (targetUser.role_id) {
+        const targetRole = await c.env.DB.prepare('SELECT permissions FROM roles WHERE id = ?')
+          .bind(targetUser.role_id).first();
+        const targetPermissions = parseRolePermissions(targetRole?.permissions);
+        if (!targetPermissions.every((permission) => actor.permissions.includes(permission))) {
+          return c.json({ error: 'Ruxsatlari siznikidan yuqori foydalanuvchini tahrirlay olmaysiz' }, 403);
+        }
+      }
+    }
+    const allowedBaseRoles = ['user', 'admin', 'super_admin', 'banned'];
+    if (!allowedBaseRoles.includes(role)) return c.json({ error: 'Role noto‘g‘ri' }, 400);
+    if (role_id && role !== 'user') return c.json({ error: 'Maxsus role faqat oddiy userga berilishi mumkin' }, 400);
+    if (['admin', 'super_admin'].includes(role) && actor.role !== 'super_admin') {
+      return c.json({ error: 'Bu role faqat super admin tomonidan beriladi' }, 403);
+    }
+
+    if (role_id) {
+      const assignedRole = await c.env.DB.prepare('SELECT permissions FROM roles WHERE id = ?').bind(role_id).first();
+      if (!assignedRole) return c.json({ error: 'Role topilmadi' }, 404);
+      const permissions = parseRolePermissions(assignedRole.permissions);
+      if (!actorCanGrantRolePermissions(actor, permissions)) {
+        return c.json({ error: 'Sizda bu role ruxsatlarini berish huquqi yo‘q' }, 403);
+      }
+    }
     if (email) {
       const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(email, c.req.param('id')).first();
       if (existing) return c.json({ error: 'Bu email band!' }, 409);
     }
-    await c.env.DB.prepare('UPDATE users SET username = ?, email = ?, balance = ?, role = ?, telegram_id = ? WHERE id = ?')
-      .bind(username, email || null, round2(balance || 0), role, telegram_id || null, c.req.param('id')).run();
+    await c.env.DB.prepare('UPDATE users SET username = ?, email = ?, balance = ?, role = ?, role_id = ?, telegram_id = ? WHERE id = ?')
+      .bind(username, email || null, round2(balance || 0), role, role_id || null, telegram_id || null, c.req.param('id')).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
 });
@@ -85,6 +135,20 @@ adminApp.delete('/admin/users/:id', async (c) => {
     const userId = c.req.param('id');
     const user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
     if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    const actor = c.get('user');
+    if (user.role === 'super_admin' && actor.role !== 'super_admin') {
+      return c.json({ error: 'Super adminni o‘chirish mumkin emas' }, 403);
+    }
+    if (user.role === 'admin' && !isAdminRole(actor.role)) {
+      return c.json({ error: 'Adminni o‘chirish uchun admin huquqi kerak' }, 403);
+    }
+    if (user.role_id && !isAdminRole(actor.role)) {
+      const assignedRole = await c.env.DB.prepare('SELECT permissions FROM roles WHERE id = ?').bind(user.role_id).first();
+      const targetPermissions = parseRolePermissions(assignedRole?.permissions);
+      if (!targetPermissions.every((permission) => actor.permissions.includes(permission))) {
+        return c.json({ error: 'Ruxsatlari siznikidan yuqori foydalanuvchini o‘chira olmaysiz' }, 403);
+      }
+    }
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM user_library WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id = ?').bind(userId),
@@ -531,33 +595,68 @@ adminApp.post('/admin/backend', async (c) => {
 adminApp.get('/admin/roles', async (c) => {
   try {
     const roles = await c.env.DB.prepare('SELECT * FROM roles').all();
-    return c.json({ roles: roles.results || [] });
-  } catch (err) { return c.json({ roles: [] }); }
+    return c.json({
+      roles: (roles.results || []).map((role) => ({
+        ...role,
+        permissions: parseRolePermissions(role.permissions),
+      })),
+    });
+  } catch (err) { return c.json({ error: 'Rollarni yuklashda xato: ' + err.message }, 500); }
 });
 
 adminApp.post('/admin/roles', async (c) => {
   try {
-    const { name, description, permissions } = await c.req.json();
-    if (!name) return c.json({ error: 'Rol nomini kiriting!' }, 400);
+    const { name, description, permissions: submittedPermissions } = await c.req.json();
+    const normalizedName = typeof name === 'string' ? name.trim() : '';
+    if (!Array.isArray(submittedPermissions)) return c.json({ error: 'Ruxsatlar ro‘yxati noto‘g‘ri' }, 400);
+    const permissions = normalizePermissions(submittedPermissions);
+    if (!normalizedName || normalizedName.length > 40) return c.json({ error: 'Rol nomi 1–40 belgi bo‘lishi kerak' }, 400);
+    if (!permissionsAreValid(permissions)) return c.json({ error: 'Noma’lum ruxsat mavjud' }, 400);
+    if (!actorCanGrantRolePermissions(c.get('user'), permissions)) {
+      return c.json({ error: 'Sizda bu ruxsatlarni role ga berish huquqi yo‘q' }, 403);
+    }
+    const existing = await c.env.DB.prepare('SELECT id FROM roles WHERE lower(name) = lower(?)').bind(normalizedName).first();
+    if (existing) return c.json({ error: 'Bu role nomi band' }, 409);
     const id = crypto.randomUUID();
     await c.env.DB.prepare('INSERT INTO roles (id, name, description, permissions) VALUES (?, ?, ?, ?)')
-      .bind(id, name, description || '', JSON.stringify(permissions || [])).run();
+      .bind(id, normalizedName, description || '', JSON.stringify(permissions)).run();
     return c.json({ message: "Rol yaratildi!", id }, 201);
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
 
 adminApp.put('/admin/roles/:id', async (c) => {
   try {
-    const { name, description, permissions } = await c.req.json();
-    await c.env.DB.prepare('UPDATE roles SET name = ?, description = ?, permissions = ? WHERE id = ?')
-      .bind(name, description || '', JSON.stringify(permissions || []), c.req.param('id')).run();
+    const { name, description, permissions: submittedPermissions } = await c.req.json();
+    const normalizedName = typeof name === 'string' ? name.trim() : '';
+    if (!Array.isArray(submittedPermissions)) return c.json({ error: 'Ruxsatlar ro‘yxati noto‘g‘ri' }, 400);
+    const permissions = normalizePermissions(submittedPermissions);
+    if (!normalizedName || normalizedName.length > 40) return c.json({ error: 'Rol nomi 1–40 belgi bo‘lishi kerak' }, 400);
+    if (!permissionsAreValid(permissions)) return c.json({ error: 'Noma’lum ruxsat mavjud' }, 400);
+    if (!actorCanGrantRolePermissions(c.get('user'), permissions)) {
+      return c.json({ error: 'Sizda bu ruxsatlarni role ga berish huquqi yo‘q' }, 403);
+    }
+    const roleId = c.req.param('id');
+    const existing = await c.env.DB.prepare('SELECT id FROM roles WHERE lower(name) = lower(?) AND id != ?')
+      .bind(normalizedName, roleId).first();
+    if (existing) return c.json({ error: 'Bu role nomi band' }, 409);
+    const result = await c.env.DB.prepare('UPDATE roles SET name = ?, description = ?, permissions = ? WHERE id = ?')
+      .bind(normalizedName, description || '', JSON.stringify(permissions), roleId).run();
+    if (!result.meta?.changes) return c.json({ error: 'Role topilmadi' }, 404);
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
 
 adminApp.delete('/admin/roles/:id', async (c) => {
   try {
-    await c.env.DB.prepare('DELETE FROM roles WHERE id = ?').bind(c.req.param('id')).run();
+    const roleId = c.req.param('id');
+    const role = await c.env.DB.prepare('SELECT permissions FROM roles WHERE id = ?').bind(roleId).first();
+    if (!role) return c.json({ error: 'Role topilmadi' }, 404);
+    if (!actorCanGrantRolePermissions(c.get('user'), parseRolePermissions(role.permissions))) {
+      return c.json({ error: 'Sizda bu rolni o‘chirish huquqi yo‘q' }, 403);
+    }
+    const assigned = await c.env.DB.prepare('SELECT COUNT(*) AS count FROM users WHERE role_id = ?').bind(roleId).first();
+    if (Number(assigned?.count) > 0) return c.json({ error: 'Bu role foydalanuvchilarga biriktirilgan' }, 409);
+    await c.env.DB.prepare('DELETE FROM roles WHERE id = ?').bind(roleId).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
 });

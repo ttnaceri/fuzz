@@ -1,0 +1,318 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import useAuth from '../hooks/useAuth.js';
+import { api } from '../services/api.js';
+
+const HELP = {
+  status: 'Shows your account status and the next scheduled payment (if any).',
+  whoami: 'Shows your username, role, Telegram ID, and email.',
+  '/logout': 'Signs you out of this account.',
+  help: 'Shows all commands, or details for one command.',
+  refill: 'Use "refill stars <amount>" for a Telegram Stars invoice, or "refill card" to see cards and request a card top-up.',
+  cancel: 'Cancels your latest pending card top-up request.',
+  clear: 'Clears the console output.',
+};
+
+function isEditableTarget(target) {
+  return target instanceof HTMLElement && (
+    target.isContentEditable ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+  );
+}
+
+export default function UserConsole() {
+  const { isAuthenticated, loading: authLoading, logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [isOpen, setIsOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [input, setInput] = useState('');
+  const [history, setHistory] = useState([
+    { type: 'output', text: 'Fuzz Console · Type "help" to see available commands.' },
+  ]);
+  const [busy, setBusy] = useState(false);
+  const [paymentRequestId, setPaymentRequestId] = useState('');
+  const panelRef = useRef(null);
+  const inputRef = useRef(null);
+  const outputRef = useRef(null);
+
+  useEffect(() => {
+    if (location.pathname.startsWith('/admin')) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
+      if (event.key !== '`' && event.key !== '~' && event.code !== 'Backquote') return;
+
+      event.preventDefault();
+      if (!isAuthenticated) {
+        if (!authLoading) {
+          navigate('/login', {
+            state: { from: `${location.pathname}${location.search}` },
+          });
+        }
+        return;
+      }
+      setIsOpen((open) => !open);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [authLoading, isAuthenticated, location.pathname, location.search, navigate]);
+
+  useEffect(() => {
+    if (!isAuthenticated) setIsOpen(false);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (isOpen) inputRef.current?.focus();
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (outputRef.current) outputRef.current.scrollTop = outputRef.current.scrollHeight;
+  }, [history]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === panelRef.current);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const appendOutput = useCallback((text, extra = {}) => {
+    setHistory((items) => [...items, { type: 'output', text, ...extra }]);
+  }, []);
+
+  const closeConsole = useCallback(async () => {
+    if (document.fullscreenElement === panelRef.current) {
+      await document.exitFullscreen();
+    }
+    setIsOpen(false);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement === panelRef.current) {
+        await document.exitFullscreen();
+      } else if (panelRef.current?.requestFullscreen) {
+        await panelRef.current.requestFullscreen();
+      } else {
+        setIsFullscreen((current) => !current);
+      }
+    } catch (error) {
+      appendOutput(`Fullscreen could not be changed: ${error.message}`);
+    }
+  };
+
+  const executeCommand = async (rawCommand) => {
+    const command = rawCommand.trim();
+    if (!command || busy) return;
+    setHistory((items) => [...items, { type: 'input', text: command }]);
+    setInput('');
+
+    const normalized = command.toLowerCase();
+    const helpMatch = command.match(/^help(?:\s+["']?([^"']+)["']?)?$/i);
+    if (helpMatch) {
+      const topic = helpMatch[1]?.trim().toLowerCase();
+      if (topic) {
+        appendOutput(HELP[topic] || `No help is available for "${topic}".`);
+      } else {
+        appendOutput(`Commands:\n${Object.keys(HELP).join(', ')}\n\nAfter "refill card", enter: <last 4 digits> <amount in UZS>`);
+      }
+      return;
+    }
+    if (normalized === 'clear' || normalized === 'cls') {
+      setHistory([]);
+      return;
+    }
+    if (normalized === '/logout') {
+      appendOutput('Signing out…');
+      await closeConsole();
+      await logout();
+      navigate('/login', { replace: true });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await api.post('/api/console/command', {
+        command,
+        requestId: normalized === 'cancel' ? paymentRequestId : undefined,
+      });
+
+      if (result?.type === 'cards') {
+        setPaymentRequestId('');
+        const cardDetails = result.cards
+          .map((card) => `${card.label}${card.holder ? ` · ${card.holder}` : ''}: ${card.number}`)
+          .join('\n');
+        appendOutput(`${result.message}\n\n${cardDetails}`);
+      } else {
+        const message = [result?.message || 'Command completed.', result?.deliveryWarning]
+          .filter(Boolean)
+          .join('\n');
+        appendOutput(message, {
+          url: result?.url,
+        });
+      }
+
+      if (result?.type === 'payment_request') setPaymentRequestId(result.requestId);
+      if (normalized === 'cancel') setPaymentRequestId('');
+    } catch (error) {
+      appendOutput(`Error: ${error.message}`);
+    } finally {
+      setBusy(false);
+      inputRef.current?.focus();
+    }
+  };
+
+  if (!isOpen || !isAuthenticated || location.pathname.startsWith('/admin')) return null;
+
+  const panelStyle = {
+    position: 'fixed',
+    ...(isFullscreen
+      ? { inset: 0, width: '100vw', height: '100vh', borderRadius: 0 }
+      : { right: 'clamp(0.75rem, 3vw, 2rem)', bottom: 'clamp(0.75rem, 3vw, 2rem)', width: 'min(620px, calc(100vw - 1.5rem))', height: 'min(440px, calc(100vh - 1.5rem))', borderRadius: '12px' }),
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+    zIndex: 12000,
+    color: '#f5eeee',
+    background: '#100b0a',
+    border: '1px solid #6a3428',
+    boxShadow: '0 24px 80px rgba(0,0,0,0.7)',
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  };
+
+  return (
+    <section ref={panelRef} aria-label="Fuzz Console" style={panelStyle}>
+      <header style={{
+        minHeight: 54,
+        boxSizing: 'border-box',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '1rem',
+        padding: '0.65rem 1rem',
+        background: 'linear-gradient(100deg, #32150f, #1d110e)',
+        borderBottom: '1px solid #593026',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', fontFamily: 'inherit' }}>
+          <span style={{ color: '#f0b44d', fontSize: '1.05rem', fontWeight: 800 }}>FUZZ</span>
+          <span style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>CONSOLE</span>
+          <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: '#43b581', boxShadow: '0 0 10px #43b581' }} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            style={toolbarButtonStyle}
+          >
+            <i className={`fa-solid ${isFullscreen ? 'fa-compress' : 'fa-expand'}`} />
+            <span style={{ marginLeft: '0.45rem' }}>Fullscreen</span>
+          </button>
+          <button
+            type="button"
+            onClick={closeConsole}
+            aria-label="Close console"
+            title="Close"
+            style={{ ...toolbarButtonStyle, color: '#ed7770' }}
+          >
+            <i className="fa-solid fa-xmark" />
+            <span style={{ marginLeft: '0.35rem' }}>Close</span>
+          </button>
+        </div>
+      </header>
+
+      <div ref={outputRef} role="log" aria-live="polite" style={{
+        flex: 1,
+        minHeight: 0,
+        overflowY: 'auto',
+        padding: '1rem',
+        fontSize: '0.9rem',
+        lineHeight: 1.55,
+      }}>
+        {history.map((item, index) => (
+          <div key={`${index}-${item.text}`} style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '0.6rem',
+            marginBottom: '0.55rem',
+            color: item.type === 'input' ? '#f0b44d' : '#cbbdb9',
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+          }}>
+            <span aria-hidden="true" style={{ color: item.type === 'input' ? '#f0b44d' : '#43b581' }}>
+              {item.type === 'input' ? '›' : '•'}
+            </span>
+            <span style={{ flex: 1 }}>
+              {item.text}
+              {item.url && (
+                <a href={item.url} target="_blank" rel="noopener noreferrer" style={{ display: 'block', marginTop: '0.55rem', color: '#f0b44d', textDecoration: 'underline' }}>
+                  Open Telegram payment
+                </a>
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <form onSubmit={(event) => { event.preventDefault(); executeCommand(input); }} style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '0.7rem',
+        padding: '0.85rem 1rem',
+        background: '#1b100d',
+        borderTop: '1px solid #593026',
+      }}>
+        <span aria-hidden="true" style={{ color: '#43b581', fontWeight: 800 }}>$</span>
+        <input
+          ref={inputRef}
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          disabled={busy}
+          autoComplete="off"
+          spellCheck="false"
+          aria-label="Console command"
+          placeholder={busy ? 'Working…' : 'Enter a command…'}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: '0.55rem 0',
+            border: 0,
+            outline: 0,
+            color: '#f5eeee',
+            background: 'transparent',
+            font: 'inherit',
+          }}
+        />
+        <button type="submit" disabled={busy || !input.trim()} style={{
+          padding: '0.5rem 0.75rem',
+          border: 0,
+          borderRadius: 6,
+          color: '#fff',
+          background: busy || !input.trim() ? '#48201a' : 'linear-gradient(90deg, #9e1b06, #560a02)',
+          cursor: busy || !input.trim() ? 'not-allowed' : 'pointer',
+        }}>
+          <i className="fa-solid fa-arrow-up" aria-hidden="true" />
+          <span style={{ marginLeft: '0.45rem' }}>Enter</span>
+        </button>
+      </form>
+    </section>
+  );
+}
+
+const toolbarButtonStyle = {
+  minWidth: 34,
+  height: 34,
+  padding: '0 0.6rem',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  border: '1px solid #593026',
+  borderRadius: 6,
+  color: '#f5eeee',
+  background: '#241411',
+  cursor: 'pointer',
+};

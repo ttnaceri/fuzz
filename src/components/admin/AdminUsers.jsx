@@ -42,7 +42,7 @@ export default function AdminUsers() {
                   <td style={{ padding: '1rem' }}>{u.username}</td>
                   <td style={{ padding: '1rem' }}>{u.email}</td>
                   <td style={{ padding: '1rem' }}>{u.telegram_id || '—'}</td>
-                  <td style={{ padding: '1rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' ? '#43b581' : '#f5eeee') }}>{u.role}</td>
+                  <td style={{ padding: '1rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>{u.custom_role_name || u.role}</td>
                   <td style={{ padding: '1rem', color: '#43b581' }}>${u.balance}</td>
                   <td style={{ padding: '1rem' }}>
                     <Link to="/admin/edit-user" style={{ color: '#f0b44d', textDecoration: 'none' }}>

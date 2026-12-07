@@ -7,6 +7,111 @@
 
 import { verifyToken } from '../utils/jwt.js';
 
+export const ROLE_PERMISSION_KEYS = [
+  'view_dashboard',
+  'manage_users',
+  'manage_games',
+  'manage_companies',
+  'manage_bundles',
+  'manage_events',
+  'manage_promocodes',
+  'manage_payments',
+  'manage_rates',
+  'manage_api',
+  'manage_webhooks',
+  'manage_backend',
+  'manage_telegram',
+  'manage_logs',
+  'manage_roles',
+  'manage_permissions',
+  'manage_platform',
+  'manage_console',
+];
+
+const roleSchemaPromises = new WeakMap();
+
+export async function ensureRoleSchema(db) {
+  let migration = roleSchemaPromises.get(db);
+  if (!migration) {
+    migration = (async () => {
+      await db.prepare(`
+        CREATE TABLE IF NOT EXISTS roles (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,
+          permissions TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `).run();
+      try {
+        await db.prepare('ALTER TABLE users ADD COLUMN role_id TEXT').run();
+      } catch (error) {
+        if (!String(error?.message || error).toLowerCase().includes('duplicate column name')) throw error;
+      }
+    })();
+    roleSchemaPromises.set(db, migration);
+  }
+
+  try {
+    await migration;
+  } catch (error) {
+    roleSchemaPromises.delete(db);
+    throw error;
+  }
+}
+
+export function parseRolePermissions(value) {
+  if (Array.isArray(value)) {
+    return value.filter((permission) => ROLE_PERMISSION_KEYS.includes(permission));
+  }
+  try {
+    const permissions = JSON.parse(value || '[]');
+    return Array.isArray(permissions)
+      ? permissions.filter((permission) => ROLE_PERMISSION_KEYS.includes(permission))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getAdminPermission(path, method) {
+  if (path === '/fuzz/api/admin/roles' && method === 'GET') {
+    return ['manage_roles', 'manage_users', 'manage_permissions'];
+  }
+
+  const permissions = [
+    ['/fuzz/api/admin/stats', 'view_dashboard'],
+    ['/fuzz/api/admin/users', 'manage_users'],
+    ['/fuzz/api/admin/companies', 'manage_companies'],
+    ['/fuzz/api/admin/all-games', 'manage_games'],
+    ['/fuzz/api/admin/games', 'manage_games'],
+    ['/fuzz/api/admin/bundles', 'manage_bundles'],
+    ['/fuzz/api/admin/events', 'manage_events'],
+    ['/fuzz/api/admin/promocodes', 'manage_promocodes'],
+    ['/fuzz/api/admin/api-keys', 'manage_api'],
+    ['/fuzz/api/admin/webhooks', 'manage_webhooks'],
+    ['/fuzz/api/admin/backend', 'manage_backend'],
+    ['/fuzz/api/admin/server', 'manage_backend'],
+    ['/fuzz/api/admin/roles', 'manage_roles'],
+    ['/fuzz/api/admin/permissions', 'manage_permissions'],
+    ['/fuzz/api/admin/rates', 'manage_rates'],
+    ['/fuzz/api/admin/stars-rates', 'manage_rates'],
+    ['/fuzz/api/admin/payments', 'manage_payments'],
+    ['/fuzz/api/admin/payment-methods', 'manage_payments'],
+    ['/fuzz/api/admin/payment-requests', 'manage_payments'],
+    ['/fuzz/api/admin/telegram', 'manage_telegram'],
+    ['/fuzz/api/admin/console', 'manage_console'],
+    ['/fuzz/api/admin/logs', 'manage_logs'],
+    ['/fuzz/api/admin/user-logs', 'manage_logs'],
+    ['/fuzz/api/admin/platform', 'manage_platform'],
+    ['/fuzz/api/admin/orders', 'manage_payments'],
+    ['/fuzz/api/admin/reports', 'view_dashboard'],
+  ];
+  const match = permissions.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
+  return match ? [match[1]] : [];
+}
+
+export function userHasAnyPermission(user, permissions) {
+  return permissions.some((permission) => user.permissions.includes(permission));
+}
+
 /**
  * JWT'ni "Authorization: Bearer <token>" dan o'qib, foydalanuvchini qaytaradi.
  * Topilmasa yoki yaroqsiz bo'lsa — null.
@@ -29,14 +134,23 @@ export async function getAuthUser(c) {
 
     if (!payload?.sub) return null;
 
-    const user = await c.env.DB.prepare(
-      'SELECT id, username, email, role, balance, telegram_id, language, created_at FROM users WHERE id = ?'
-    ).bind(payload.sub).first();
+    await ensureRoleSchema(c.env.DB);
+    const user = await c.env.DB.prepare(`
+      SELECT users.id, users.username, users.email, users.role, users.role_id,
+        users.balance, users.telegram_id, users.language, users.created_at,
+        roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+      FROM users
+      LEFT JOIN roles ON roles.id = users.role_id
+      WHERE users.id = ?
+    `).bind(payload.sub).first();
 
     if (!user) return null;
     if (user.role === 'banned') return null;
 
-    return user;
+    return {
+      ...user,
+      permissions: parseRolePermissions(user.custom_role_permissions),
+    };
   } catch (e) {
     console.error('[auth] getAuthUser xatosi:', e?.message || e);
     return null;
@@ -45,6 +159,10 @@ export async function getAuthUser(c) {
 
 export function isAdminRole(role) {
   return role === 'admin' || role === 'super_admin';
+}
+
+export function actorCanGrantRolePermissions(actor, permissions) {
+  return isAdminRole(actor.role) || permissions.every((permission) => actor.permissions.includes(permission));
 }
 
 /**
@@ -64,6 +182,31 @@ export async function requireAdmin(c, next) {
   const user = await getAuthUser(c);
   if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
   if (!isAdminRole(user.role)) return c.json({ error: 'Admin ruxsati kerak' }, 403);
+  c.set('user', user);
+  await next();
+}
+
+export function requireRolePermission(permission) {
+  return async (c, next) => {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    if (!isAdminRole(user.role) && !user.permissions.includes(permission)) {
+      return c.json({ error: 'Ruxsat yo\'q' }, 403);
+    }
+    c.set('user', user);
+    await next();
+  };
+}
+
+export async function requireAdminPermission(c, next) {
+  const user = await getAuthUser(c);
+  if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+  if (!isAdminRole(user.role)) {
+    const permissions = getAdminPermission(new URL(c.req.url).pathname, c.req.method);
+    if (!permissions.length || !userHasAnyPermission(user, permissions)) {
+      return c.json({ error: 'Ruxsat yo\'q' }, 403);
+    }
+  }
   c.set('user', user);
   await next();
 }

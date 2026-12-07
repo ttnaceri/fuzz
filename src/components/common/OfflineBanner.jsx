@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useLanguage } from '../context/useLanguage.js';
 
 export default function OfflineBanner() {
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const { t } = useLanguage();
 
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
@@ -35,7 +37,7 @@ export default function OfflineBanner() {
       gap: '0.5rem',
     }}>
       <i className="fa-solid fa-wifi" style={{ textDecoration: 'line-through' }}></i>
-      Siz offline rejimdasiz — oxirgi ma'lumotlar ko'rsatilmoqda
+      {t('common.offlineBanner')}
     </div>
   );
 }

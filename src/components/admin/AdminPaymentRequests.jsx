@@ -25,7 +25,7 @@ export default function AdminPaymentRequests() {
           if ('Notification' in window && Notification.permission === 'granted') {
             new Notification('Yangi To\'lov So\'rovi!', { body: `${r.username} - ${r.amount_uzs.toLocaleString()} so'm`, icon: '/image/logo.png' });
           }
-          info(`Yangi to'lov so'rovi: ${r.username} - ${r.amount_uzs.toLocaleString()} so'm`);
+          info(`Yangi to'lov so'rovi: ${r.username} - ${r.amount_uzs.toLocaleString()} so'm${r.card_last4 ? ` (•••• ${r.card_last4})` : ''}`);
         });
       }
       setRequests(newRequests);
@@ -118,6 +118,7 @@ export default function AdminPaymentRequests() {
               <input type="checkbox" checked={filteredRequests.length > 0 && selectedIds.length === filteredRequests.length} onChange={toggleSelectAll} style={{ accentColor: '#8a1200', cursor: 'pointer' }} />
             </th>
             <th style={{ padding: '1rem' }}>Foydalanuvchi</th>
+            <th style={{ padding: '1rem' }}>Karta</th>
             <th style={{ padding: '1rem' }}>Miqdor (UZS)</th>
             <th style={{ padding: '1rem' }}>Sana</th>
             <th style={{ padding: '1rem' }}>Amallar</th>
@@ -130,6 +131,9 @@ export default function AdminPaymentRequests() {
                 <input type="checkbox" checked={selectedIds.includes(r.id)} onChange={() => toggleSelect(r.id)} style={{ accentColor: '#8a1200', cursor: 'pointer' }} />
               </td>
               <td style={{ padding: '1rem' }}>{r.username}</td>
+              <td style={{ padding: '1rem', fontFamily: 'monospace' }}>
+                {r.card_last4 ? `${r.card_label || 'Card'} •••• ${r.card_last4}` : '—'}
+              </td>
               <td style={{ padding: '1rem', color: '#43b581' }}>{r.amount_uzs.toLocaleString()} so'm</td>
               <td style={{ padding: '1rem', fontSize: '0.8rem' }}>{new Date(r.created_at).toLocaleString()}</td>
               <td style={{ padding: '1rem' }}>

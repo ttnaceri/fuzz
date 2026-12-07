@@ -1,16 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../services/api.js';
 import useToast from '../hooks/useToast.js';
+import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
 
 export default function AdminEditUser() {
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const canAssignAdmin = user?.role === 'super_admin';
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [form, setForm] = useState({ username: '', email: '', telegram_id: '', balance: '', role: '' });
+  const [form, setForm] = useState({ username: '', email: '', telegram_id: '', balance: '', role: 'user', role_id: '' });
+  const [roles, setRoles] = useState([]);
   const { success, error: toastError } = useToast();
   const [loading, setLoading] = useState(false);
+  const canGrantAnyPermission = user?.role === 'admin' || user?.role === 'super_admin';
+  const assignableRoles = roles.filter((role) => (
+    canGrantAnyPermission ||
+    (role.permissions || []).every((permission) => (user?.permissions || []).includes(permission))
+  ));
+
+  useEffect(() => {
+    api.get('/api/admin/roles')
+      .then((data) => setRoles(data.roles || []))
+      .catch((error) => toastError(error.message || 'Rollarni yuklab bo\'lmadi'));
+  }, []);
 
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -36,7 +51,8 @@ export default function AdminEditUser() {
       email: user.email,
       telegram_id: user.telegram_id || '',
       balance: user.balance.toString(),
-      role: user.role
+      role: user.role,
+      role_id: user.role_id || '',
     });
     setUsers([]);
   };
@@ -111,10 +127,23 @@ export default function AdminEditUser() {
             </div>
             <div style={{ flex: 1 }}>
               <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>Role</label>
-              <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }}>
+              <select
+                value={form.role_id ? `custom:${form.role_id}` : form.role}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (value.startsWith('custom:')) {
+                    setForm({ ...form, role: 'user', role_id: value.slice('custom:'.length) });
+                  } else {
+                    setForm({ ...form, role: value, role_id: '' });
+                  }
+                }}
+                style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }}
+              >
                 <option value="user">User</option>
-                <option value="admin">Admin</option>
+                {canAssignAdmin && <option value="admin">Admin</option>}
+                {canAssignAdmin && <option value="super_admin">Super Admin</option>}
                 <option value="banned">Banned</option>
+                {assignableRoles.map((role) => <option key={role.id} value={`custom:${role.id}`}>{role.name}</option>)}
               </select>
             </div>
           </div>

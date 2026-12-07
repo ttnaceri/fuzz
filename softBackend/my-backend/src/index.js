@@ -7,7 +7,15 @@ import registerAuth, { ensureRegisterTable } from './registerAuth.js';
 import resetAuth, { ensureResetTable } from './resetAuth.js';
 import { createToken } from './utils/jwt.js';
 import { hashPassword, verifyPassword, randomPasswordHash } from './utils/password.js';
-import { getAuthUser, requireAuth, requireAdmin } from './middleware/auth.js';
+import {
+  ensureRoleSchema,
+  getAuthUser,
+  parseRolePermissions,
+  requireAuth,
+  requireAdmin,
+  requireAdminPermission,
+  requireRolePermission,
+} from './middleware/auth.js';
 import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import integrationApp from './integrationIndex.js';
@@ -25,8 +33,8 @@ app.use('*', cors({
 // ==========================================
 // RUXSATLAR
 // ==========================================
-app.use('/fuzz/api/admin/*', requireAdmin);
-app.use('/fuzz/api/telegram/*', requireAdmin);
+app.use('/fuzz/api/admin/*', requireAdminPermission);
+app.use('/fuzz/api/telegram/*', requireRolePermission('manage_telegram'));
 app.use('/fuzz/api/upload', requireAuth);
 
 app.use('/fuzz/api/init-db', async (c, next) => {
@@ -40,7 +48,16 @@ app.use('/fuzz/api/init-db', async (c, next) => {
 
 const MIN_PASSWORD = 6;
 // YANGILANDI: email qo'shildi
-const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, role: u.role, balance: round2(u.balance || 0) });
+const publicUser = (u) => ({
+  id: u.id,
+  username: u.username,
+  email: u.email,
+  role: u.role,
+  roleName: u.custom_role_name || u.role,
+  roleId: u.role_id || null,
+  permissions: parseRolePermissions(u.permissions || u.custom_role_permissions),
+  balance: round2(u.balance || 0),
+});
 
 const BANNED_WORDS = ['fuck', 'xxx', 'porn', 'sex', 'shit', 'bitch'];
 const isNameValid = (name) => {
@@ -160,7 +177,8 @@ app.get('/fuzz/api/init-db', async (c) => {
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, username TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
         password TEXT NOT NULL, role TEXT DEFAULT 'user', balance REAL DEFAULT 0,
-        telegram_id TEXT, language TEXT DEFAULT 'uz', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        telegram_id TEXT, language TEXT DEFAULT 'uz', role_id TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
 
@@ -252,6 +270,7 @@ app.get('/fuzz/api/init-db', async (c) => {
         permissions TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
+    await ensureRoleSchema(c.env.DB);
 
     await c.env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS rates (
@@ -311,6 +330,9 @@ app.get('/fuzz/api/init-db', async (c) => {
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         amount_uzs REAL NOT NULL,
+        payment_method TEXT,
+        card_last4 TEXT,
+        card_label TEXT,
         status TEXT DEFAULT 'pending',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         approved_at DATETIME
@@ -368,7 +390,13 @@ app.post('/fuzz/api/auth/login', async (c) => {
     const { username, password, mode = 'my_device', guestHours = 1 } = await c.req.json();
     if (!username || !password) return c.json({ error: 'Parol yoki username xato!' }, 401);
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
-    const user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
+    await ensureRoleSchema(c.env.DB);
+    const user = await c.env.DB.prepare(`
+      SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+      FROM users
+      LEFT JOIN roles ON roles.id = users.role_id
+      WHERE users.username = ?
+    `).bind(username).first();
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
     if (!user || !ok) return c.json({ error: 'Parol yoki username xato!' }, 401);
@@ -612,6 +640,10 @@ app.post('/fuzz/telegram/webhook', async (c) => {
       const parts = String(payment.invoice_payload || '').split('|');
 
       if (payment.currency === 'XTR' && parts.length === 3 && parts[0] === 'stars_pay') {
+        if (parts[1] !== String(chatId)) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, "❌ Bu to'lov havolasi boshqa Telegram akkauntga tegishli.");
+          return c.json({ ok: true });
+        }
         const amountUsd = parseFloat(parts[2]);
         const user = await c.env.DB.prepare('SELECT * FROM users WHERE telegram_id = ?').bind(chatId.toString()).first();
         const chargeId = payment.telegram_payment_charge_id || crypto.randomUUID();

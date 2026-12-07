@@ -14,6 +14,32 @@ userApp.use('/games/track-time', requireAuth);
 
 const stripUrl = ({ game_url, ...rest }) => rest;
 
+const getConsoleCards = (env) => [
+  {
+    label: 'Card',
+    number: String(env.VITE_CARD_NUMBER || '').trim(),
+    holder: String(env.VITE_CARD_HOLDER || '').trim(),
+  },
+  {
+    label: 'UZUM',
+    number: String(env.UZUM_CARD_NUMBER || '').trim(),
+    holder: String(env.UZUM_CARD_HOLDER || '').trim(),
+  },
+].filter((card) => card.number.replace(/\D/g, '').length >= 4);
+
+async function ensurePaymentRequestMetadata(db) {
+  for (const column of ['payment_method TEXT', 'card_last4 TEXT', 'card_label TEXT']) {
+    const name = column.split(' ')[0];
+    try {
+      await db.prepare(`ALTER TABLE payment_requests ADD COLUMN ${column}`).run();
+    } catch (error) {
+      if (!String(error?.message || error).toLowerCase().includes(`duplicate column name: ${name}`)) {
+        throw error;
+      }
+    }
+  }
+}
+
 // User Library
 userApp.get('/users/:userId/library', async (c) => {
   try {
@@ -459,19 +485,195 @@ userApp.post('/payment-request', async (c) => {
     const me = await getAuthUser(c);
     if (!me) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
 
-    const { amount_uzs } = await c.req.json();
-    if (!amount_uzs || Number(amount_uzs) <= 0) {
+    const { amount_uzs, method = 'card' } = await c.req.json();
+    const amount = Number(amount_uzs);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
       return c.json({ error: 'Noto\'g\'ri miqdor' }, 400);
     }
+    if (!['card', 'uzum_card'].includes(method)) {
+      return c.json({ error: 'Noto\'g\'ri to\'lov usuli' }, 400);
+    }
 
+    await ensurePaymentRequestMetadata(c.env.DB);
     const id = crypto.randomUUID();
     await c.env.DB.prepare(
-      'INSERT INTO payment_requests (id, user_id, amount_uzs, status) VALUES (?, ?, ?, ?)'
-    ).bind(id, me.id, Number(amount_uzs), 'pending').run();
+      'INSERT INTO payment_requests (id, user_id, amount_uzs, status, payment_method) VALUES (?, ?, ?, ?, ?)'
+    ).bind(id, me.id, amount, 'pending', method).run();
 
     return c.json({ success: true, message: 'To\'lov so\'rovi yuborildi', id }, 201);
   } catch (err) {
     return c.json({ error: 'Server xatosi: ' + err.message }, 500);
+  }
+});
+
+userApp.post('/console/command', async (c) => {
+  try {
+    const me = await getAuthUser(c);
+    if (!me) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+
+    const body = await c.req.json();
+    const command = String(body?.command || '').trim();
+    if (!command || command.length > 200) {
+      return c.json({ error: 'Buyruq bo‘sh yoki juda uzun' }, 400);
+    }
+
+    const normalized = command.toLowerCase();
+    if (normalized === 'status') {
+      return c.json({
+        message: `Account status: Active\nNext payment: No scheduled payment`,
+      });
+    }
+
+    if (normalized === 'whoami') {
+      return c.json({
+        message: [
+          `Username: ${me.username}`,
+          `Role: ${me.custom_role_name || me.role}`,
+          `Telegram ID: ${me.telegram_id || 'Not linked'}`,
+          `Email: ${me.email || 'Not set'}`,
+        ].join('\n'),
+      });
+    }
+
+    if (normalized === 'refill card') {
+      const cards = getConsoleCards(c.env).map((card) => ({
+        label: card.label,
+        number: card.number,
+        holder: card.holder || null,
+        last4: card.number.replace(/\D/g, '').slice(-4),
+      }));
+      if (!cards.length) {
+        return c.json({ error: 'Карталар созланмаган. Cloudflare Worker variables’ни текширинг.' }, 503);
+      }
+      return c.json({
+        type: 'cards',
+        cards,
+        message: 'Картага пул ўтказинг, сўнг карта охирги 4 рақами ва суммани юборинг: XXXX 50000. Бекор қилиш учун Cancel.',
+      });
+    }
+
+    const starsMatch = normalized.match(/^refill\s+stars\s+(\d+)$/);
+    if (starsMatch) {
+      const starsAmount = Number(starsMatch[1]);
+      if (!Number.isSafeInteger(starsAmount) || starsAmount < 1 || starsAmount > 100000) {
+        return c.json({ error: 'Stars миқдори 1 дан 100000 гача бутун сон бўлиши керак.' }, 400);
+      }
+      if (!me.telegram_id) {
+        return c.json({ error: 'Telegram аккаунтингиз уланмаган. Аввал профилда Telegram ID ни уланг.' }, 400);
+      }
+      if (!c.env.BOT_TOKEN) {
+        return c.json({ error: 'Telegram тўлов боти созланмаган.' }, 503);
+      }
+
+      const configuredRate = await c.env.DB.prepare(
+        'SELECT amount_usd FROM stars_rates WHERE stars_amount = ? ORDER BY created_at DESC LIMIT 1'
+      ).bind(starsAmount).first();
+      const amountUsd = configuredRate
+        ? Number(configuredRate.amount_usd)
+        : Math.round((starsAmount / 10) * 100) / 100;
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+        return c.json({ error: 'Stars курси нотўғри созланган.' }, 500);
+      }
+
+      const invoiceResponse = await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/createInvoiceLink`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `Fuzz баланс +$${amountUsd}`,
+          description: `Балансни ${starsAmount} Telegram Stars билан тўлдириш`,
+          payload: `stars_pay|${me.telegram_id}|${amountUsd}`,
+          provider_token: '',
+          currency: 'XTR',
+          prices: [{ label: `${starsAmount} Telegram Stars`, amount: starsAmount }],
+        }),
+      });
+      const invoiceData = await invoiceResponse.json();
+      if (!invoiceResponse.ok || !invoiceData?.ok || typeof invoiceData.result !== 'string') {
+        console.error('[console] Telegram invoice link error:', invoiceData?.description || invoiceResponse.status);
+        return c.json({ error: 'Telegram тўлов ҳаволасини яратиб бўлмади.' }, 502);
+      }
+
+      let deliveryWarning = '';
+      try {
+        const messageResponse = await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: me.telegram_id,
+            text: `${starsAmount}⭐ учун Fuzz баланс тўлов ҳаволаси тайёр. Балансга $${amountUsd} қўшилади.`,
+            reply_markup: {
+              inline_keyboard: [[{ text: 'Telegram Stars билан тўлаш', url: invoiceData.result }]],
+            },
+          }),
+        });
+        const messageData = await messageResponse.json();
+        if (!messageResponse.ok || !messageData?.ok) {
+          deliveryWarning = 'Bot Telegram’га ҳавола юбора олмади; консольдаги ҳаволадан фойдаланинг.';
+        }
+      } catch {
+        deliveryWarning = 'Bot Telegram’га ҳавола юбора олмади; консольдаги ҳаволадан фойдаланинг.';
+      }
+
+      return c.json({
+        type: 'invoice',
+        url: invoiceData.result,
+        message: `${starsAmount}⭐ учун Telegram тўлов ҳаволаси тайёр. Балансга $${amountUsd} қўшилади.`,
+        deliveryWarning,
+      });
+    }
+
+    if (normalized === 'cancel') {
+      let requestId = String(body?.requestId || '');
+      if (!requestId) {
+        const latest = await c.env.DB.prepare(
+          "SELECT id FROM payment_requests WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1"
+        ).bind(me.id).first();
+        requestId = latest?.id || '';
+      }
+      if (!requestId) return c.json({ error: 'Бекор қилиш учун очиқ тўлов сўрови йўқ.' }, 404);
+
+      const result = await c.env.DB.prepare(
+        "DELETE FROM payment_requests WHERE id = ? AND user_id = ? AND status = 'pending'"
+      ).bind(requestId, me.id).run();
+      if (!result.meta?.changes) {
+        return c.json({ error: 'Сўров топилмади ёки аллақачон кўриб чиқилган.' }, 409);
+      }
+      return c.json({ message: 'Карта орқали тўлов сўрови бекор қилинди.' });
+    }
+
+    const cardPaymentMatch = command.match(/^(\d{4})\s+([\d\s]+)$/);
+    if (cardPaymentMatch) {
+      const cardLast4 = cardPaymentMatch[1];
+      const amountUzs = Number(cardPaymentMatch[2].replace(/\s/g, ''));
+      if (!Number.isSafeInteger(amountUzs) || amountUzs <= 0) {
+        return c.json({ error: 'Сумма UZS да мусбат бутун сон бўлиши керак.' }, 400);
+      }
+
+      const matches = getConsoleCards(c.env).filter(
+        (card) => card.number.replace(/\D/g, '').endsWith(cardLast4)
+      );
+      if (matches.length === 0) return c.json({ error: 'Бу охирги 4 рақамга мос карта топилмади.' }, 400);
+      if (matches.length > 1) return c.json({ error: 'Карталарнинг охирги 4 рақами бир хил. Админга хабар беринг.' }, 409);
+
+      await ensurePaymentRequestMetadata(c.env.DB);
+      const id = crypto.randomUUID();
+      await c.env.DB.prepare(
+        `INSERT INTO payment_requests
+          (id, user_id, amount_uzs, status, payment_method, card_last4, card_label)
+         VALUES (?, ?, ?, 'pending', 'card', ?, ?)`
+      ).bind(id, me.id, amountUzs, cardLast4, matches[0].label).run();
+
+      return c.json({
+        type: 'payment_request',
+        requestId: id,
+        message: `Тўлов сўрови юборилди: ${amountUzs.toLocaleString()} UZS, ${matches[0].label} •••• ${cardLast4}. Cancel деб ёзиб бекор қилишингиз мумкин.`,
+      }, 201);
+    }
+
+    return c.json({ error: 'Буйруқ топилмади. Барча буйруқлар учун help деб ёзинг.' }, 400);
+  } catch (err) {
+    console.error('[console] Command failed:', err);
+    return c.json({ error: 'Консол буйруғини бажариб бўлмади.' }, 500);
   }
 });
 

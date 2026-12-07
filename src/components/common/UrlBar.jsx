@@ -74,6 +74,8 @@ export default function UrlBar() {
             value={url}
             readOnly
             spellCheck="false"
+            onClick={copyUrl}
+            style={{ cursor: 'pointer', userSelect: 'none' }}
           />
         </div>
 

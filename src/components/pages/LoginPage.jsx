@@ -6,6 +6,7 @@ import useAuth from '../hooks/useAuth.js';
 import { api } from '../services/api.js';
 import { config } from '../config/config.js';
 import { useLanguage } from '../context/useLanguage.js';
+import { isMobileDevice } from '../utils/device.js';
 
 class QRBoundary extends Component {
   constructor(props) { super(props); this.state = { hasError: false }; }
@@ -81,8 +82,9 @@ export default function LoginPage() {
 
   const [form, setForm] = useState({ username: '', password: '' });
   const [loading, setLoading] = useState(false);
-  const [apiError, setApiError] = useState('');
+  const [apiError, setApiError] = useState(null);
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth <= 1024);
+  const isPhone = isMobileDevice();
 
   const [qrToken, setQrToken] = useState('');
   const [qrError, setQrError] = useState('');
@@ -172,13 +174,21 @@ export default function LoginPage() {
 
   useEffect(() => {
     isMountedRef.current = true;
+    if (isPhone) {
+      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+      setQrToken('');
+      setQrStatus('disabled');
+      return () => {
+        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+      };
+    }
     if (!qrToken) { createQrChallenge(); return; }
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(() => pollStatus(qrToken), POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     };
-  }, [qrToken, createQrChallenge, pollStatus]);
+  }, [qrToken, createQrChallenge, pollStatus, isPhone]);
 
   useEffect(() => {
     return () => {
@@ -208,9 +218,9 @@ export default function LoginPage() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    setApiError('');
+    setApiError(null);
     if (!form.username || !form.password) {
-      setApiError(t('auth.fillAll'));
+      setApiError({ message: t('auth.fillAll') });
       return;
     }
     setLoading(true);
@@ -219,8 +229,10 @@ export default function LoginPage() {
       success(t('common.success'));
       navigate(returnFrom, { replace: true });
     } catch (err) {
-      setApiError(err.message || t('common.error'));
-      toastError?.(err.message);
+      setApiError({ code: err?.code, message: err?.message || t('common.error') });
+      if (err?.code !== 'NETWORK_ERROR' && err?.code !== 'TIMEOUT') {
+        toastError?.(err?.message || t('common.error'));
+      }
     } finally {
       setLoading(false);
     }
@@ -228,6 +240,11 @@ export default function LoginPage() {
 
   const qrUrl = qrToken ? `${getQrOrigin()}${config.qrLogin.path}?token=${qrToken}` : '';
   const showSuccessOverlay = successPhase !== null;
+  const apiErrorMessage = apiError?.code === 'NETWORK_ERROR'
+    ? t('common.networkError')
+    : apiError?.code === 'TIMEOUT'
+      ? t('common.requestTimeout')
+      : apiError?.message;
 
   const styles = {
     wrapper: { minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 15% 15%, rgba(138,18,0,0.2), transparent 34%), #100b0a', padding: 'clamp(1rem, 4vw, 3rem)' },
@@ -269,7 +286,7 @@ export default function LoginPage() {
           <div style={styles.formSide}>
             <div style={{ color: '#b9a6a2', fontSize: '0.95rem', marginBottom: '0.6rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>FUZZ</div>
             <h3 style={styles.title}>{t('auth.loginTitle')}</h3>
-            {apiError && <div style={styles.errorBox}>{apiError}</div>}
+            {apiErrorMessage && <div style={styles.errorBox}>{apiErrorMessage}</div>}
 
             <form onSubmit={handleLogin}>
               <div style={{ marginBottom: '1.2rem' }}>
@@ -288,9 +305,14 @@ export default function LoginPage() {
             <div style={{ marginTop: '1rem', fontSize: '0.85rem' }}>
               <Link to="/reset-password" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.forgotPassword')}</Link>
             </div>
+            {isPhone && (
+              <Link to="/qr-scanner" style={{ marginTop: '1rem', color: '#f0b44d', textDecoration: 'underline', fontSize: '0.95rem' }}>
+                {t('auth.qrScannerLink')}
+              </Link>
+            )}
           </div>
 
-          <div style={styles.qrSide}>
+          {!isPhone && <div style={styles.qrSide}>
               <h3 style={styles.title}>{t('auth.qrTitle')}</h3>
               <QRBoundary>
                 <div style={styles.qrBox}>
@@ -325,7 +347,7 @@ export default function LoginPage() {
                   {t('common.retry')}
                 </button>
               )}
-          </div>
+          </div>}
 
         </div>
 

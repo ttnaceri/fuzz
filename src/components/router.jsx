@@ -1,4 +1,5 @@
 import { createBrowserRouter } from 'react-router-dom';
+import UserConsole from './common/UserConsole.jsx';
 import MainLayout from './layouts/MainLayout.jsx';
 import AdminLayout from './layouts/AdminLayout.jsx';
 import AuthLayout from './layouts/AuthLayout.jsx';
@@ -190,7 +191,14 @@ export const router = createBrowserRouter([
   },
   {
     path: '/game/:id/play',
-    element: <ProtectedRoute><GamePlayerPage /></ProtectedRoute>,
+    element: (
+      <ProtectedRoute>
+        <>
+          <GamePlayerPage />
+          <UserConsole />
+        </>
+      </ProtectedRoute>
+    ),
   },
   {
     path: '/admin',

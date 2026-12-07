@@ -44,7 +44,13 @@ export default function Header() {
   const handleSwitchAccount = (account) => {
     switchAccount(account.user, account.token);
     setIsMenuOpen(false);
-    navigate(account.user.role === 'admin' || account.user.role === 'super_admin' ? '/admin' : '/account');
+    navigate(
+      account.user.role === 'admin' ||
+      account.user.role === 'super_admin' ||
+      (Array.isArray(account.user.permissions) && account.user.permissions.length > 0)
+        ? '/admin'
+        : '/account'
+    );
   };
 
   /**

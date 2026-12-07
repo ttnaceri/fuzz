@@ -1,13 +1,22 @@
 // softBackend/my-backend/src/qrAuth.js
 import { Hono } from 'hono';
 import { createToken } from './utils/jwt.js';
-import { getAuthUser } from './middleware/auth.js';
+import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
 
 const QR_TTL_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
-const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, role: u.role, balance: round2(u.balance || 0) });
+const publicUser = (u) => ({
+  id: u.id,
+  username: u.username,
+  email: u.email,
+  role: u.role,
+  roleName: u.custom_role_name || u.role,
+  roleId: u.role_id || null,
+  permissions: parseRolePermissions(u.custom_role_permissions),
+  balance: round2(u.balance || 0),
+});
 
 export const SESSION_MODES = ['my_device', 'fuzz_client', 'guest', 'single_use'];
 
@@ -119,7 +128,12 @@ qrApp.get('/auth/qr/status', async (c) => {
     ).bind(token, now).first();
 
     if (consumed?.user_id) {
-      const user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(consumed.user_id).first();
+      await ensureRoleSchema(c.env.DB);
+      const user = await c.env.DB.prepare(`
+        SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+        FROM users LEFT JOIN roles ON roles.id = users.role_id
+        WHERE users.id = ?
+      `).bind(consumed.user_id).first();
       if (!user || user.role === 'banned') return c.json({ status: 'expired' });
 
       const ttl = getSessionTtlSeconds(consumed.mode, consumed.guest_hours);

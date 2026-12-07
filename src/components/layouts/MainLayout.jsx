@@ -5,6 +5,7 @@ import Header from '../common/Header.jsx';
 import Footer from '../common/Footer.jsx';
 import BottomNav from '../common/BottomNav.jsx';
 import ContextMenu from '../common/ContextMenu/ContextMenu.jsx';
+import UserConsole from '../common/UserConsole.jsx';
 
 export default function MainLayout() {
   const [contextMenu, setContextMenu] = useState(null);
@@ -41,6 +42,7 @@ export default function MainLayout() {
           onClose={() => setContextMenu(null)} 
         />
       )}
+      <UserConsole />
     </div>
   );
 }

@@ -33,7 +33,7 @@ export default function AccountPage() {
             <div>
               <p style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.2rem' }}>{t('account.role')}</p>
               <p style={{ color: user?.role === 'admin' ? '#43b581' : '#f5eeee', fontSize: '1rem', fontWeight: 'bold', margin: 0 }}>
-                {user?.role || 'user'}
+                {user?.roleName || user?.role || 'user'}
               </p>
             </div>
           </div>

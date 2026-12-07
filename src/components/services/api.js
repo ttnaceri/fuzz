@@ -38,7 +38,7 @@ function buildUrl(path, params) {
   return url;
 }
 
-async function request(method, path, { params, body, headers = {} } = {}) {
+async function request(method, path, { params, body, headers = {}, retryOnNetworkError = false } = {}) {
   const url = buildUrl(path, params);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.requestTimeout || 15000);
@@ -55,13 +55,30 @@ async function request(method, path, { params, body, headers = {} } = {}) {
 
   try {
     console.log(`[API] ${method} ${url}`, body ? body : '');
-    
-    const res = await fetch(url, {
-      method,
-      headers: finalHeaders,
-      body: finalBody,
-      signal: controller.signal,
-    });
+
+    let res;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        res = await fetch(url, {
+          method,
+          headers: finalHeaders,
+          body: finalBody,
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        break;
+      } catch (err) {
+        if (
+          !retryOnNetworkError ||
+          attempt >= 1 ||
+          err.name === 'AbortError' ||
+          (typeof navigator !== 'undefined' && !navigator.onLine)
+        ) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+    }
 
     clearTimeout(timeout);
     const text = await res.text();
@@ -87,7 +104,7 @@ async function request(method, path, { params, body, headers = {} } = {}) {
     }
     if (err instanceof ApiError) throw err;
     
-    console.error("[API Network Error]", err);
+    console.error('[API Network Error]', err);
     throw new ApiError('Internet aloqasi yo\'q yoki server javob bermayapti', { code: 'NETWORK_ERROR', details: err.message });
   }
 }

@@ -109,7 +109,7 @@ export default function LoginPage() {
     setQrUser(null);
     navigatedRef.current = false;
     try {
-      const res = await api.post('/api/auth/qr/create', {});
+      const res = await api.post('/api/auth/qr/create', {}, { retryOnNetworkError: true });
       if (!isMountedRef.current) return;
       if (!res?.token) { setQrStatus('error'); setQrError('QR xatosi'); return; }
       setQrToken(res.token);
@@ -117,9 +117,15 @@ export default function LoginPage() {
     } catch (err) {
       if (!isMountedRef.current) return;
       setQrStatus('error');
-      setQrError(err?.message || 'QR xatosi');
+      setQrError(
+        err?.code === 'NETWORK_ERROR'
+          ? t('common.networkError')
+          : err?.code === 'TIMEOUT'
+            ? t('common.requestTimeout')
+            : err?.message || 'QR xatosi'
+      );
     }
-  }, []);
+  }, [t]);
 
   const pollStatus = useCallback(async (token) => {
     try {

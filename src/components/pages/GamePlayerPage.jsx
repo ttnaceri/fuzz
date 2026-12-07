@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import { api } from '../services/api.js';
 import { config } from '../config/config.js';
 import useAuth from '../hooks/useAuth.js';
+import { useLanguage } from '../context/useLanguage.js';
 
 // ==========================================
 // BREAK MENU KOMPONENTI
@@ -253,7 +254,9 @@ function ConsoleSettingsModal({ settings, setSettings, onClose }) {
 export default function GamePlayerPage() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
+  const isDesktopApp = Boolean(window.fuzzDesktop);
 
   const [gameUrl, setGameUrl] = useState('');
   const [loading, setLoading] = useState(true);
@@ -275,10 +278,23 @@ export default function GamePlayerPage() {
 
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
+    if (!isDesktopApp) return;
+
+    let active = true;
     api.get(`/api/games/${id}/play`)
-      .then(data => { setGameUrl(data.game_url); setLoading(false); })
-      .catch(() => { setError("O'yinni yuklab bo'lmadi."); setLoading(false); });
-  }, [id, user, navigate]);
+      .then(() => window.fuzzDesktop.launchGame(id))
+      .then(() => {
+        if (active) navigate('/library', { replace: true });
+      })
+      .catch((launchError) => {
+        if (active) {
+          setError(launchError.message || t('common.error'));
+          setLoading(false);
+        }
+      });
+
+    return () => { active = false; };
+  }, [id, user, navigate, isDesktopApp, t]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -357,7 +373,16 @@ export default function GamePlayerPage() {
     console.log(`[Console] ${key}: ${isPressed ? 'Pressed' : 'Released'}`);
   };
 
-  if (loading) return <div style={{ color: '#fff', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>O'yin yuklanmoqda...</div>;
+  if (!isDesktopApp) {
+    return (
+      <div className="page" role="status">
+        <p>{t('game.desktopOnly')}</p>
+        <Link to={`/game/${id}`} className="btn btn-primary">{t('game.backToStore')}</Link>
+      </div>
+    );
+  }
+
+  if (loading) return <div style={{ color: '#fff', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{t('game.launching')}</div>;
   if (error) return <div style={{ color: '#ed5555', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{error}</div>;
 
   return (

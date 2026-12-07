@@ -13,13 +13,28 @@ export default function Header() {
   const { user, isAuthenticated, isAdmin, switchAccount, signOut, getSavedAccounts } = useAuth();
   const { count } = useCart();
   const { lang, setLang, t } = useLanguage();
-  const { info } = useToast();
+  const { info, error } = useToast();
   const navigate = useNavigate();
 
   const [isMobile] = useState(isMobileDevice);
+  const isDesktopApp = Boolean(window.fuzzDesktop);
+  const isWebAppInstalled = window.matchMedia('(display-mode: standalone)').matches
+    || window.navigator.standalone === true;
+  const [installPrompt, setInstallPrompt] = useState(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState([]);
   const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (isDesktopApp || !isMobile || isWebAppInstalled) return undefined;
+
+    const handleInstallPrompt = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+    };
+    window.addEventListener('beforeinstallprompt', handleInstallPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
+  }, [isDesktopApp, isMobile, isWebAppInstalled]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -84,6 +99,21 @@ export default function Header() {
     // nextUser bo'lsa — Header avtomatik yangilanadi (user state o'zgargan)
   };
 
+  const handleInstallWebApp = async () => {
+    if (!installPrompt) {
+      info(t('header.installHint'));
+      return;
+    }
+
+    try {
+      await installPrompt.prompt();
+      setInstallPrompt(null);
+    } catch (installError) {
+      console.error('[pwa] Install prompt failed:', installError);
+      error(t('header.installFailed'));
+    }
+  };
+
   const otherAccounts = savedAccounts.filter(a => a.user?.id !== user?.id);
 
   return (
@@ -100,15 +130,27 @@ export default function Header() {
         {!isMobile && <SearchBar />}
 
         <div className="header__actions" style={{ marginLeft: '1rem', flexShrink: 0 }}>
-          {!isMobile && (
+          {!isDesktopApp && !isMobile && (
             <a
               href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
               className="btn btn-primary btn-sm"
               download
             >
               <i className="fa-solid fa-download" style={{ marginRight: '0.4rem' }} />
-              {t('header.download')}
+              {t('header.setupDownload')}
             </a>
+          )}
+          {!isDesktopApp && isMobile && !isWebAppInstalled && (
+            <button
+              type="button"
+              onClick={handleInstallWebApp}
+              className="btn btn-primary btn-sm"
+              aria-label={t('header.webApp')}
+              title={t('header.webApp')}
+            >
+              <i className="fa-solid fa-mobile-screen" style={{ marginRight: '0.4rem' }} />
+              {t('header.webApp')}
+            </button>
           )}
           {!isMobile && (
             <button onClick={() => setLang(lang === 'uz' ? 'ru' : lang === 'ru' ? 'en' : 'uz')} className="btn btn-ghost btn-sm" style={{ fontWeight: 'bold' }}>

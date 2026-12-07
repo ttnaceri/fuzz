@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
 import useToast from '../hooks/useToast.js';
@@ -16,15 +16,16 @@ export default function UrlBar() {
   const { t } = useLanguage();
   const { info, error } = useToast();
   const initialIndex = useRef(getHistoryIndex());
+  const addressUrl = useMemo(() => {
+    const origin = window.fuzzDesktop ? 'https://fuzz-tau.vercel.app' : window.location.origin;
+    return new URL(`${location.pathname}${location.search}${location.hash}`, origin).href;
+  }, [location.pathname, location.search, location.hash]);
   const [historyPosition, setHistoryPosition] = useState({
     current: initialIndex.current,
     max: initialIndex.current,
   });
-  const [url, setUrl] = useState(window.location.href);
 
   useEffect(() => {
-    setUrl(window.location.href);
-
     const current = getHistoryIndex();
     setHistoryPosition((previous) => ({
       current,
@@ -34,7 +35,7 @@ export default function UrlBar() {
 
   const copyUrl = async () => {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(addressUrl);
       info(t('common.urlCopied'));
     } catch {
       error(t('common.urlCopyFailed'));
@@ -64,20 +65,16 @@ export default function UrlBar() {
         >
           <i className="fa-solid fa-arrow-right" aria-hidden="true" />
         </button>
-
-        <div className="urlbar__address">
+        <button
+          type="button"
+          className="urlbar__address urlbar__address-button"
+          aria-label={t('common.copyUrl')}
+          title={t('common.copyUrl')}
+          onClick={copyUrl}
+        >
           <i className="fa-solid fa-globe urlbar__globe" aria-hidden="true" />
-          <input
-            type="text"
-            className="urlbar__input"
-            aria-label={t('common.urlBar')}
-            value={url}
-            readOnly
-            spellCheck="false"
-            onClick={copyUrl}
-            style={{ cursor: 'pointer', userSelect: 'none' }}
-          />
-        </div>
+          <span className="urlbar__text">{addressUrl}</span>
+        </button>
 
         <button
           type="button"

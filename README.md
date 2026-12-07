@@ -10,7 +10,10 @@ Professional PC gaming platform inspired by Steam. Built with React + Vite.
 
 The website remains available, and the same interface can be installed as a Windows desktop client.
 The installer creates the runtime folders under `%LOCALAPPDATA%\Fuzz` and stores local account files
-under `userdata\<Telegram ID>`. Download `FuzzSetup.exe` from the website's **Download Fuzz** link.
+under `userdata\<Telegram ID>`. Download `FuzzSetup.exe` from the website's **Download Fuzz Setup** link.
+Mobile browsers offer the installable web app instead of the Windows installer.
+The website is for browsing and purchasing; Windows games are launched from the desktop client's
+`games\installed\<gameId>` shortcut.
 
 To run the desktop client locally, build the website first with `npm run build`, then run `npm run desktop`.
 To produce `FuzzSetup.exe`, run these commands from PowerShell:

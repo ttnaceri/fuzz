@@ -2,7 +2,11 @@ const { app, BrowserWindow, ipcMain, net, protocol, shell } = require('electron'
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { ensureAccountData, ensureRuntimeLayout } = require('./runtime-layout.cjs');
+const {
+  ensureAccountData,
+  ensureRuntimeLayout,
+  resolveInstalledGameShortcut,
+} = require('./runtime-layout.cjs');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'fuzz', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -17,6 +21,7 @@ const rendererRoot = isPackaged
   : path.resolve(__dirname, '..', 'dist');
 const isUpdateCheck = process.argv.includes('--check-for-updates');
 
+if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
 app.setPath('userData', path.join(runtimeRoot, 'config', 'electron'));
 
 if (!app.requestSingleInstanceLock()) {
@@ -29,6 +34,19 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await ensureRuntimeLayout(runtimeRoot);
     ipcMain.handle('fuzz:ensure-account-data', async (_event, user) => ensureAccountData(runtimeRoot, user));
+    ipcMain.handle('fuzz:launch-game', async (event, gameId) => {
+      if (!event.senderFrame?.url?.startsWith('fuzz://app/')) {
+        throw new Error('Game launching is only available to the Fuzz desktop app.');
+      }
+      if (process.platform !== 'win32') {
+        throw new Error('Launching installed games is supported on Windows only.');
+      }
+
+      const shortcutPath = await resolveInstalledGameShortcut(runtimeRoot, gameId);
+      const launchError = await shell.openPath(shortcutPath);
+      if (launchError) throw new Error(`Could not launch the game: ${launchError}`);
+      return true;
+    });
 
     if (isUpdateCheck) {
       checkForUpdates(true);
@@ -68,6 +86,7 @@ if (!app.requestSingleInstanceLock()) {
       minHeight: 600,
       show: false,
       autoHideMenuBar: true,
+      icon: path.join(rendererRoot, 'image', 'logo.png'),
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,

@@ -18,6 +18,8 @@ const DIRECTORY_PATHS = [
   'temp',
 ];
 
+const GAME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
 const DEFAULT_FILES = {
   'config/client.json': { language: 'uz', theme: 'dark', autoStart: false },
   'config/libraries.json': [],
@@ -79,4 +81,31 @@ async function ensureAccountData(root, user) {
   return accountRoot;
 }
 
-module.exports = { ensureAccountData, ensureRuntimeLayout };
+async function resolveInstalledGameShortcut(root, gameId) {
+  const id = String(gameId || '');
+  if (!GAME_ID_PATTERN.test(id)) {
+    throw new Error('A valid game ID is required to launch a game.');
+  }
+
+  const gameDirectory = path.join(root, 'games', 'installed', id);
+  let entries;
+  try {
+    entries = await fs.readdir(gameDirectory, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error('This game is not installed in Fuzz Setup.');
+    throw error;
+  }
+
+  const shortcuts = entries.filter(
+    (entry) => entry.isFile() && path.extname(entry.name).toLowerCase() === '.lnk',
+  );
+  if (shortcuts.length !== 1) {
+    throw new Error(shortcuts.length === 0
+      ? 'The installed game shortcut was not found.'
+      : 'Multiple shortcuts were found for this installed game.');
+  }
+
+  return path.join(gameDirectory, shortcuts[0].name);
+}
+
+module.exports = { ensureAccountData, ensureRuntimeLayout, resolveInstalledGameShortcut };

@@ -3,7 +3,11 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { ensureAccountData, ensureRuntimeLayout } = require('./runtime-layout.cjs');
+const {
+  ensureAccountData,
+  ensureRuntimeLayout,
+  resolveInstalledGameShortcut,
+} = require('./runtime-layout.cjs');
 
 test('creates the documented Fuzz runtime folders and default config', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-layout-'));
@@ -61,6 +65,22 @@ test('rejects invalid Telegram IDs instead of creating unsafe account paths', as
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-invalid-account-'));
   try {
     await assert.rejects(ensureAccountData(root, { telegram_id: '../unsafe' }), /valid Telegram ID/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('resolves the installed game shortcut and rejects invalid or missing installs', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-installed-game-'));
+  const gameDirectory = path.join(root, 'games', 'installed', 'game-123');
+  const shortcutPath = path.join(gameDirectory, 'Example Game.lnk');
+  try {
+    await fs.mkdir(gameDirectory, { recursive: true });
+    await fs.writeFile(shortcutPath, '');
+
+    assert.equal(await resolveInstalledGameShortcut(root, 'game-123'), shortcutPath);
+    await assert.rejects(resolveInstalledGameShortcut(root, '../outside'), /valid game ID/);
+    await assert.rejects(resolveInstalledGameShortcut(root, 'not-installed'), /not installed/);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

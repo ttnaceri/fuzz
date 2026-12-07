@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../services/api.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
+import { isMobileDevice } from '../utils/device.js';
 
 function getGameGenres(game) {
   const values = Array.isArray(game.genres)
@@ -24,6 +25,8 @@ function isGameUnavailable(game) {
 export default function LibraryPage() {
   const { user } = useAuth();
   const { t } = useLanguage();
+  const isDesktopApp = Boolean(window.fuzzDesktop);
+  const isMobile = isMobileDevice();
   const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -192,10 +195,23 @@ export default function LibraryPage() {
                           ))}
                         </div>
                       )}
-                      <Link to={`/game/${game.id}/play`} className="library-card__play">
-                        <i className="fa-solid fa-play" aria-hidden="true" />
-                        {t('library.play')}
-                      </Link>
+                      {isDesktopApp ? (
+                        <Link to={`/game/${game.id}/play`} className="library-card__play">
+                          <i className="fa-solid fa-play" aria-hidden="true" />
+                          {t('library.play')}
+                        </Link>
+                      ) : isMobile ? (
+                        <p className="text-muted">{t('game.desktopOnly')}</p>
+                      ) : (
+                        <a
+                          href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
+                          className="library-card__play"
+                          download
+                        >
+                          <i className="fa-solid fa-download" aria-hidden="true" />
+                          {t('header.setupDownload')}
+                        </a>
+                      )}
                     </div>
                   </article>
                 );

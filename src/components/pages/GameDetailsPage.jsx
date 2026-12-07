@@ -9,12 +9,15 @@ import { useCart } from '../context/useCart.js';
 import { useLanguage } from '../context/useLanguage.js';
 import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
+import { isMobileDevice } from '../utils/device.js';
 
 export default function GameDetailsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { t } = useLanguage();
+  const isDesktopApp = Boolean(window.fuzzDesktop);
+  const isMobile = isMobileDevice();
 
   const [game, setGame] = useState(null);
   const [bundles, setBundles] = useState([]);
@@ -197,9 +200,21 @@ export default function GameDetailsPage() {
 
           <div className="game-details__actions" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             {inLibrary ? (
-              <Link to={`/game/${game.id}/play`} className="btn btn-primary btn-block">
-                <i className="fa-solid fa-play" /> {t('library.play') || "O'ynash"}
-              </Link>
+              isDesktopApp ? (
+                <Link to={`/game/${game.id}/play`} className="btn btn-primary btn-block">
+                  <i className="fa-solid fa-play" /> {t('library.play')}
+                </Link>
+              ) : isMobile ? (
+                <p className="text-muted">{t('game.desktopOnly')}</p>
+              ) : (
+                <a
+                  href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
+                  className="btn btn-primary btn-block"
+                  download
+                >
+                  <i className="fa-solid fa-download" /> {t('header.setupDownload')}
+                </a>
+              )
             ) : (
               <button
                 className="btn btn-primary btn-block"

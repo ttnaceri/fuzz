@@ -20,7 +20,7 @@ export default function SetupPage() {
           download
         >
           <i className="fa-solid fa-download" style={{ marginRight: '0.5rem' }} />
-          {t('header.download')}
+          {t('header.setupDownload')}
         </a>
         <br />
         <button onClick={() => navigate('/library')} className="btn btn-primary">

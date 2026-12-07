@@ -268,21 +268,29 @@
   border-radius: var(--radius-md);
   background: var(--color-bg);
 }
+.urlbar__address-button {
+  appearance: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.urlbar__address-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
 .urlbar__globe {
   flex: 0 0 auto;
   color: var(--color-primary);
 }
-.urlbar__input {
+.urlbar__text {
   width: 100%;
   min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
   font-size: 0.8rem;
+  font-family: var(--font-mono);
   text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .urlbar__copy {
   color: var(--color-primary);

@@ -1,7 +1,7 @@
 {
   "name": "fuzz",
   "private": true,
-  "version": "0.3.27",
+  "version": "0.3.28",
   "type": "module",
   "main": "desktop/main.cjs",
   "description": "Fuzz — Professional PC Gaming Platform",
@@ -57,6 +57,7 @@
       }
     ],
     "win": {
+      "icon": "desktop/fuzz.ico",
       "target": [
         {
           "target": "nsis",
@@ -71,6 +72,9 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "installerIcon": "desktop/fuzz.ico",
+      "uninstallerIcon": "desktop/fuzz.ico",
+      "installerHeaderIcon": "desktop/fuzz.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "include": "desktop/installer.nsh"

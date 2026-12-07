@@ -45,6 +45,11 @@ export async function ensureRoleSchema(db) {
       } catch (error) {
         if (!String(error?.message || error).toLowerCase().includes('duplicate column name')) throw error;
       }
+      try {
+        await db.prepare('ALTER TABLE users ADD COLUMN last_seen_at INTEGER').run();
+      } catch (error) {
+        if (!String(error?.message || error).toLowerCase().includes('duplicate column name')) throw error;
+      }
     })();
     roleSchemaPromises.set(db, migration);
   }

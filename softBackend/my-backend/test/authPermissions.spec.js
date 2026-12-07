@@ -25,6 +25,7 @@ describe('role-based admin permissions', () => {
     await expect(ensureRoleSchema(db)).resolves.toBeUndefined();
     expect(statements.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS roles'))).toBe(true);
     expect(statements.some((sql) => sql.includes('ALTER TABLE users ADD COLUMN role_id'))).toBe(true);
+    expect(statements.some((sql) => sql.includes('ALTER TABLE users ADD COLUMN last_seen_at'))).toBe(true);
   });
 
   it('maps admin API paths to the permission that protects them', () => {

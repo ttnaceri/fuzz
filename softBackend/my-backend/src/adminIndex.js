@@ -32,6 +32,9 @@ adminApp.get('/admin/stats', async (c) => {
     const gamesCount = await c.env.DB.prepare('SELECT COUNT(*) as c FROM games').first();
     const bundlesCount = await c.env.DB.prepare('SELECT COUNT(*) as c FROM bundles').first();
     const eventsCount = await c.env.DB.prepare('SELECT COUNT(*) as c FROM events').first();
+    const activeUsersCount = await c.env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM users WHERE role != 'banned' AND last_seen_at >= ?"
+    ).bind(Date.now() - 5 * 60 * 1000).first();
     
     // ✅ YANGILANDI: Endi to'lovlar emas, userlarning umumiy balansi olinadi
     const totalBalance = await c.env.DB.prepare("SELECT SUM(balance) as sum FROM users").first();
@@ -41,6 +44,7 @@ adminApp.get('/admin/stats', async (c) => {
       games: gamesCount?.c || 0,
       bundles: bundlesCount?.c || 0,
       events: eventsCount?.c || 0,
+      activeUsers: activeUsersCount?.c || 0,
       totalBalance: round2(totalBalance?.sum || 0), // Nomini totalBalance ga o'zgartirdik
     });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
@@ -396,6 +400,8 @@ adminApp.post('/admin/promocodes', async (c) => {
     const code = normalizePromoCode(rawCode);
     const discount = discount_percent === '' || discount_percent == null ? null : Number(discount_percent);
     const credit = Number(credit_amount || 0);
+    const creditCents = Math.round(credit * 100);
+    const normalizedCredit = creditCents / 100;
     const scope = discount != null && discount_scope === 'specific_game' ? 'specific_game' : 'all_games';
     const gameId = scope === 'specific_game' && discount != null ? String(game_id || '') : null;
     const hasDateExpiry = expires_at != null && expires_at !== '';
@@ -407,13 +413,18 @@ adminApp.post('/admin/promocodes', async (c) => {
     if (!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code)) {
       return c.json({ error: 'Kod 3–32 ta harf, raqam, tire yoki pastki chiziqdan iborat bo‘lsin' }, 400);
     }
-    if (!Number.isFinite(credit) || credit < 0 || Math.round(credit * 100) !== credit * 100) {
+    if (
+      !Number.isFinite(credit)
+      || credit < 0
+      || !Number.isSafeInteger(creditCents)
+      || Math.abs(credit * 100 - creditCents) > 1e-8
+    ) {
       return c.json({ error: 'Fuzz balansi musbat yoki nol va ko‘pi bilan 2 kasr xonali bo‘lishi kerak' }, 400);
     }
     if (discount != null && (!Number.isInteger(discount) || discount < 1 || discount > 100)) {
       return c.json({ error: 'Chegirma 1% dan 100% gacha bo‘lishi kerak' }, 400);
     }
-    if (credit === 0 && discount == null) {
+    if (normalizedCredit === 0 && discount == null) {
       return c.json({ error: 'Balans mukofoti yoki chegirmadan kamida bittasini belgilang' }, 400);
     }
     if (discount != null && !['all_games', 'specific_game'].includes(discount_scope)) {
@@ -450,7 +461,7 @@ adminApp.post('/admin/promocodes', async (c) => {
       id,
       code,
       discount,
-      credit,
+      normalizedCredit,
       scope,
       gameId,
       hasDateExpiry ? expiresAt.toISOString() : NO_DATE_PROMO_EXPIRY,
@@ -460,6 +471,9 @@ adminApp.post('/admin/promocodes', async (c) => {
     return c.json({ success: true, id }, 201);
   } catch (err) {
     console.error('[admin-promocodes] Failed to create promo code:', err);
+    if (String(err?.message || '').includes('UNIQUE constraint failed')) {
+      return c.json({ error: 'Bu promokod allaqachon mavjud' }, 409);
+    }
     return c.json({ error: 'Promokod yaratishda xatolik' }, 500);
   }
 });

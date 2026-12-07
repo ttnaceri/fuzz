@@ -7,6 +7,7 @@ export default function AdminDashboard() {
   const { t } = useLanguage();
   const [stats, setStats] = useState({
     users: 0,
+    activeUsers: 0,
     games: 0,
     bundles: 0,
     events: 0,
@@ -17,12 +18,13 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // 1. Asosiy statistikani olish (userlar, o'yinlar, UMUMIY BALANS)
-    api.get('/api/admin/stats')
+    const loadStats = () => api.get('/api/admin/stats')
       .then(data => { setStats(prev => ({ ...prev, ...data })); setLoading(false); })
       .catch(() => setLoading(false));
 
-    // 2. Stars to'lovlarini ajratib olish (faqat stars_paid > 0)
+    loadStats();
+    const statsInterval = setInterval(loadStats, 30_000);
+
     api.get('/api/admin/payments')
       .then(data => {
         const payments = data.payments || [];
@@ -34,11 +36,14 @@ export default function AdminDashboard() {
         setStats(prev => ({ ...prev, totalStars, totalStarsUsd }));
       })
       .catch(() => {});
+
+    return () => clearInterval(statsInterval);
   }, []);
 
   // Kartochkalar
   const cards = [
     { label: t('admin.totalUsers') || 'Foydalanuvchilar', value: stats.users, icon: 'fa-users', color: '#43b581' },
+    { label: t('admin.activeUsers') || 'Faol foydalanuvchilar (5 daqiqa)', value: stats.activeUsers, icon: 'fa-user-clock', color: '#43b581' },
     { label: t('admin.totalGames') || "O'yinlar", value: stats.games, icon: 'fa-gamepad', color: '#f0b44d' },
     { label: t('admin.totalBundles') || "Bundle'lar", value: stats.bundles, icon: 'fa-box-open', color: '#8a1200' },
     { label: t('admin.totalEvents') || "Eventlar", value: stats.events, icon: 'fa-calendar', color: '#43b581' },

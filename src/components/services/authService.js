@@ -30,6 +30,9 @@ async qrReject(token) {
   async me() {
     return api.get('/api/auth/me');
   },
+  async presence() {
+    return api.post('/api/auth/presence', {});
+  },
 
   // Telegram ID o'zgartirish
   async requestTelegramChange(userId, telegramId) {

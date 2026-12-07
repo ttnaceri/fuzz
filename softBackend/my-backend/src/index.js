@@ -177,7 +177,7 @@ app.get('/fuzz/api/init-db', async (c) => {
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, username TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
         password TEXT NOT NULL, role TEXT DEFAULT 'user', balance REAL DEFAULT 0,
-        telegram_id TEXT, language TEXT DEFAULT 'uz', role_id TEXT,
+        telegram_id TEXT, language TEXT DEFAULT 'uz', role_id TEXT, last_seen_at INTEGER,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
@@ -415,6 +415,14 @@ app.post('/fuzz/api/auth/login', async (c) => {
 app.get('/fuzz/api/auth/me', requireAuth, async (c) => {
   const user = await getAuthUser(c);
   return c.json({ user: publicUser(user) });
+});
+
+app.post('/fuzz/api/auth/presence', requireAuth, async (c) => {
+  const user = c.get('user');
+  await c.env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?')
+    .bind(Date.now(), user.id)
+    .run();
+  return c.json({ success: true });
 });
 
 app.post('/fuzz/api/auth/logout', (c) => c.json({ ok: true }));

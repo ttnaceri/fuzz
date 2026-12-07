@@ -177,6 +177,27 @@ export function AuthProvider({ children }) {
     };
   }, [user, refreshUser]);
 
+  useEffect(() => {
+    if (!user?.id) return undefined;
+
+    const updatePresence = () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      authService.presence().catch((error) => {
+        if (error?.code !== 'NETWORK_ERROR') {
+          console.error('[presence] Faol holatni yangilab bo‘lmadi:', error);
+        }
+      });
+    };
+
+    updatePresence();
+    const interval = setInterval(updatePresence, 60_000);
+    document.addEventListener('visibilitychange', updatePresence);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', updatePresence);
+    };
+  }, [user?.id]);
+
   const login = useCallback(async (credentials) => {
     const res = await authService.login(credentials);
     if (!res || !res.user || !res.token) throw new Error(res?.error || 'Token olinmadi');

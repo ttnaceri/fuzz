@@ -59,6 +59,10 @@ export default function AdminPromocodes() {
       toastError(t('admin.promoExpiryRequired'));
       return;
     }
+    if (form.discount_percent === '' && (!form.credit_amount || Number(form.credit_amount) <= 0)) {
+      toastError(t('admin.promoRewardRequired'));
+      return;
+    }
     setLoading(true);
     try {
       await api.post('/api/admin/promocodes', {
@@ -187,9 +191,10 @@ export default function AdminPromocodes() {
             </label>
           )}
           <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
-            {t('admin.expirationDate')} ({t('admin.optional')})
+            {t('admin.expirationDate')} ({form.max_redemptions ? t('admin.optional') : t('admin.required')})
             <input
               type="datetime-local"
+              required={!form.max_redemptions}
               min={localDateTimeAfterDays(0)}
               value={form.expires_at}
               onChange={(event) => setForm({ ...form, expires_at: event.target.value })}
@@ -197,11 +202,12 @@ export default function AdminPromocodes() {
             />
           </label>
           <label style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>
-            {t('admin.promoMaxRedemptions')} ({t('admin.optional')})
+            {t('admin.promoMaxRedemptions')} ({form.expires_at ? t('admin.optional') : t('admin.required')})
             <input
               type="number"
               min="1"
               step="1"
+              required={!form.expires_at}
               value={form.max_redemptions}
               onChange={(event) => setForm({ ...form, max_redemptions: event.target.value })}
               placeholder={t('admin.promoNoUsageLimit')}

@@ -131,7 +131,7 @@ export default function AdminPromocodes() {
               required
               minLength={3}
               maxLength={32}
-              pattern="[A-Za-z0-9][A-Za-z0-9_-]{2,31}"
+              pattern="[A-Za-z0-9](?:[A-Za-z0-9_]|-){2,31}"
               value={form.code}
               onChange={(event) => setForm({ ...form, code: event.target.value.toUpperCase() })}
               placeholder={t('admin.promoCodePlaceholder')}

@@ -6,7 +6,6 @@ const {
   ipcMain,
   net,
   protocol,
-  screen,
   shell,
 } = require('electron');
 const { execFile } = require('node:child_process');
@@ -34,11 +33,13 @@ const rendererRoot = isPackaged
   : path.resolve(__dirname, '..', 'dist');
 const isUpdateCheck = process.argv.includes('--check-for-updates');
 const GAME_SHORTCUT = 'Shift+Tab';
+const GAME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 let mainWindow;
 let splashWindow;
-let breakMenuWindow;
 let gameShortcutActive = false;
+let gamePlayerActive = false;
+let pendingOpenGameId = null;
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
 app.setPath('userData', path.join(runtimeRoot, 'config', 'electron'));
@@ -47,7 +48,18 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_event, commandLine) => {
-    if (commandLine.includes('--check-for-updates')) checkForUpdates();
+    if (commandLine.includes('--check-for-updates')) {
+      checkForUpdates();
+      return;
+    }
+
+    const gameId = getOpenGameId(commandLine);
+    if (!gameId) return;
+    if (mainWindow && !mainWindow.webContents.isLoading() && mainWindow.webContents.getURL().startsWith('fuzz://app/')) {
+      openGameInMainWindow(gameId);
+    } else {
+      pendingOpenGameId = gameId;
+    }
   });
 
   app.whenReady().then(startApplication).catch((error) => {
@@ -69,12 +81,18 @@ async function startApplication() {
   if (isPackaged) {
     splashWindow = createStartupSplash();
     await splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(createSplashHtml())}`);
+    if (process.platform === 'win32') {
+      await setSplashStatus('O‘rnatilgan o‘yinlar tayyorlanmoqda...');
+      await migrateInstalledGameShortcuts();
+    }
     const updateInstalled = await checkForStartupUpdates();
     if (updateInstalled) return;
   }
 
   mainWindow = createMainWindow();
-  await mainWindow.loadURL('fuzz://app/');
+  const gameId = pendingOpenGameId || getOpenGameId(process.argv);
+  pendingOpenGameId = null;
+  await mainWindow.loadURL(gameId ? createGamePlayerUrl(gameId) : 'fuzz://app/');
 }
 
 function registerIpcHandlers() {
@@ -96,46 +114,35 @@ function registerIpcHandlers() {
 
     const paths = resolveGameShortcutPaths(runtimeRoot, game?.id, game?.title, game?.url);
     await fs.mkdir(paths.gameDirectory, { recursive: true });
-    await createWindowsGameShortcut(paths);
+    const launchArguments = getGameLaunchArguments(paths.id);
+    const launchTarget = app.getPath('exe');
+    await createWindowsGameShortcut({
+      ...paths,
+      launchArguments,
+      launchTarget,
+    });
     await fs.writeFile(paths.manifestPath, `${JSON.stringify({
       id: String(game.id),
       title: paths.title,
       gameUrl: paths.gameUrl,
       shortcut: path.basename(paths.shortcutPath),
+      launchMode: 'game-player',
+      launchTarget,
+      launchArguments,
       installedAt: new Date().toISOString(),
     }, null, 2)}\n`);
     return true;
   });
 
-  ipcMain.handle('fuzz:launch-game', async (event, gameId) => {
+  ipcMain.handle('fuzz:set-game-player-active', (event, active) => {
     assertTrustedFrame(event);
-    if (process.platform !== 'win32') {
-      throw new Error('Launching installed games is supported on Windows only.');
-    }
-
-    const shortcutPath = await resolveInstalledGameShortcut(runtimeRoot, gameId);
-    const breakMenuAvailable = registerGameShortcut();
-    if (!breakMenuAvailable) {
-      await dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: 'Fuzz Break Menu',
-        message: 'Shift+Tab shortcut is already in use.',
-        detail: 'The game will still open, but the Fuzz Break Menu shortcut is unavailable.',
-        buttons: ['OK'],
-      });
-    }
-
-    const launchError = await shell.openPath(shortcutPath);
-    if (launchError) {
+    gamePlayerActive = Boolean(active);
+    if (!gamePlayerActive) {
       unregisterGameShortcut();
-      throw new Error(`Could not launch the game: ${launchError}`);
+      return true;
     }
-    return { breakMenuAvailable };
-  });
 
-  ipcMain.handle('fuzz:close-break-menu', (event) => {
-    assertTrustedFrame(event);
-    breakMenuWindow?.hide();
+    return !mainWindow?.isFocused() || registerGameShortcut();
   });
 }
 
@@ -281,15 +288,21 @@ function createMainWindow() {
     splashWindow = null;
   });
   window.on('focus', () => {
-    setTimeout(() => {
-      if (mainWindow === window && window.isFocused() && !breakMenuWindow?.isVisible()) {
-        unregisterGameShortcut();
-      }
-    }, 1200);
+    if (gamePlayerActive && !registerGameShortcut()) {
+      window.webContents.send('fuzz:break-menu-shortcut-error');
+    }
   });
+  window.on('blur', unregisterGameShortcut);
   window.on('closed', () => {
     mainWindow = null;
-    if (breakMenuWindow && !breakMenuWindow.isDestroyed()) breakMenuWindow.close();
+    gamePlayerActive = false;
+    unregisterGameShortcut();
+  });
+  window.webContents.on('did-finish-load', () => {
+    if (window !== mainWindow || !pendingOpenGameId) return;
+    const gameId = pendingOpenGameId;
+    pendingOpenGameId = null;
+    openGameInMainWindow(gameId);
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('mailto:')) shell.openExternal(url);
@@ -304,13 +317,96 @@ function createMainWindow() {
   return window;
 }
 
+function getOpenGameId(args) {
+  const index = args.findIndex((argument) => argument === '--open-game');
+  const rawId = index >= 0 ? args[index + 1] : '';
+  return GAME_ID_PATTERN.test(String(rawId || '')) ? rawId : null;
+}
+
+function createGamePlayerUrl(gameId) {
+  return `fuzz://app/game/${encodeURIComponent(gameId)}/play`;
+}
+
+function openGameInMainWindow(gameId) {
+  if (!mainWindow || !GAME_ID_PATTERN.test(String(gameId || ''))) return;
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.loadURL(createGamePlayerUrl(gameId)).catch((error) => {
+    console.error('[desktop] Could not open game in GamePlayer:', error);
+  });
+}
+
+function getGameLaunchArguments(gameId) {
+  const appPath = isPackaged ? '' : `"${path.resolve(__dirname, '..')}" `;
+  return `${appPath}--open-game ${gameId}`;
+}
+
+async function migrateInstalledGameShortcuts() {
+  const installedRoot = path.join(runtimeRoot, 'games', 'installed');
+  const directories = await fs.readdir(installedRoot, { withFileTypes: true });
+  for (const directory of directories) {
+    if (!directory.isDirectory() || !GAME_ID_PATTERN.test(directory.name)) continue;
+
+    let shortcutPath;
+    try {
+      shortcutPath = await resolveInstalledGameShortcut(runtimeRoot, directory.name);
+    } catch (error) {
+      if (error.code !== 'GAME_NOT_INSTALLED') {
+        console.warn(`[desktop] Could not migrate shortcut for ${directory.name}:`, error);
+      }
+      continue;
+    }
+
+    const manifestPath = path.join(runtimeRoot, 'games', 'manifests', `${directory.name}.json`);
+    let manifest = {};
+    try {
+      manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+      if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+        throw new Error('Invalid game manifest format.');
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        console.warn(`[desktop] Could not read manifest for ${directory.name}:`, error);
+        continue;
+      }
+    }
+
+    const launchTarget = app.getPath('exe');
+    const launchArguments = getGameLaunchArguments(directory.name);
+    if (manifest.launchMode === 'game-player'
+      && manifest.launchTarget === launchTarget
+      && manifest.launchArguments === launchArguments) continue;
+
+    const title = String(manifest.title || directory.name);
+    try {
+      await createWindowsGameShortcut({
+        shortcutPath,
+        title,
+        launchTarget,
+        launchArguments,
+      });
+      await fs.writeFile(manifestPath, `${JSON.stringify({
+        ...manifest,
+        id: directory.name,
+        title,
+        shortcut: path.basename(shortcutPath),
+        launchMode: 'game-player',
+        launchTarget,
+        launchArguments,
+      }, null, 2)}\n`);
+    } catch (error) {
+      console.error(`[desktop] Could not update shortcut for ${directory.name}:`, error);
+    }
+  }
+}
+
 async function createWindowsGameShortcut(paths) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     '$shell = New-Object -ComObject WScript.Shell',
     '$shortcut = $shell.CreateShortcut($env:FUZZ_SHORTCUT_PATH)',
-    "$shortcut.TargetPath = Join-Path $env:WINDIR 'explorer.exe'",
-    '$shortcut.Arguments = $env:FUZZ_GAME_URL',
+    '$shortcut.TargetPath = $env:FUZZ_LAUNCH_TARGET',
+    '$shortcut.Arguments = $env:FUZZ_LAUNCH_ARGUMENTS',
     '$shortcut.Description = $env:FUZZ_GAME_TITLE',
     '$shortcut.Save()',
   ].join('; ');
@@ -321,7 +417,8 @@ async function createWindowsGameShortcut(paths) {
       env: {
         ...process.env,
         FUZZ_SHORTCUT_PATH: paths.shortcutPath,
-        FUZZ_GAME_URL: paths.gameUrl,
+        FUZZ_LAUNCH_TARGET: paths.launchTarget,
+        FUZZ_LAUNCH_ARGUMENTS: paths.launchArguments,
         FUZZ_GAME_TITLE: paths.title,
       },
     }, (error, _stdout, stderr) => {
@@ -336,7 +433,11 @@ async function createWindowsGameShortcut(paths) {
 
 function registerGameShortcut() {
   if (gameShortcutActive) return true;
-  gameShortcutActive = globalShortcut.register(GAME_SHORTCUT, toggleBreakMenu);
+  gameShortcutActive = globalShortcut.register(GAME_SHORTCUT, () => {
+    if (gamePlayerActive && mainWindow?.isFocused()) {
+      mainWindow.webContents.send('fuzz:toggle-break-menu');
+    }
+  });
   return gameShortcutActive;
 }
 
@@ -344,55 +445,6 @@ function unregisterGameShortcut() {
   if (!gameShortcutActive) return;
   globalShortcut.unregister(GAME_SHORTCUT);
   gameShortcutActive = false;
-  breakMenuWindow?.hide();
-}
-
-function toggleBreakMenu() {
-  if (!gameShortcutActive) return;
-  if (breakMenuWindow?.isVisible()) {
-    breakMenuWindow.hide();
-    return;
-  }
-
-  if (!breakMenuWindow || breakMenuWindow.isDestroyed()) {
-    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    breakMenuWindow = new BrowserWindow({
-      x: display.bounds.x,
-      y: display.bounds.y,
-      width: display.bounds.width,
-      height: display.bounds.height,
-      show: false,
-      frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      webPreferences: {
-        preload: path.join(__dirname, 'preload.cjs'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    });
-    breakMenuWindow.setAlwaysOnTop(true, 'screen-saver');
-    breakMenuWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    breakMenuWindow.on('closed', () => { breakMenuWindow = null; });
-    breakMenuWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    breakMenuWindow.loadURL('fuzz://app/break-menu').catch((error) => {
-      console.error('[desktop] Could not load Break Menu:', error);
-    });
-  }
-
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  breakMenuWindow.setBounds(display.bounds);
-  breakMenuWindow.setAlwaysOnTop(true, 'screen-saver');
-  breakMenuWindow.show();
-  breakMenuWindow.focus();
 }
 
 async function checkForUpdates(exitWhenIdle = false) {

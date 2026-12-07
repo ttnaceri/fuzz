@@ -261,6 +261,7 @@ export default function GamePlayerPage() {
   const [gameUrl, setGameUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [shortcutError, setShortcutError] = useState('');
   const [secondsPlayed, setSecondsPlayed] = useState(0);
   const [isBreakMenuOpen, setIsBreakMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -275,36 +276,70 @@ export default function GamePlayerPage() {
 
   const iframeRef = useRef(null);
   const gameContainerRef = useRef(null);
+  const fullscreenContainerRef = useRef(null);
 
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
     if (!isDesktopApp) return;
 
     let active = true;
-    api.get(`/api/games/${id}/play`)
-      .then(() => window.fuzzDesktop.launchGame(id))
-      .then(() => {
-        if (active) navigate('/library', { replace: true });
+    setLoading(true);
+    Promise.resolve()
+      .then(() => window.fuzzDesktop.isGameInstalled(id))
+      .then((installed) => {
+        if (!installed) throw new Error(t('library.notInstalled'));
+        return api.get(`/api/games/${id}/play`);
+      })
+      .then(({ game_url: url }) => {
+        if (!url) throw new Error(t('common.error'));
+        if (active) setGameUrl(url);
       })
       .catch((launchError) => {
-        if (active) {
-          setError(launchError.message || t('common.error'));
-          setLoading(false);
-        }
+        if (active) setError(launchError.message || t('common.error'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
 
     return () => { active = false; };
   }, [id, user, navigate, isDesktopApp, t]);
 
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.shiftKey && e.key === 'Tab') {
-        e.preventDefault();
-        setIsBreakMenuOpen(prev => !prev);
-        if (isBreakMenuOpen) {
-          setTimeout(() => iframeRef.current?.focus(), 50);
+    if (!isDesktopApp || !gameUrl) return undefined;
+    let active = true;
+    const unsubscribeToggle = window.fuzzDesktop.onBreakMenuToggle(() => {
+      setIsBreakMenuOpen((previous) => {
+        const next = !previous;
+        if (!next) setTimeout(() => iframeRef.current?.focus(), 50);
+        return next;
+      });
+    });
+    const unsubscribeError = window.fuzzDesktop.onBreakMenuShortcutError(() => {
+      if (active) setShortcutError('Shift+Tab boshqa dastur tomonidan ishlatilmoqda.');
+    });
+
+    window.fuzzDesktop.setGamePlayerActive(true)
+      .then((available) => {
+        if (active && !available) {
+          setShortcutError('Shift+Tab boshqa dastur tomonidan ishlatilmoqda.');
         }
-      }
+      })
+      .catch((shortcutErrorResult) => {
+        if (active) setShortcutError(shortcutErrorResult.message || t('common.error'));
+      });
+
+    return () => {
+      active = false;
+      unsubscribeToggle();
+      unsubscribeError();
+      window.fuzzDesktop.setGamePlayerActive(false).catch((shortcutErrorResult) => {
+        console.error('[GamePlayer] Could not release Shift+Tab shortcut:', shortcutErrorResult);
+      });
+    };
+  }, [gameUrl, isDesktopApp, t]);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isBreakMenuOpen) {
         setIsBreakMenuOpen(false);
         setTimeout(() => iframeRef.current?.focus(), 50);
@@ -313,6 +348,12 @@ export default function GamePlayerPage() {
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isBreakMenuOpen]);
+
+  useEffect(() => {
+    const updateFullscreenState = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', updateFullscreenState);
+    return () => document.removeEventListener('fullscreenchange', updateFullscreenState);
+  }, []);
 
   useEffect(() => {
     if (!gameUrl || isBreakMenuOpen) return;
@@ -336,11 +377,9 @@ export default function GamePlayerPage() {
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      gameContainerRef.current?.requestFullscreen();
-      setIsFullscreen(true);
+      fullscreenContainerRef.current?.requestFullscreen();
     } else {
       document.exitFullscreen();
-      setIsFullscreen(false);
     }
   };
 
@@ -357,12 +396,6 @@ export default function GamePlayerPage() {
     }
     if (document.fullscreenElement) document.exitFullscreen();
     navigate('/library');
-  };
-
-  const openInNewTab = () => {
-    if (gameUrl) {
-      window.open(gameUrl, '_blank', 'noopener,noreferrer');
-    }
   };
 
   const handleConsoleInput = (key, isPressed) => {
@@ -386,7 +419,7 @@ export default function GamePlayerPage() {
   if (error) return <div style={{ color: '#ed5555', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{error}</div>;
 
   return (
-    <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: '#000', overflow: 'hidden', zIndex: 9999, display: 'flex', flexDirection: 'column' }}>
+    <div ref={fullscreenContainerRef} style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: '#000', overflow: 'hidden', zIndex: 9999, display: 'flex', flexDirection: 'column' }}>
       
       {/* Tepa panel */}
       <div style={{ position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.8rem 1rem', backgroundColor: 'rgba(16, 11, 10, 0.75)', backdropFilter: 'blur(4px)', zIndex: 10 }}>
@@ -398,11 +431,6 @@ export default function GamePlayerPage() {
           <span style={{ color: '#43b581', fontSize: '0.9rem' }}><i className="fa-solid fa-clock"></i> {Math.floor(secondsPlayed / 60)}m {secondsPlayed % 60}s</span>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-          
-          <button onClick={openInNewTab} title="Yangi oynada ochish" style={{ background: '#f0b44d', color: '#000', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <i className="fa-solid fa-arrow-up-right-from-square"></i> Yangi oynada
-          </button>
-
           <button onClick={() => setIsSettingsOpen(true)} title="Konsol Sozlamalari" style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
             <i className="fa-solid fa-gear"></i>
           </button>
@@ -411,13 +439,18 @@ export default function GamePlayerPage() {
             <i className="fa-solid fa-rotate-right"></i>
           </button>
           <button onClick={toggleFullscreen} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
-            <i className="fa-solid fa-expand"></i>
+            <i className={`fa-solid ${isFullscreen ? 'fa-compress' : 'fa-expand'}`}></i>
           </button>
           <button onClick={() => setIsBreakMenuOpen(true)} style={{ background: '#8a1200', color: '#fff', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
             <i className="fa-solid fa-pause"></i> Break Menu
           </button>
         </div>
       </div>
+      {shortcutError && (
+        <p role="alert" style={{ position: 'absolute', top: 64, right: 16, zIndex: 20, color: '#f0b44d', background: '#100b0a', padding: '0.5rem 0.75rem', borderRadius: 4 }}>
+          {shortcutError}
+        </p>
+      )}
 
       {/* O'yin maydoni */}
       <div ref={gameContainerRef} style={{ flex: 1, width: '100%', height: '100%', position: 'relative' }}>

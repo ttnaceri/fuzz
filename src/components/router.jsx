@@ -62,7 +62,6 @@ import CompanyDetailsPage from './pages/CompanyDetailsPage.jsx';
 
 // --- GAMEPLAY PAGE ---
 import GamePlayerPage from './pages/GamePlayerPage.jsx';
-import BreakMenuPage from './pages/BreakMenuPage.jsx';
 
 // --- LANGUAGE PAGE ---
 import LanguagePage from './pages/LanguagePage.jsx';
@@ -189,10 +188,6 @@ export const router = createBrowserRouter([
 
       { path: '*', element: <NotFoundPage /> },
     ],
-  },
-  {
-    path: '/break-menu',
-    element: <BreakMenuPage />,
   },
   {
     path: '/game/:id/play',

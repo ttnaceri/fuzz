@@ -149,6 +149,7 @@ function resolveGameShortcutPaths(root, gameId, title, rawUrl) {
 
   const gameDirectory = path.join(root, 'games', 'installed', id);
   return {
+    id,
     gameDirectory,
     shortcutPath: path.join(gameDirectory, `${id}.lnk`),
     manifestPath: path.join(root, 'games', 'manifests', `${id}.json`),

@@ -84,6 +84,15 @@ test('embeds the splash logo so it loads from the data URL origin', async () => 
   assert.deepEqual(Buffer.from(embeddedLogo[1], 'base64'), logo);
 });
 
+test('shows Fuzz-branded update status and bounded download progress', () => {
+  const html = createSplashHtml(Buffer.from('logo'));
+
+  assert.match(html, /Fuzz yangilanmoqda/);
+  assert.match(html, /window\.setUpdateStatus = \(message, percent\)/);
+  assert.match(html, /Math\.max\(0, Math\.min\(100, percent\)\)/);
+  assert.match(html, /id="progress"/);
+});
+
 test('creates the documented Fuzz runtime folders and default config', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-layout-'));
   try {

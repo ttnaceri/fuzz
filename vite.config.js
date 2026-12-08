@@ -66,6 +66,7 @@ function serveRootAssets() {
                 '.svg': 'image/svg+xml',
                 '.webp': 'image/webp',
                 '.mp3': 'audio/mpeg',
+                '.mp4': 'video/mp4',
                 '.wav': 'audio/wav',
                 '.ogg': 'audio/ogg',
                 '.rar': 'application/vnd.rar',

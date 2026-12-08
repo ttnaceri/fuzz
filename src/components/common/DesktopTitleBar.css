@@ -38,7 +38,18 @@
 
 .desktop-titlebar__controls {
   display: flex;
+  align-items: center;
   -webkit-app-region: no-drag;
+}
+
+.desktop-titlebar__error {
+  max-width: 360px;
+  padding: 0 0.6rem;
+  overflow: hidden;
+  color: #ffb4a8;
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .desktop-titlebar__button {
@@ -63,6 +74,19 @@
   background: #b42318;
 }
 
+.desktop-titlebar__button--vision {
+  color: #f2a28f;
+}
+
+.desktop-titlebar__button--vision:hover {
+  color: #fff;
+  background: #7d2c20;
+}
+
 .desktop-titlebar__button i {
   font-size: 0.8rem;
+}
+
+.app-shell--fuzz-vision .desktop-titlebar {
+  display: none !important;
 }

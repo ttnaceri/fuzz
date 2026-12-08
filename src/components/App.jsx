@@ -1,4 +1,4 @@
-import { Component, useEffect } from 'react';
+import { Component, useCallback, useEffect, useRef, useState } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { CartProvider } from './context/CartContext.jsx';
@@ -62,6 +62,118 @@ function DisableContextMenu() {
 
 export default function App() {
   const deviceClass = isMobileDevice() ? 'app-shell--mobile' : 'app-shell--desktop';
+  const [isFuzzVisionMode, setIsFuzzVisionMode] = useState(false);
+  const [isVisionIntroVisible, setIsVisionIntroVisible] = useState(false);
+  const [visionPlaybackError, setVisionPlaybackError] = useState('');
+  const visionVideoRef = useRef(null);
+  const visionModeRef = useRef(false);
+  const visionModeChangedRef = useRef(false);
+  const visionIntroRef = useRef(false);
+  const visionVideoPositionRef = useRef(0);
+
+  const stopVisionIntro = useCallback(() => {
+    visionIntroRef.current = false;
+    setIsVisionIntroVisible(false);
+    setVisionPlaybackError('');
+    if (visionVideoRef.current) {
+      visionVideoRef.current.pause();
+      visionVideoRef.current.currentTime = 0;
+    }
+  }, []);
+
+  const requestFuzzVisionMode = useCallback(async (enabled) => {
+    if (!window.fuzzDesktop) {
+      return { success: false, error: 'Fuzz Vision is available in the desktop app only.' };
+    }
+
+    if (enabled && visionModeRef.current) return { success: true, enabled: true };
+    if (!enabled && !visionModeRef.current) return { success: true, enabled: false };
+
+    if (enabled) {
+      visionModeChangedRef.current = true;
+      visionModeRef.current = true;
+      visionIntroRef.current = true;
+      visionVideoPositionRef.current = 0;
+      setIsFuzzVisionMode(true);
+      setIsVisionIntroVisible(true);
+      setVisionPlaybackError('');
+      const video = visionVideoRef.current;
+      if (!video) {
+        visionIntroRef.current = false;
+        setIsVisionIntroVisible(false);
+        setIsFuzzVisionMode(false);
+        visionModeRef.current = false;
+        return { success: false, error: 'Fuzz Vision video could not be loaded.' };
+      }
+      video.currentTime = 0;
+      video.muted = false;
+      video.volume = 1;
+      video.play().catch((error) => {
+        setVisionPlaybackError(error.message || 'Video playback failed. Retry to continue.');
+      });
+    }
+
+    try {
+      const result = await window.fuzzDesktop.setFuzzVisionMode(enabled);
+      if (Boolean(result?.enabled) !== enabled) {
+        throw new Error('Fuzz Vision mode could not be changed.');
+      }
+      visionModeRef.current = Boolean(result?.enabled);
+      setIsFuzzVisionMode(visionModeRef.current);
+      if (!enabled) stopVisionIntro();
+      return { success: true, enabled: visionModeRef.current };
+    } catch (error) {
+      if (enabled) {
+        visionModeRef.current = false;
+        stopVisionIntro();
+        setIsFuzzVisionMode(false);
+      }
+      return { success: false, error: error.message || 'Could not change Fuzz Vision mode.' };
+    }
+  }, [stopVisionIntro]);
+
+  useEffect(() => {
+    if (!window.fuzzDesktop) return undefined;
+    let active = true;
+    window.fuzzDesktop.getFuzzVisionMode()
+      .then((state) => {
+        if (!active || visionModeChangedRef.current) return;
+        visionModeRef.current = Boolean(state?.enabled);
+        setIsFuzzVisionMode(visionModeRef.current);
+      })
+      .catch((error) => console.error('[desktop] Could not read Fuzz Vision mode:', error));
+
+    const unsubscribe = window.fuzzDesktop.onFuzzVisionMode((state) => {
+      visionModeChangedRef.current = true;
+      visionModeRef.current = Boolean(state?.enabled);
+      setIsFuzzVisionMode(visionModeRef.current);
+      if (!visionModeRef.current) stopVisionIntro();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [stopVisionIntro]);
+
+  useEffect(() => {
+    const handleVisionRequest = (event) => {
+      const { enabled, resolve } = event.detail || {};
+      if (typeof resolve !== 'function') return;
+      requestFuzzVisionMode(Boolean(enabled)).then(resolve);
+    };
+    window.addEventListener('fuzz:request-vision-mode', handleVisionRequest);
+    return () => window.removeEventListener('fuzz:request-vision-mode', handleVisionRequest);
+  }, [requestFuzzVisionMode]);
+
+  const retryVisionVideo = () => {
+    const video = visionVideoRef.current;
+    if (!video) return;
+    video.muted = false;
+    video.volume = 1;
+    video.play().catch((error) => {
+      setVisionPlaybackError(error.message || 'Video playback failed. Retry to continue.');
+    });
+  };
 
   return (
     <ErrorBoundary>
@@ -69,12 +181,86 @@ export default function App() {
         <LanguageProvider>
           <AuthProvider>
             <CartProvider>
-              <div className={`app-shell ${deviceClass}`}>
-                <DesktopTitleBar />
+              <div className={`app-shell ${deviceClass}${isFuzzVisionMode ? ' app-shell--fuzz-vision' : ''}`}>
+                <DesktopTitleBar
+                  isFuzzVisionMode={isFuzzVisionMode}
+                  onEnterFuzzVision={() => requestFuzzVisionMode(true)}
+                />
                 <RouterProvider router={router} />
                 <DisableContextMenu />
                 <GlobalToastHost />
                 <OfflineBanner />
+                <div
+                  aria-hidden={!isVisionIntroVisible}
+                  onKeyDownCapture={(event) => {
+                    if ([' ', 'Spacebar', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'MediaPlayPause'].includes(event.key)) {
+                      event.preventDefault();
+                    }
+                  }}
+                  onContextMenu={(event) => event.preventDefault()}
+                  style={{
+                    display: isVisionIntroVisible ? 'grid' : 'none',
+                    position: 'fixed',
+                    inset: 0,
+                    zIndex: 30000,
+                    placeItems: 'center',
+                    overflow: 'hidden',
+                    background: '#000',
+                  }}
+                >
+                  <video
+                    ref={visionVideoRef}
+                    src="/image/fuzzVision.mp4"
+                    aria-label="Fuzz Vision intro"
+                    autoPlay={false}
+                    controls={false}
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    playsInline
+                    preload="none"
+                    onContextMenu={(event) => event.preventDefault()}
+                    onTimeUpdate={(event) => {
+                      visionVideoPositionRef.current = event.currentTarget.currentTime;
+                    }}
+                    onSeeking={(event) => {
+                      if (visionIntroRef.current) {
+                        event.currentTarget.currentTime = visionVideoPositionRef.current;
+                      }
+                    }}
+                    onPause={(event) => {
+                      if (!visionIntroRef.current || event.currentTarget.ended) return;
+                      event.currentTarget.play().catch((error) => {
+                        setVisionPlaybackError(error.message || 'Video playback failed. Retry to continue.');
+                      });
+                    }}
+                    onEnded={() => {
+                      visionIntroRef.current = false;
+                      setIsVisionIntroVisible(false);
+                      setVisionPlaybackError('');
+                    }}
+                    onError={() => setVisionPlaybackError('Fuzz Vision video could not be loaded.')}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                  {visionPlaybackError && (
+                    <div role="alert" style={{
+                      position: 'absolute',
+                      display: 'grid',
+                      gap: '0.75rem',
+                      justifyItems: 'center',
+                      maxWidth: 'min(90vw, 520px)',
+                      padding: '1.5rem',
+                      color: '#fff',
+                      textAlign: 'center',
+                      background: 'rgba(16, 11, 10, 0.94)',
+                      border: '1px solid #6a3428',
+                      borderRadius: 10,
+                    }}>
+                      <p style={{ margin: 0 }}>{visionPlaybackError}</p>
+                      <button type="button" onClick={retryVisionVideo}>Retry video</button>
+                      <small>Exit Fuzz Vision with Ctrl+F1.</small>
+                    </div>
+                  )}
+                </div>
               </div>
             </CartProvider>
           </AuthProvider>

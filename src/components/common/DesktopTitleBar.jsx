@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import './DesktopTitleBar.css';
 
-export default function DesktopTitleBar() {
+export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzVision }) {
   const [isMaximized, setIsMaximized] = useState(false);
+  const [visionError, setVisionError] = useState('');
 
   useEffect(() => {
     if (!window.fuzzDesktop) return undefined;
@@ -21,12 +22,23 @@ export default function DesktopTitleBar() {
     };
   }, []);
 
-  if (!window.fuzzDesktop) return null;
+  if (!window.fuzzDesktop || isFuzzVisionMode) return null;
 
   const controlWindow = (action) => {
     window.fuzzDesktop.controlWindow(action).catch((error) => {
       console.error(`[desktop] Window action "${action}" failed:`, error);
     });
+  };
+
+  const enterFuzzVision = async () => {
+    const result = await onEnterFuzzVision?.();
+    if (!result?.success) {
+      const message = result?.error || 'Unknown error.';
+      setVisionError(message);
+      console.error('[desktop] Could not enable Fuzz Vision:', message);
+      return;
+    }
+    setVisionError('');
   };
 
   return (
@@ -39,6 +51,7 @@ export default function DesktopTitleBar() {
         <span>Fuzz</span>
       </div>
       <div className="desktop-titlebar__controls">
+        {visionError && <span className="desktop-titlebar__error" role="alert">{visionError}</span>}
         <button
           type="button"
           className="desktop-titlebar__button"
@@ -65,6 +78,15 @@ export default function DesktopTitleBar() {
           onClick={() => controlWindow('close')}
         >
           <i className="fa-solid fa-xmark" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="desktop-titlebar__button desktop-titlebar__button--vision"
+          aria-label="Enter Fuzz Vision"
+          title="Fuzz Vision"
+          onClick={enterFuzzVision}
+        >
+          <i className="fa-solid fa-expand" aria-hidden="true" />
         </button>
       </div>
     </header>

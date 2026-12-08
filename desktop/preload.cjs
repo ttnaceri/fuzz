@@ -3,10 +3,17 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('fuzzDesktop', {
   controlWindow: (action) => ipcRenderer.invoke('fuzz:window-control', action),
   isWindowMaximized: () => ipcRenderer.invoke('fuzz:is-window-maximized'),
+  getFuzzVisionMode: () => ipcRenderer.invoke('fuzz:get-vision-mode'),
+  setFuzzVisionMode: (enabled) => ipcRenderer.invoke('fuzz:set-vision-mode', enabled),
   onWindowState: (callback) => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('fuzz:window-state', listener);
     return () => ipcRenderer.removeListener('fuzz:window-state', listener);
+  },
+  onFuzzVisionMode: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('fuzz:vision-mode', listener);
+    return () => ipcRenderer.removeListener('fuzz:vision-mode', listener);
   },
   setWindowMode: (mode) => ipcRenderer.invoke('fuzz:set-window-mode', mode),
   openGameWindow: (gameId) => ipcRenderer.invoke('fuzz:open-game-window', gameId),

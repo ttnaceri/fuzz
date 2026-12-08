@@ -39,6 +39,7 @@ const rendererRoot = isPackaged
   : path.resolve(__dirname, '..', 'dist');
 const isUpdateCheck = process.argv.includes('--check-for-updates');
 const GAME_SHORTCUT = 'Shift+Tab';
+const FUZZ_VISION_SHORTCUT = 'Control+F1';
 const GAME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 let mainWindow;
@@ -50,6 +51,10 @@ let pendingOpenGameId = null;
 let gameWindowGameId = null;
 let mainWindowMode = 'login';
 let applicationStarted = false;
+let fuzzVisionMode = false;
+let fuzzVisionShortcutActive = false;
+let fuzzVisionRestoreState = null;
+let applicationQuitting = false;
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
 app.setPath('userData', path.join(runtimeRoot, 'config', 'electron'));
@@ -119,6 +124,7 @@ function registerIpcHandlers() {
   ipcMain.handle('fuzz:window-control', (event, action) => {
     assertTrustedFrame(event);
     if (!mainWindow || mainWindow.isDestroyed()) return false;
+    if (fuzzVisionMode) return false;
 
     if (action === 'minimize') {
       mainWindow.minimize();
@@ -144,6 +150,16 @@ function registerIpcHandlers() {
   ipcMain.handle('fuzz:set-window-mode', (event, mode) => {
     assertTrustedFrame(event);
     return setMainWindowMode(mode);
+  });
+
+  ipcMain.handle('fuzz:get-vision-mode', (event) => {
+    assertTrustedFrame(event);
+    return { enabled: fuzzVisionMode };
+  });
+
+  ipcMain.handle('fuzz:set-vision-mode', (event, enabled) => {
+    assertTrustedFrame(event);
+    return setFuzzVisionMode(enabled);
   });
 
   ipcMain.handle('fuzz:open-game-window', async (event, gameId) => {
@@ -249,13 +265,15 @@ function registerFuzzProtocol() {
 
 function createStartupSplash() {
   return new BrowserWindow({
-    width: 440,
-    height: 300,
+    width: 720,
+    height: 260,
     resizable: false,
-    frame: false,
+    maximizable: false,
     center: true,
     show: true,
     backgroundColor: '#160c0a',
+    title: 'Fuzz - Yangilanish',
+    icon: path.join(rendererRoot, 'image', 'logo.png'),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -265,10 +283,10 @@ function createStartupSplash() {
   });
 }
 
-async function setSplashStatus(message) {
+async function setSplashStatus(message, progress = null) {
   if (!splashWindow || splashWindow.isDestroyed()) return;
   await splashWindow.webContents.executeJavaScript(
-    `document.getElementById('status').textContent = ${JSON.stringify(message)}`,
+    `window.setUpdateStatus(${JSON.stringify(message)}, ${JSON.stringify(progress)})`,
   );
 }
 
@@ -286,7 +304,8 @@ async function checkForStartupUpdates() {
       }
 
       const onProgress = (progress) => {
-        void setSplashStatus(`Yangilanish yuklanmoqda... ${Math.round(progress.percent)}%`);
+        const percent = Math.max(0, Math.min(100, Math.round(progress.percent)));
+        void setSplashStatus('Yangilanish yuklanmoqda...', percent);
       };
       autoUpdater.on('download-progress', onProgress);
       try {
@@ -295,7 +314,7 @@ async function checkForStartupUpdates() {
         autoUpdater.removeListener('download-progress', onProgress);
       }
 
-      await setSplashStatus('Yangilanish o‘rnatilmoqda...');
+      await setSplashStatus('Yangilanish o‘rnatilmoqda...', 100);
       autoUpdater.quitAndInstall(false, true);
       return true;
     } catch (error) {
@@ -349,6 +368,11 @@ function createMainWindow(initialMode = 'login') {
   };
   window.on('maximize', notifyWindowState);
   window.on('unmaximize', notifyWindowState);
+  window.on('close', (event) => {
+    if (window === mainWindow && fuzzVisionMode && !applicationQuitting) {
+      event.preventDefault();
+    }
+  });
   window.webContents.on('before-input-event', (event, input) => {
     if (shouldBlockDeveloperToolsShortcut(input)) {
       event.preventDefault();
@@ -459,7 +483,7 @@ function setMainWindowMode(mode) {
   if (mode === mainWindowMode) return true;
 
   mainWindowMode = mode;
-  if (!mainWindow || mainWindow.isDestroyed()) return true;
+  if (!mainWindow || mainWindow.isDestroyed() || fuzzVisionMode) return true;
 
   const bounds = mode === 'login'
     ? { width: 800, height: 620, minWidth: 720, minHeight: 540 }
@@ -469,6 +493,62 @@ function setMainWindowMode(mode) {
   mainWindow.setSize(bounds.width, bounds.height);
   mainWindow.center();
   return true;
+}
+
+function setFuzzVisionMode(enabled) {
+  if (typeof enabled !== 'boolean') {
+    throw new Error('Fuzz Vision mode must be enabled or disabled with a boolean value.');
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) return { enabled: false };
+  if (enabled === fuzzVisionMode) return { enabled: fuzzVisionMode };
+
+  if (enabled) {
+    const registered = globalShortcut.register(FUZZ_VISION_SHORTCUT, () => {
+      if (!fuzzVisionMode) return;
+      try {
+        setFuzzVisionMode(false);
+      } catch (error) {
+        console.error('[desktop] Could not exit Fuzz Vision with Ctrl+F1:', error);
+      }
+    });
+    if (!registered) {
+      throw new Error('Ctrl+F1 is already in use; Fuzz Vision cannot be enabled.');
+    }
+
+    const restoreState = {
+      bounds: mainWindow.getBounds(),
+      maximized: mainWindow.isMaximized(),
+    };
+    try {
+      mainWindow.setFullScreen(true);
+    } catch (error) {
+      globalShortcut.unregister(FUZZ_VISION_SHORTCUT);
+      throw error;
+    }
+    fuzzVisionShortcutActive = true;
+    fuzzVisionRestoreState = restoreState;
+    fuzzVisionMode = true;
+    mainWindow.focus();
+  } else {
+    const restoreState = fuzzVisionRestoreState;
+    mainWindow.setFullScreen(false);
+    if (restoreState?.maximized) {
+      mainWindow.maximize();
+    } else if (restoreState?.bounds) {
+      mainWindow.setBounds(restoreState.bounds);
+    }
+    fuzzVisionMode = false;
+    if (fuzzVisionShortcutActive) {
+      globalShortcut.unregister(FUZZ_VISION_SHORTCUT);
+      fuzzVisionShortcutActive = false;
+    }
+    fuzzVisionRestoreState = null;
+    mainWindow.focus();
+  }
+
+  const state = { enabled: fuzzVisionMode };
+  mainWindow.webContents.send('fuzz:vision-mode', state);
+  return state;
 }
 
 function getOpenGameId(args) {
@@ -613,6 +693,9 @@ async function checkForUpdates(exitWhenIdle = false) {
   }
 }
 
+app.on('before-quit', () => {
+  applicationQuitting = true;
+});
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

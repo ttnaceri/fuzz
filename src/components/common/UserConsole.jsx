@@ -17,6 +17,7 @@ const HELP = {
   logout: 'Signs you out of this account.',
   '/logout': 'Signs you out of this account.',
   help: 'Shows all commands, or details for one command.',
+  fuzzvision: 'Use "fuzzvision true" to enter Fuzz Vision or "fuzzvision false" to exit.',
   purchases: 'Shows your five most recent payments.',
   notifications: 'Reports whether notification history is available.',
   'download status': 'Shows whether Fuzz is currently tracking downloads.',
@@ -282,6 +283,25 @@ export default function UserConsole() {
       } else {
         appendOutput(`Commands:\n${Object.keys(HELP).join(', ')}\n\nAfter "refill card", enter: <last 4 digits> <amount in UZS>`);
       }
+      return;
+    }
+    const fuzzVisionMatch = normalized.match(/^fuzzvision\s+(true|false)$/);
+    if (fuzzVisionMatch) {
+      const enabled = fuzzVisionMatch[1] === 'true';
+      const result = await new Promise((resolve) => {
+        window.dispatchEvent(new CustomEvent('fuzz:request-vision-mode', {
+          detail: { enabled, resolve },
+        }));
+      });
+      if (result?.success) {
+        appendOutput(`Fuzz Vision ${result.enabled ? 'enabled' : 'disabled'}.`);
+      } else {
+        appendOutput(`Error: ${result?.error || 'Could not change Fuzz Vision mode.'}`);
+      }
+      return;
+    }
+    if (normalized === 'fuzzvision' || normalized.startsWith('fuzzvision ')) {
+      appendOutput('Usage: fuzzvision <true|false>');
       return;
     }
     if (normalized === 'clear' || normalized === 'cls') {

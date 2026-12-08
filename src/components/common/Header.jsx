@@ -12,7 +12,7 @@ import { isMobileDevice, isMobileOrTabletDevice } from '../utils/device.js';
 export default function Header() {
   const { user, isAuthenticated, isAdmin, switchAccount, signOut, getSavedAccounts } = useAuth();
   const { count } = useCart();
-  const { lang, setLang, t } = useLanguage();
+  const { t } = useLanguage();
   const { info, error } = useToast();
   const navigate = useNavigate();
 
@@ -153,12 +153,6 @@ export default function Header() {
               {t('header.webApp')}
             </button>
           )}
-          {!isMobile && (
-            <button onClick={() => setLang(lang === 'uz' ? 'ru' : lang === 'ru' ? 'en' : 'uz')} className="btn btn-ghost btn-sm" style={{ fontWeight: 'bold' }}>
-              {lang.toUpperCase()}
-            </button>
-          )}
-
           <Link to="/cart" className="header__icon-btn">
             <i className="fa-solid fa-cart-shopping" />
             {count > 0 && <span className="header__badge">{count}</span>}

@@ -76,8 +76,35 @@ function isEditableTarget(target) {
   );
 }
 
+function getInitialBounds() {
+  const width = Math.min(620, Math.max(1, window.innerWidth - 24));
+  const height = Math.min(440, Math.max(1, window.innerHeight - 24));
+  return {
+    left: Math.max(12, window.innerWidth - width - 32),
+    top: Math.max(12, window.innerHeight - height - 32),
+    width,
+    height,
+  };
+}
+
+function clampBounds(bounds) {
+  const maxWidth = Math.max(1, window.innerWidth - 24);
+  const maxHeight = Math.max(1, window.innerHeight - 24);
+  const minWidth = Math.min(320, maxWidth);
+  const minHeight = Math.min(240, maxHeight);
+  const width = Math.min(Math.max(bounds.width, minWidth), maxWidth);
+  const height = Math.min(Math.max(bounds.height, minHeight), maxHeight);
+
+  return {
+    width,
+    height,
+    left: Math.min(Math.max(bounds.left, 0), Math.max(0, window.innerWidth - width)),
+    top: Math.min(Math.max(bounds.top, 0), Math.max(0, window.innerHeight - height)),
+  };
+}
+
 export default function UserConsole() {
-  const { user, isAuthenticated, loading: authLoading, logout } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
@@ -93,33 +120,118 @@ export default function UserConsole() {
   const panelRef = useRef(null);
   const inputRef = useRef(null);
   const outputRef = useRef(null);
+  const interactionRef = useRef(null);
+  const [bounds, setBounds] = useState(getInitialBounds);
+
+  const closeConsole = useCallback(async () => {
+    if (document.fullscreenElement === panelRef.current) {
+      await document.exitFullscreen();
+    }
+    setIsOpen(false);
+  }, []);
+
+  const handlePointerMove = useCallback((event) => {
+    const interaction = interactionRef.current;
+    if (!interaction) return;
+
+    const deltaX = event.clientX - interaction.startX;
+    const deltaY = event.clientY - interaction.startY;
+
+    setBounds(() => {
+      const { startBounds } = interaction;
+      if (interaction.mode === 'move') {
+        return clampBounds({
+          ...startBounds,
+          left: startBounds.left + deltaX,
+          top: startBounds.top + deltaY,
+        });
+      }
+
+      const west = interaction.direction.includes('w');
+      const east = interaction.direction.includes('e');
+      const north = interaction.direction.includes('n');
+      const south = interaction.direction.includes('s');
+      const maxWidth = Math.max(1, west
+        ? startBounds.left + startBounds.width
+        : window.innerWidth - startBounds.left);
+      const maxHeight = Math.max(1, north
+        ? startBounds.top + startBounds.height
+        : window.innerHeight - startBounds.top);
+      const minWidth = Math.min(320, maxWidth);
+      const minHeight = Math.min(240, maxHeight);
+      const width = Math.min(
+        Math.max(startBounds.width + (east ? deltaX : west ? -deltaX : 0), minWidth),
+        maxWidth,
+      );
+      const height = Math.min(
+        Math.max(startBounds.height + (south ? deltaY : north ? -deltaY : 0), minHeight),
+        maxHeight,
+      );
+
+      return {
+        left: west ? startBounds.left + startBounds.width - width : startBounds.left,
+        top: north ? startBounds.top + startBounds.height - height : startBounds.top,
+        width,
+        height,
+      };
+    });
+  }, []);
+
+  const stopPointerInteraction = useCallback(() => {
+    interactionRef.current = null;
+    window.removeEventListener('pointermove', handlePointerMove);
+    window.removeEventListener('pointerup', stopPointerInteraction);
+    window.removeEventListener('pointercancel', stopPointerInteraction);
+  }, [handlePointerMove]);
+
+  const startPointerInteraction = useCallback((event, mode, direction = '') => {
+    if (event.button !== 0 || isFullscreen) return;
+    if (mode === 'move' && event.target instanceof Element && event.target.closest('button')) return;
+
+    event.preventDefault();
+    interactionRef.current = {
+      mode,
+      direction,
+      startX: event.clientX,
+      startY: event.clientY,
+      startBounds: bounds,
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopPointerInteraction);
+    window.addEventListener('pointercancel', stopPointerInteraction);
+  }, [bounds, handlePointerMove, isFullscreen, stopPointerInteraction]);
 
   useEffect(() => {
     if (location.pathname.startsWith('/admin')) return undefined;
 
     const handleKeyDown = (event) => {
-      if (event.defaultPrevented || isEditableTarget(event.target)) return;
+      if (event.defaultPrevented) return;
       if (event.key !== '`' && event.key !== '~' && event.code !== 'Backquote') return;
 
-      event.preventDefault();
-      if (!isAuthenticated) {
-        if (!authLoading) {
-          navigate('/login', {
-            state: { from: `${location.pathname}${location.search}` },
-          });
-        }
+      if (isOpen) {
+        event.preventDefault();
+        closeConsole();
         return;
       }
-      setIsOpen((open) => !open);
+      if (isEditableTarget(event.target)) return;
+      event.preventDefault();
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [authLoading, isAuthenticated, location.pathname, location.search, navigate]);
+  }, [closeConsole, isOpen, location.pathname]);
 
   useEffect(() => {
     if (!isAuthenticated) setIsOpen(false);
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    const handleResize = () => setBounds((current) => clampBounds(current));
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => () => stopPointerInteraction(), [stopPointerInteraction]);
 
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
@@ -139,13 +251,6 @@ export default function UserConsole() {
 
   const appendOutput = useCallback((text, extra = {}) => {
     setHistory((items) => [...items, { type: 'output', text, ...extra }]);
-  }, []);
-
-  const closeConsole = useCallback(async () => {
-    if (document.fullscreenElement === panelRef.current) {
-      await document.exitFullscreen();
-    }
-    setIsOpen(false);
   }, []);
 
   const toggleFullscreen = async () => {
@@ -338,13 +443,42 @@ export default function UserConsole() {
     }
   };
 
-  if (!isOpen || !isAuthenticated || location.pathname.startsWith('/admin')) return null;
+  if (!isAuthenticated || location.pathname.startsWith('/admin')) return null;
+  if (!isOpen) {
+    return (
+      <button
+        type="button"
+        onClick={() => setIsOpen(true)}
+        aria-label="Open Fuzz Console"
+        title="Open Fuzz Console"
+        style={{
+          position: 'fixed',
+          right: '1rem',
+          bottom: '1rem',
+          zIndex: 11999,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+          padding: '0.65rem 0.85rem',
+          border: '1px solid #6a3428',
+          borderRadius: 8,
+          color: '#f5eeee',
+          background: '#241411',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+          cursor: 'pointer',
+        }}
+      >
+        <i className="fa-solid fa-terminal" aria-hidden="true" />
+        <span>Console</span>
+      </button>
+    );
+  }
 
   const panelStyle = {
     position: 'fixed',
     ...(isFullscreen
       ? { inset: 0, width: '100vw', height: '100vh', borderRadius: 0 }
-      : { right: 'clamp(0.75rem, 3vw, 2rem)', bottom: 'clamp(0.75rem, 3vw, 2rem)', width: 'min(620px, calc(100vw - 1.5rem))', height: 'min(440px, calc(100vh - 1.5rem))', borderRadius: '12px' }),
+      : { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, borderRadius: '12px' }),
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
@@ -354,6 +488,7 @@ export default function UserConsole() {
     border: '1px solid #6a3428',
     boxShadow: '0 24px 80px rgba(0,0,0,0.7)',
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    boxSizing: 'border-box',
   };
 
   return (
@@ -368,7 +503,10 @@ export default function UserConsole() {
         padding: '0.65rem 1rem',
         background: 'linear-gradient(100deg, #32150f, #1d110e)',
         borderBottom: '1px solid #593026',
-      }}>
+        cursor: isFullscreen ? 'default' : 'move',
+        touchAction: 'none',
+        userSelect: 'none',
+      }} onPointerDown={(event) => startPointerInteraction(event, 'move')}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', fontFamily: 'inherit' }}>
           <span style={{ color: '#f0b44d', fontSize: '1.05rem', fontWeight: 800 }}>FUZZ</span>
           <span style={{ color: '#b9a6a2', fontSize: '0.85rem' }}>CONSOLE</span>
@@ -472,9 +610,36 @@ export default function UserConsole() {
           <span style={{ marginLeft: '0.45rem' }}>Enter</span>
         </button>
       </form>
+
+      {!isFullscreen && RESIZE_DIRECTIONS.map(({ direction, style }) => (
+        <div
+          key={direction}
+          role="separator"
+          aria-label={`Resize console ${direction}`}
+          onPointerDown={(event) => startPointerInteraction(event, 'resize', direction)}
+          style={{
+            position: 'absolute',
+            zIndex: 2,
+            background: 'transparent',
+            touchAction: 'none',
+            ...style,
+          }}
+        />
+      ))}
     </section>
   );
 }
+
+const RESIZE_DIRECTIONS = [
+  { direction: 'n', style: { top: 0, left: 10, right: 10, height: 7, cursor: 'ns-resize' } },
+  { direction: 's', style: { bottom: 0, left: 10, right: 10, height: 7, cursor: 'ns-resize' } },
+  { direction: 'e', style: { top: 10, right: 0, bottom: 10, width: 7, cursor: 'ew-resize' } },
+  { direction: 'w', style: { top: 10, left: 0, bottom: 10, width: 7, cursor: 'ew-resize' } },
+  { direction: 'ne', style: { top: 0, right: 0, width: 12, height: 12, cursor: 'nesw-resize' } },
+  { direction: 'nw', style: { top: 0, left: 0, width: 12, height: 12, cursor: 'nwse-resize' } },
+  { direction: 'se', style: { right: 0, bottom: 0, width: 12, height: 12, cursor: 'nwse-resize' } },
+  { direction: 'sw', style: { left: 0, bottom: 0, width: 12, height: 12, cursor: 'nesw-resize' } },
+];
 
 const toolbarButtonStyle = {
   minWidth: 34,

@@ -1,4 +1,4 @@
-import { Component } from 'react';
+import { Component, useEffect } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { CartProvider } from './context/CartContext.jsx';
@@ -40,6 +40,26 @@ function GlobalToastHost() {
   return <ToastHost toasts={toasts} dismiss={dismiss} />;
 }
 
+function DisableContextMenu() {
+  useEffect(() => {
+    const handleContextMenu = (event) => {
+      const target = event.target;
+      if (
+        target instanceof Element
+        && (target.isContentEditable || target.closest('input, textarea, select'))
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+
+    document.addEventListener('contextmenu', handleContextMenu);
+    return () => document.removeEventListener('contextmenu', handleContextMenu);
+  }, []);
+
+  return null;
+}
+
 export default function App() {
   const deviceClass = isMobileDevice() ? 'app-shell--mobile' : 'app-shell--desktop';
 
@@ -52,6 +72,7 @@ export default function App() {
               <div className={`app-shell ${deviceClass}`}>
                 <DesktopTitleBar />
                 <RouterProvider router={router} />
+                <DisableContextMenu />
                 <GlobalToastHost />
                 <OfflineBanner />
               </div>

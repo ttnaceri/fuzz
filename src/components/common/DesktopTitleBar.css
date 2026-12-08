@@ -15,6 +15,10 @@
   -webkit-app-region: drag;
 }
 
+.app-shell--desktop:has(.auth-layout--desktop-login) > .desktop-titlebar {
+  display: none;
+}
+
 .desktop-titlebar__brand {
   display: flex;
   align-items: center;

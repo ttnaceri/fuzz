@@ -19,14 +19,14 @@ export default function AuthLayout() {
 
   return (
     <div
-      className="layout"
-      style={isDesktopLogin ? { minHeight: 'calc(100vh - 36px)' } : undefined}
+      className={`layout${isDesktopLogin ? ' auth-layout--desktop-login' : ''}`}
+      style={isDesktopLogin ? { minHeight: '100vh' } : undefined}
     >
       {!hideMobileScannerHeader && !isDesktopLogin && <Header />}
       
       <main
         className="auth-page"
-        style={isDesktopLogin ? { minHeight: 'calc(100vh - 36px)', padding: '0.5rem' } : undefined}
+        style={isDesktopLogin ? { minHeight: '100vh', padding: 0 } : undefined}
       >
         <Outlet />
       </main>

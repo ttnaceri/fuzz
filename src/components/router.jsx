@@ -64,8 +64,8 @@ import CompanyDetailsPage from './pages/CompanyDetailsPage.jsx';
 // --- GAMEPLAY PAGE ---
 import GamePlayerPage from './pages/GamePlayerPage.jsx';
 
-// --- LANGUAGE PAGE ---
-import LanguagePage from './pages/LanguagePage.jsx';
+// --- SETUP PAGE ---
+import SetupPage from './pages/SetupPage.jsx';
 
 // --- ADMIN PAGES ---
 import AdminDashboard from './admin/AdminDashboard.jsx';
@@ -126,7 +126,6 @@ export const router = createBrowserRouter([
       { path: '/reset-password', element: <ResetPasswordPage /> },
       { path: '/reset-password/verify', element: <ResetPasswordCodePage /> },
       { path: '/reset-password/new', element: <ChangePasswordPage /> },
-      { path: '/lang', element: <LanguagePage /> },
     ],
   },
   {
@@ -134,6 +133,7 @@ export const router = createBrowserRouter([
     element: <MainLayout />,
     children: [
       { index: true, element: <HomePage /> },
+      { path: 'setup', element: <SetupPage /> },
       { path: 'store', element: <StorePage /> },
       { path: 'categories', element: <CategoriesPage /> },
       { path: 'new-releases', element: <NewReleasesPage /> },

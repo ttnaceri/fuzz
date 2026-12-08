@@ -5,7 +5,7 @@ import { isMobileDevice } from '../utils/device.js';
 
 export default function BottomNav() {
   const navigate = useNavigate();
-  const { lang, setLang, t } = useLanguage();
+  const { t } = useLanguage();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isApp, setIsApp] = useState(false);
 
@@ -108,13 +108,6 @@ export default function BottomNav() {
             ))}
           </div>
 
-          <hr style={{ borderColor: '#48201a', width: '100%', margin: '2rem 0' }} />
-
-          <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-            <button onClick={() => setLang('uz')} style={{ flex: 1, background: lang === 'uz' ? '#8a1200' : '#241411', border: '1px solid #48201a', color: '#fff', padding: '0.5rem', borderRadius: '4px', cursor: 'pointer' }}>UZ</button>
-            <button onClick={() => setLang('ru')} style={{ flex: 1, background: lang === 'ru' ? '#8a1200' : '#241411', border: '1px solid #48201a', color: '#fff', padding: '0.5rem', borderRadius: '4px', cursor: 'pointer' }}>RU</button>
-            <button onClick={() => setLang('en')} style={{ flex: 1, background: lang === 'en' ? '#8a1200' : '#241411', border: '1px solid #48201a', color: '#fff', padding: '0.5rem', borderRadius: '4px', cursor: 'pointer' }}>EN</button>
-          </div>
         </div>
       )}
 

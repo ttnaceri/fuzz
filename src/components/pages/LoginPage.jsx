@@ -221,6 +221,12 @@ export default function LoginPage() {
     navigate(returnFrom || '/account', { replace: true });
   };
 
+  const handleCloseDesktopLogin = () => {
+    window.fuzzDesktop?.controlWindow('close').catch((error) => {
+      console.error('[desktop] Could not close login window:', error);
+    });
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setApiError(null);
@@ -287,9 +293,10 @@ export default function LoginPage() {
       : apiError?.message;
 
   const styles = {
-    wrapper: { minHeight: isDesktopApp ? '0' : 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 15% 15%, rgba(138,18,0,0.2), transparent 34%), #100b0a', padding: isDesktopApp ? '0.75rem' : 'clamp(1rem, 4vw, 3rem)' },
-    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: isDesktopApp ? '12px' : '18px', width: '100%', maxWidth: isDesktopApp ? '760px' : '1080px', boxShadow: '0 24px 80px rgba(0,0,0,0.55)', position: 'relative', overflow: 'hidden' },
-    body: { display: 'flex', flexDirection: isDesktopApp ? 'row' : isMobile ? 'column' : 'row', padding: isDesktopApp ? '1.5rem' : 'clamp(1.25rem, 4vw, 3.25rem)', gap: isDesktopApp ? '1.5rem' : 'clamp(1.5rem, 4vw, 3.5rem)' },
+    wrapper: { minHeight: isDesktopApp ? '100vh' : 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 15% 15%, rgba(138,18,0,0.2), transparent 34%), #100b0a', padding: isDesktopApp ? '1rem' : 'clamp(1rem, 4vw, 3rem)' },
+    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: isDesktopApp ? '12px' : '18px', width: '100%', maxWidth: isDesktopApp ? '705px' : '1080px', minHeight: isDesktopApp ? '470px' : undefined, display: 'flex', flexDirection: 'column', boxShadow: '0 24px 80px rgba(0,0,0,0.55)', position: 'relative', overflow: 'hidden' },
+    desktopNav: { minHeight: '46px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 1rem', borderBottom: '1px solid #48201a', backgroundColor: '#160d0b', WebkitAppRegion: 'drag' },
+    body: { flex: 1, display: 'flex', flexDirection: isDesktopApp ? 'row' : isMobile ? 'column' : 'row', padding: isDesktopApp ? '1.25rem 1.5rem' : 'clamp(1.25rem, 4vw, 3.25rem)', gap: isDesktopApp ? '1.5rem' : 'clamp(1.5rem, 4vw, 3.5rem)' },
     formSide: { flex: isDesktopApp ? '1 1 0' : '1 1 480px', display: 'flex', flexDirection: 'column', minWidth: 0 },
     qrSide: { flex: isDesktopApp ? '0 0 190px' : '0 1 380px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : isDesktopApp ? '1.25rem' : 'clamp(1.5rem, 4vw, 3rem)', paddingTop: isMobile ? '2rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
     title: { color: '#f0b44d', fontSize: isDesktopApp ? '1rem' : '1.2rem', textTransform: 'uppercase', letterSpacing: '0.12em', margin: isDesktopApp ? '0 0 0.9rem' : '0 0 1.5rem', fontWeight: '800' },
@@ -303,8 +310,35 @@ export default function LoginPage() {
   return (
     <div style={styles.wrapper}>
       <div style={styles.box}>
+        {isDesktopApp && (
+          <div style={styles.desktopNav}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', WebkitAppRegion: 'no-drag' }}>
+              {isChangingAccount && (
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  aria-label={t('common.back')}
+                  title={t('common.back')}
+                  style={{ display: 'grid', width: 30, height: 30, placeItems: 'center', color: '#d2c2bd', background: 'transparent', border: 0, borderRadius: 5, cursor: 'pointer' }}
+                >
+                  <i className="fa-solid fa-chevron-left" aria-hidden="true" />
+                </button>
+              )}
+              <span style={{ color: '#f5eeee', fontSize: '0.9rem', fontWeight: 700, letterSpacing: '0.04em' }}>Fuzz</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCloseDesktopLogin}
+              aria-label="Close window"
+              title="Close"
+              style={{ display: 'grid', width: 34, height: 34, placeItems: 'center', color: '#d7cecb', background: 'transparent', border: 0, borderRadius: 5, cursor: 'pointer', WebkitAppRegion: 'no-drag' }}
+            >
+              <i className="fa-solid fa-xmark" aria-hidden="true" />
+            </button>
+          </div>
+        )}
         
-        {isChangingAccount && (
+        {isChangingAccount && !isDesktopApp && (
           <button
             onClick={handleBack}
             aria-label={t('common.back')}
@@ -324,7 +358,7 @@ export default function LoginPage() {
         <div style={styles.body}>
 
           <div style={styles.formSide}>
-            <div style={{ color: '#b9a6a2', fontSize: '0.95rem', marginBottom: '0.6rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>FUZZ</div>
+            {!isDesktopApp && <div style={{ color: '#b9a6a2', fontSize: '0.95rem', marginBottom: '0.6rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>FUZZ</div>}
             <h3 style={styles.title}>{isSettingInitialPassword ? t('auth.setupPasswordTitle') : t('auth.loginTitle')}</h3>
             {apiErrorMessage && <div style={styles.errorBox}>{apiErrorMessage}</div>}
 

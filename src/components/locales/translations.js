@@ -544,6 +544,8 @@ export const translations = {
     header: {
       download: "Fuzz'ni yuklab olish",
       setupDownload: "Fuzz Setup'ni yuklab olish",
+      setupDescription: "Fuzz o'yinlarini saqlash va ishga tushirish uchun Fuzz Setup dasturini yuklab olib o'rnating.",
+      setupLibrary: "Kutubxonaga qaytish",
       webApp: "Web ilovani o'rnatish",
       installHint: "Ilovani o'rnatish uchun brauzer menyusidan foydalaning.",
       installFailed: "Web ilovani o'rnatib bo'lmadi.",
@@ -1097,6 +1099,8 @@ export const translations = {
     header: {
       download: "Скачать Fuzz",
       setupDownload: "Скачать Fuzz Setup",
+      setupDescription: "Скачайте и установите Fuzz Setup, чтобы сохранять и запускать игры Fuzz.",
+      setupLibrary: "Вернуться в библиотеку",
       webApp: "Установить веб-приложение",
       installHint: "Установите приложение через меню браузера.",
       installFailed: "Не удалось установить веб-приложение.",
@@ -1650,6 +1654,8 @@ export const translations = {
     header: {
       download: "Download Fuzz",
       setupDownload: "Download Fuzz Setup",
+      setupDescription: "Download and install Fuzz Setup to save and launch Fuzz games.",
+      setupLibrary: "Back to library",
       webApp: "Install Web App",
       installHint: "Use the browser menu to install the app.",
       installFailed: "Could not install the web app.",

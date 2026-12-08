@@ -6,6 +6,7 @@ import { PromoCodeError, redeemPromoCode, validatePromoCode } from './utils/prom
 import { GiftTransferError, transferGame, transferGiftCard } from './utils/gifts.js';
 import { ensureFirstPasswordTable } from './utils/firstPasswordSetup.js';
 import { resolveGameId } from './utils/gameIds.js';
+import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
 
 const userApp = new Hono();
 
@@ -18,6 +19,50 @@ userApp.use('/games/track-time', requireAuth);
 userApp.use('/gifts/*', requireAuth);
 
 const stripUrl = ({ game_url, ...rest }) => rest;
+
+async function getMultiplayerContext(c, gameIdValue) {
+  const user = await getAuthUser(c);
+  if (!user) return { response: c.json({ error: 'Avtorizatsiya kerak' }, 401) };
+  await ensureMultiplayerBackendTable(c.env.DB);
+  const gameId = await resolveGameId(c.env.DB, gameIdValue);
+  const game = await c.env.DB.prepare(
+    'SELECT id, title, game_url, price, discount FROM games WHERE id = ?'
+  ).bind(gameId).first();
+  if (!game) return { response: c.json({ error: 'O‘yin topilmadi' }, 404) };
+  const backend = await c.env.DB.prepare(
+    'SELECT id, game_id, max_players, status, allowed_origins FROM multiplayer_backends WHERE game_id = ?'
+  ).bind(gameId).first();
+  if (!backend || backend.status !== 'active') {
+    return { response: c.json({ error: 'Bu o‘yin uchun multiplayer backend yoqilmagan' }, 404) };
+  }
+  const isFree = !(Number(game.price) > 0) || Number(game.discount) >= 100;
+  if (!isFree && !isAdminRole(user.role)) {
+    const owned = await c.env.DB.prepare(
+      'SELECT id FROM user_library WHERE user_id = ? AND game_id = ?'
+    ).bind(user.id, gameId).first();
+    if (!owned) return { response: c.json({ error: 'Bu o‘yinni avval sotib oling' }, 403) };
+  }
+  return { user, game, gameId, backend };
+}
+
+async function callMultiplayerBackend(c, gameId, path, method = 'POST', payload = null) {
+  if (!c.env.MULTIPLAYER_ROOMS) {
+    return c.json({ error: 'Multiplayer backend sozlanmagan' }, 503);
+  }
+  const id = c.env.MULTIPLAYER_ROOMS.idFromName(String(gameId));
+  const stub = c.env.MULTIPLAYER_ROOMS.get(id);
+  const url = new URL(`https://multiplayer.internal${path}`);
+  url.searchParams.set('gameId', String(gameId));
+  if (method === 'GET' && payload?.userId) url.searchParams.set('userId', String(payload.userId));
+  const request = new Request(url, {
+    method,
+    headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+  const response = await stub.fetch(request);
+  const body = await response.json();
+  return c.json(body, response.status);
+}
 
 function giftErrorResponse(c, error) {
   if (error instanceof GiftTransferError) {
@@ -410,6 +455,135 @@ userApp.get('/games/:id/play', requireAuth, async (c) => {
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
 });
 
+userApp.get('/games/:id/multiplayer/rooms', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    return callMultiplayerBackend(c, context.gameId, '/rooms', 'GET');
+  } catch (error) {
+    console.error('[multiplayer] Failed to list rooms:', error);
+    return c.json({ error: 'Xonalarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/games/:id/multiplayer/rooms', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    return callMultiplayerBackend(c, context.gameId, '/rooms/create', 'POST', {
+      gameId: context.gameId,
+      userId: context.user.id,
+      username: context.user.username,
+      maxPlayers: context.backend.max_players,
+    });
+  } catch (error) {
+    console.error('[multiplayer] Failed to create room:', error);
+    return c.json({ error: 'Xona yaratib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/games/:id/multiplayer/matchmaking', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    return callMultiplayerBackend(c, context.gameId, '/rooms/matchmaking', 'POST', {
+      gameId: context.gameId,
+      userId: context.user.id,
+      username: context.user.username,
+      maxPlayers: context.backend.max_players,
+    });
+  } catch (error) {
+    console.error('[multiplayer] Matchmaking failed:', error);
+    return c.json({ error: 'Matchmaking so‘rovi bajarilmadi' }, 500);
+  }
+});
+
+userApp.post('/games/:id/multiplayer/rooms/:roomId/join', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    return callMultiplayerBackend(c, context.gameId, '/rooms/join', 'POST', {
+      gameId: context.gameId,
+      userId: context.user.id,
+      username: context.user.username,
+      roomId: c.req.param('roomId'),
+    });
+  } catch (error) {
+    console.error('[multiplayer] Failed to join room:', error);
+    return c.json({ error: 'Xonaga qo‘shilib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.delete('/games/:id/multiplayer/rooms/:roomId/leave', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    return callMultiplayerBackend(c, context.gameId, '/rooms/leave', 'POST', {
+      gameId: context.gameId,
+      userId: context.user.id,
+      username: context.user.username,
+      roomId: c.req.param('roomId'),
+    });
+  } catch (error) {
+    console.error('[multiplayer] Failed to leave room:', error);
+    return c.json({ error: 'Xonadan chiqib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/games/:id/multiplayer/rooms/:roomId/ticket', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    return callMultiplayerBackend(c, context.gameId, '/rooms/ticket', 'POST', {
+      gameId: context.gameId,
+      userId: context.user.id,
+      username: context.user.username,
+      roomId: c.req.param('roomId'),
+    });
+  } catch (error) {
+    console.error('[multiplayer] Failed to create WebSocket ticket:', error);
+    return c.json({ error: 'WebSocket ticket yaratib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.get('/games/:id/multiplayer/rooms/:roomId/state', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    return callMultiplayerBackend(c, context.gameId, `/rooms/${encodeURIComponent(c.req.param('roomId'))}/state`, 'GET', {
+      userId: context.user.id,
+    });
+  } catch (error) {
+    console.error('[multiplayer] Failed to read room state:', error);
+    return c.json({ error: 'Xona holatini olib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.get('/games/:id/multiplayer/connect', async (c) => {
+  try {
+    await ensureMultiplayerBackendTable(c.env.DB);
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
+    const backend = await c.env.DB.prepare(
+      'SELECT status, allowed_origins FROM multiplayer_backends WHERE game_id = ?'
+    ).bind(gameId).first();
+    if (!backend || backend.status !== 'active') {
+      return c.json({ error: 'Multiplayer backend yoqilmagan' }, 404);
+    }
+    const origin = c.req.header('Origin');
+    if (origin && !parseAllowedOrigins(backend.allowed_origins).includes(origin)) {
+      return c.json({ error: 'Bu origin uchun WebSocket ruxsati yo‘q' }, 403);
+    }
+    if (!c.env.MULTIPLAYER_ROOMS) {
+      return c.json({ error: 'Multiplayer backend sozlanmagan' }, 503);
+    }
+    const id = c.env.MULTIPLAYER_ROOMS.idFromName(String(gameId));
+    return c.env.MULTIPLAYER_ROOMS.get(id).fetch(c.req.raw);
+  } catch (error) {
+    console.error('[multiplayer] WebSocket connection failed:', error);
+    return c.json({ error: 'WebSocket ulanishi bajarilmadi' }, 500);
+  }
+});
+
 // Track Time
 userApp.post('/games/track-time', async (c) => {
   try {
@@ -537,7 +711,7 @@ userApp.post('/payment-request', async (c) => {
     const me = await getAuthUser(c);
     if (!me) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
 
-    const { amount_uzs, method = 'card' } = await c.req.json();
+    const { amount_uzs, method = 'card', card_last4 } = await c.req.json();
     const amount = Number(amount_uzs);
     if (!Number.isSafeInteger(amount) || amount <= 0) {
       return c.json({ error: 'Noto\'g\'ri miqdor' }, 400);
@@ -545,12 +719,23 @@ userApp.post('/payment-request', async (c) => {
     if (!['card', 'uzum_card'].includes(method)) {
       return c.json({ error: 'Noto\'g\'ri to\'lov usuli' }, 400);
     }
+    if (!/^\d{4}$/.test(String(card_last4 || ''))) {
+      return c.json({ error: 'Karta oxirgi 4 raqamini kiriting' }, 400);
+    }
 
     await ensurePaymentRequestMetadata(c.env.DB);
     const id = crypto.randomUUID();
     await c.env.DB.prepare(
-      'INSERT INTO payment_requests (id, user_id, amount_uzs, status, payment_method) VALUES (?, ?, ?, ?, ?)'
-    ).bind(id, me.id, amount, 'pending', method).run();
+      'INSERT INTO payment_requests (id, user_id, amount_uzs, status, payment_method, card_last4, card_label) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).bind(
+      id,
+      me.id,
+      amount,
+      'pending',
+      method,
+      String(card_last4),
+      method === 'uzum_card' ? 'UZUM Card' : 'Card',
+    ).run();
 
     return c.json({ success: true, message: 'To\'lov so\'rovi yuborildi', id }, 201);
   } catch (err) {

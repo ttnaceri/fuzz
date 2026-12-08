@@ -23,7 +23,8 @@ import {
   hashActivationCode,
 } from './utils/firstPasswordSetup.js';
 import { canUpdateFuzzId, generateUniqueFuzzId } from './utils/fuzzId.js';
-import { generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
+import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
+import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -317,6 +318,96 @@ adminApp.get('/admin/all-games', async (c) => {
     const games = await c.env.DB.prepare('SELECT * FROM games').all();
     return c.json({ games: games.results || [] });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
+});
+
+adminApp.get('/admin/multiplayer-backends', async (c) => {
+  try {
+    await ensureMultiplayerBackendTable(c.env.DB);
+    const backends = await c.env.DB.prepare(`
+      SELECT multiplayer_backends.*, games.title
+      FROM multiplayer_backends
+      JOIN games ON games.id = multiplayer_backends.game_id
+      ORDER BY multiplayer_backends.created_at DESC
+    `).all();
+    const apiOrigin = new URL(c.req.url).origin;
+    return c.json({
+      backends: (backends.results || []).map((backend) => ({
+        ...backend,
+        http_url: `${apiOrigin}/fuzz/api/games/${backend.game_id}/multiplayer`,
+        websocket_url: `${apiOrigin.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:')}/fuzz/api/games/${backend.game_id}/multiplayer/connect`,
+      })),
+    });
+  } catch (error) {
+    console.error('[admin-multiplayer] Failed to list backends:', error);
+    return c.json({ error: 'Multiplayer backendlarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.get('/admin/multiplayer-backends/games', async (c) => {
+  try {
+    await ensureNumericGameIds(c.env.DB);
+    const games = await c.env.DB.prepare('SELECT id, title FROM games ORDER BY title').all();
+    return c.json({ games: games.results || [] });
+  } catch (error) {
+    console.error('[admin-multiplayer] Failed to list games:', error);
+    return c.json({ error: 'O‘yinlar ro‘yxatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/multiplayer-backends', async (c) => {
+  try {
+    await ensureMultiplayerBackendTable(c.env.DB);
+    const { game_id, max_players = 8 } = await c.req.json();
+    if (typeof game_id !== 'string' || !game_id.trim()) {
+      return c.json({ error: 'Game ID kiriting' }, 400);
+    }
+    const playerLimit = Number(max_players);
+    if (!Number.isInteger(playerLimit) || playerLimit < 2 || playerLimit > 32) {
+      return c.json({ error: 'O‘yinchilar soni 2-32 oralig‘ida bo‘lishi kerak' }, 400);
+    }
+
+    const gameId = await resolveGameId(c.env.DB, game_id.trim());
+    const game = await c.env.DB.prepare('SELECT id, game_url FROM games WHERE id = ?').bind(gameId).first();
+    if (!game) return c.json({ error: 'O‘yin topilmadi' }, 404);
+
+    let gameOrigin;
+    try {
+      const gameUrl = new URL(game.game_url);
+      if (!['http:', 'https:'].includes(gameUrl.protocol) || gameUrl.username || gameUrl.password) {
+        return c.json({ error: 'O‘yin URL http:// yoki https:// bo‘lishi kerak' }, 400);
+      }
+      gameOrigin = gameUrl.origin;
+    } catch {
+      return c.json({ error: 'O‘yin URL noto‘g‘ri' }, 400);
+    }
+
+    const id = crypto.randomUUID();
+    const allowedOrigins = [...new Set([gameOrigin, new URL(c.req.url).origin, 'fuzz://app'])];
+    try {
+      await c.env.DB.prepare(`
+        INSERT INTO multiplayer_backends (id, game_id, max_players, allowed_origins)
+        VALUES (?, ?, ?, ?)
+      `).bind(id, gameId, playerLimit, JSON.stringify(allowedOrigins)).run();
+    } catch (error) {
+      if (String(error?.message || error).toLowerCase().includes('unique')) {
+        return c.json({ error: 'Bu o‘yin uchun multiplayer backend allaqachon yaratilgan' }, 409);
+      }
+      throw error;
+    }
+
+    const apiOrigin = new URL(c.req.url).origin;
+    return c.json({
+      id,
+      game_id: gameId,
+      max_players: playerLimit,
+      status: 'active',
+      http_url: `${apiOrigin}/fuzz/api/games/${gameId}/multiplayer`,
+      websocket_url: `${apiOrigin.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:')}/fuzz/api/games/${gameId}/multiplayer/connect`,
+    }, 201);
+  } catch (error) {
+    console.error('[admin-multiplayer] Failed to create backend:', error);
+    return c.json({ error: 'Multiplayer backend yaratishda xatolik' }, 500);
+  }
 });
 
 adminApp.post('/admin/games', async (c) => {

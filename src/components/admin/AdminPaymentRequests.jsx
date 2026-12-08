@@ -118,7 +118,7 @@ export default function AdminPaymentRequests() {
               <input type="checkbox" checked={filteredRequests.length > 0 && selectedIds.length === filteredRequests.length} onChange={toggleSelectAll} style={{ accentColor: '#8a1200', cursor: 'pointer' }} />
             </th>
             <th style={{ padding: '1rem' }}>Foydalanuvchi</th>
-            <th style={{ padding: '1rem' }}>Karta</th>
+            <th style={{ padding: '1rem' }}>Karta (oxirgi 4 raqam)</th>
             <th style={{ padding: '1rem' }}>Miqdor (UZS)</th>
             <th style={{ padding: '1rem' }}>Sana</th>
             <th style={{ padding: '1rem' }}>Amallar</th>

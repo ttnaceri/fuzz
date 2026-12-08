@@ -1,16 +1,87 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { api } from '../services/api.js';
-import { config } from '../config/config.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { playNotificationSound } from '../hooks/useSound.js';
+import { isMobileDevice } from '../utils/device.js';
+
+const NETWORK_SAMPLE_INTERVAL_MS = 2000;
+const NETWORK_HISTORY_SIZE = 30;
+
+function readNetworkSample() {
+  const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  return {
+    timestamp: Date.now(),
+    downlink: Number.isFinite(connection?.downlink) ? connection.downlink : null,
+    rtt: Number.isFinite(connection?.rtt) ? connection.rtt : null,
+    effectiveType: connection?.effectiveType || null,
+    online: navigator.onLine,
+  };
+}
+
+function useNetworkSamples(enabled) {
+  const [samples, setSamples] = useState(() => [readNetworkSample()]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+
+    const addSample = () => {
+      setSamples((current) => [...current.slice(-(NETWORK_HISTORY_SIZE - 1)), readNetworkSample()]);
+    };
+    const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    const interval = setInterval(addSample, NETWORK_SAMPLE_INTERVAL_MS);
+
+    connection?.addEventListener?.('change', addSample);
+    window.addEventListener('online', addSample);
+    window.addEventListener('offline', addSample);
+    return () => {
+      clearInterval(interval);
+      connection?.removeEventListener?.('change', addSample);
+      window.removeEventListener('online', addSample);
+      window.removeEventListener('offline', addSample);
+    };
+  }, [enabled]);
+
+  return samples;
+}
+
+function NetworkSpeedChart({ samples }) {
+  const measuredSamples = samples.filter((sample) => Number.isFinite(sample.downlink));
+  const maximum = Math.max(1, ...measuredSamples.map((sample) => sample.downlink));
+  const denominator = Math.max(samples.length - 1, 1);
+  const points = samples
+    .map((sample, index) => {
+      if (!Number.isFinite(sample.downlink)) return null;
+      const x = 40 + ((index / denominator) * 320);
+      const y = 95 - ((sample.downlink / maximum) * 80);
+      return `${x},${y}`;
+    })
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div>
+      <div style={{ color: '#b9a6a2', fontSize: '0.75rem', marginBottom: '0.25rem' }}>Mbps · oxirgi 1 daqiqa · har 2 soniyada</div>
+      <svg viewBox="0 0 360 100" role="img" aria-label="Internet taxminiy yuklash tezligi grafigi" style={{ width: '100%', height: 140, overflow: 'visible' }}>
+        {[15, 42, 69, 96].map((y) => (
+          <line key={y} x1="40" x2="360" y1={y} y2={y} stroke="#48201a" strokeWidth="1" />
+        ))}
+        <text x="0" y="16" fill="#b9a6a2" fontSize="10">{maximum.toFixed(1)}</text>
+        <text x="24" y="98" fill="#b9a6a2" fontSize="10">0</text>
+        {points && <polyline points={points} fill="none" stroke="#43b581" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />}
+      </svg>
+    </div>
+  );
+}
 
 // ==========================================
 // BREAK MENU KOMPONENTI
 // ==========================================
-function BreakMenu({ secondsPlayed, onReturn, onClose }) {
+function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, onReturn, onClose }) {
   const [time, setTime] = useState(new Date().toLocaleTimeString());
+  const latestNetwork = networkSamples[networkSamples.length - 1] || readNetworkSample();
+
   useEffect(() => {
     const interval = setInterval(() => setTime(new Date().toLocaleTimeString()), 1000);
     return () => clearInterval(interval);
@@ -82,16 +153,37 @@ function BreakMenu({ secondsPlayed, onReturn, onClose }) {
           <textarea value={notes} onChange={handleNoteChange} placeholder="Bu yerga eslatma yozing..." style={{ flex: 1, minHeight: '150px', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px', padding: '0.5rem', resize: 'vertical', fontFamily: 'monospace' }} />
         </div>
 
-        <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', display: 'flex', flexDirection: 'column', gridColumn: 'span 2' }}>
+        <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', display: 'flex', flexDirection: 'column', gridColumn: '1 / -1' }}>
           <h3 style={{ margin: '0 0 1rem 0', color: '#b9a6a2', fontSize: '1rem', textTransform: 'uppercase' }}><i className="fa-solid fa-globe"></i> Internet Browser</h3>
           <iframe src="https://www.google.com/search?igu=1" title="Mini Browser" style={{ flex: 1, minHeight: '400px', border: '1px solid #48201a', borderRadius: '4px', backgroundColor: '#fff' }} />
         </div>
 
         <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a' }}>
-          <h3 style={{ margin: '0 0 1rem 0', color: '#b9a6a2', fontSize: '1rem', textTransform: 'uppercase' }}><i className="fa-solid fa-wifi"></i> Tizim Resurslari</h3>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}><span>FPS:</span> <strong style={{ color: '#43b581' }}>60 FPS</strong></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}><span>Ping:</span> <strong style={{ color: '#43b581' }}>24 ms</strong></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Internet:</span> <strong style={{ color: '#43b581' }}>50 Mbps</strong></div>
+          <h3 style={{ margin: '0 0 1rem 0', color: '#b9a6a2', fontSize: '1rem', textTransform: 'uppercase' }}><i className="fa-solid fa-wifi"></i> Tarmoq tahlili · real vaqt</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+            <div>
+              <div style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>Taxminiy yuklash tezligi</div>
+              <strong style={{ color: '#43b581' }}>{latestNetwork.downlink == null ? 'Mavjud emas' : `${latestNetwork.downlink.toFixed(1)} Mbps`}</strong>
+            </div>
+            <div>
+              <div style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>RTT</div>
+              <strong style={{ color: '#43b581' }}>{latestNetwork.rtt > 0 ? `${latestNetwork.rtt} ms` : 'Mavjud emas'}</strong>
+            </div>
+            <div>
+              <div style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>Ulanish turi</div>
+              <strong style={{ color: latestNetwork.online ? '#43b581' : '#ed5555' }}>
+                {latestNetwork.online ? (latestNetwork.effectiveType || 'Ulangan') : 'Internet yo‘q'}
+              </strong>
+            </div>
+            <div>
+              <div style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>O‘yin yuklanishi</div>
+              <strong style={{ color: '#43b581' }}>{gameLoadMs == null ? 'Kutilmoqda' : `${(gameLoadMs / 1000).toFixed(2)} s`}</strong>
+            </div>
+          </div>
+          <NetworkSpeedChart samples={networkSamples} />
+          <p style={{ color: '#b9a6a2', fontSize: '0.75rem', margin: '0.5rem 0 0' }}>
+            Tezlik brauzer tarmoq bahosidir; boshqa domen ichidagi trafikni bevosita o‘lchamaydi.
+          </p>
         </div>
       </div>
       <div style={{ textAlign: 'center', marginTop: '2rem', color: '#b9a6a2', fontSize: '0.8rem' }}>
@@ -258,9 +350,13 @@ export default function GamePlayerPage() {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const isDesktopApp = Boolean(window.fuzzDesktop);
+  const isMobileWeb = !isDesktopApp && isMobileDevice();
+  const isStandaloneGameWindow = new URLSearchParams(window.location.search).get('standalone') === '1';
+  const networkSamples = useNetworkSamples(isDesktopApp || isMobileWeb);
 
   const [gameUrl, setGameUrl] = useState('');
   const [gameTitle, setGameTitle] = useState('');
+  const [gameLoadMs, setGameLoadMs] = useState(null);
   const [showOverlayNotice, setShowOverlayNotice] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -281,6 +377,9 @@ export default function GamePlayerPage() {
   const gameContainerRef = useRef(null);
   const fullscreenContainerRef = useRef(null);
   const playedSecondsRef = useRef(0);
+  const gameLoadStartedAtRef = useRef(null);
+  const reportedSecondsRef = useRef(0);
+  const playTimeReportInFlightRef = useRef(false);
   const overlayNoticeShownRef = useRef(null);
   const overlayNoticeTimeoutRef = useRef(null);
 
@@ -291,6 +390,10 @@ export default function GamePlayerPage() {
   }, []);
 
   const handleGameLoaded = () => {
+    if (gameLoadStartedAtRef.current !== null) {
+      setGameLoadMs(Math.round(performance.now() - gameLoadStartedAtRef.current));
+      gameLoadStartedAtRef.current = null;
+    }
     if (overlayNoticeShownRef.current === id) return;
     overlayNoticeShownRef.current = id;
     if (overlayNoticeTimeoutRef.current) {
@@ -306,7 +409,23 @@ export default function GamePlayerPage() {
 
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
-    if (!isDesktopApp) return;
+    if (!isDesktopApp && !isMobileWeb) return;
+
+    if (isDesktopApp && !isStandaloneGameWindow) {
+      let active = true;
+      setLoading(true);
+      window.fuzzDesktop.openGameWindow(id)
+        .then(() => {
+          if (active) navigate('/library', { replace: true });
+        })
+        .catch((launchError) => {
+          if (active) setError(launchError.message || t('common.error'));
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => { active = false; };
+    }
 
     let active = true;
     setLoading(true);
@@ -314,10 +433,13 @@ export default function GamePlayerPage() {
       .then(() => api.get(`/api/games/${id}/play`))
       .then(async ({ game_url: url, title }) => {
         if (!url) throw new Error(t('common.error'));
-        const installed = await window.fuzzDesktop.isGameInstalled(id, title);
-        if (!installed) throw new Error(t('library.notInstalled'));
+        if (isDesktopApp) {
+          const installed = await window.fuzzDesktop.isGameInstalled(id, title);
+          if (!installed) throw new Error(t('library.notInstalled'));
+        }
         if (active) {
           setGameTitle(title || id);
+          gameLoadStartedAtRef.current = performance.now();
           setGameUrl(url);
         }
       })
@@ -329,7 +451,7 @@ export default function GamePlayerPage() {
       });
 
     return () => { active = false; };
-  }, [id, user, navigate, isDesktopApp, t]);
+  }, [id, user, navigate, isDesktopApp, isMobileWeb, isStandaloneGameWindow, t]);
 
   useEffect(() => {
     if (!isDesktopApp || !gameUrl) return undefined;
@@ -366,6 +488,78 @@ export default function GamePlayerPage() {
   }, [gameUrl, isDesktopApp, t]);
 
   useEffect(() => {
+    if (!gameUrl || !iframeRef.current) return undefined;
+    let gameOrigin;
+    try {
+      gameOrigin = new URL(gameUrl).origin;
+    } catch (error) {
+      console.error('[GamePlayer] Multiplayer bridge could not validate the game URL:', error);
+      return undefined;
+    }
+
+    const handleMultiplayerRequest = async (event) => {
+      if (event.source !== iframeRef.current?.contentWindow || event.origin !== gameOrigin) return;
+      const request = event.data;
+      if (
+        request?.type !== 'fuzz:multiplayer:request' ||
+        typeof request.requestId !== 'string' ||
+        request.requestId.length > 128
+      ) return;
+
+      const basePath = `/api/games/${encodeURIComponent(id)}/multiplayer`;
+      const roomId = typeof request.roomId === 'string' ? request.roomId.trim() : '';
+      try {
+        let data;
+        switch (request.action) {
+          case 'rooms:list':
+            data = await api.get(`${basePath}/rooms`);
+            break;
+          case 'rooms:create':
+            data = await api.post(`${basePath}/rooms`);
+            break;
+          case 'rooms:matchmake':
+            data = await api.post(`${basePath}/matchmaking`);
+            break;
+          case 'rooms:join':
+            if (!roomId || roomId.length > 128) throw new Error('Room ID noto‘g‘ri');
+            data = await api.post(`${basePath}/rooms/${encodeURIComponent(roomId)}/join`);
+            break;
+          case 'rooms:leave':
+            if (!roomId || roomId.length > 128) throw new Error('Room ID noto‘g‘ri');
+            data = await api.delete(`${basePath}/rooms/${encodeURIComponent(roomId)}/leave`);
+            break;
+          case 'rooms:ticket':
+            if (!roomId || roomId.length > 128) throw new Error('Room ID noto‘g‘ri');
+            data = await api.post(`${basePath}/rooms/${encodeURIComponent(roomId)}/ticket`);
+            break;
+          case 'rooms:state':
+            if (!roomId || roomId.length > 128) throw new Error('Room ID noto‘g‘ri');
+            data = await api.get(`${basePath}/rooms/${encodeURIComponent(roomId)}/state`);
+            break;
+          default:
+            return;
+        }
+        event.source.postMessage({
+          type: 'fuzz:multiplayer:response',
+          requestId: request.requestId,
+          success: true,
+          data,
+        }, gameOrigin);
+      } catch (requestError) {
+        event.source.postMessage({
+          type: 'fuzz:multiplayer:response',
+          requestId: request.requestId,
+          success: false,
+          error: requestError.message || t('common.error'),
+        }, gameOrigin);
+      }
+    };
+
+    window.addEventListener('message', handleMultiplayerRequest);
+    return () => window.removeEventListener('message', handleMultiplayerRequest);
+  }, [gameUrl, id, t]);
+
+  useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isBreakMenuOpen) {
         setIsBreakMenuOpen(false);
@@ -392,17 +586,28 @@ export default function GamePlayerPage() {
   }, [gameUrl, isBreakMenuOpen]);
 
   useEffect(() => {
-    let reported = false;
-    const reportPlayTime = () => {
-      if (reported || playedSecondsRef.current <= 5) return;
-      reported = true;
-      const data = new Blob([JSON.stringify({ gameId: id, seconds: playedSecondsRef.current })], { type: 'application/json' });
-      navigator.sendBeacon(`${config.apiBaseUrl}/api/games/track-time`, data);
+    const reportPlayTime = async (keepalive = false) => {
+      const seconds = playedSecondsRef.current - reportedSecondsRef.current;
+      if (playTimeReportInFlightRef.current || seconds <= 5) return;
+
+      playTimeReportInFlightRef.current = true;
+      try {
+        await api.post('/api/games/track-time', { gameId: id, seconds }, { keepalive });
+        reportedSecondsRef.current += seconds;
+      } catch (reportError) {
+        console.error('[GamePlayer] Could not report play time:', reportError);
+      } finally {
+        playTimeReportInFlightRef.current = false;
+      }
     };
-    window.addEventListener('beforeunload', reportPlayTime);
+
+    const handlePageHide = () => { void reportPlayTime(true); };
+    const interval = setInterval(() => { void reportPlayTime(); }, 60_000);
+    window.addEventListener('pagehide', handlePageHide);
     return () => {
-      window.removeEventListener('beforeunload', reportPlayTime);
-      reportPlayTime();
+      clearInterval(interval);
+      window.removeEventListener('pagehide', handlePageHide);
+      void reportPlayTime(true);
     };
   }, [id]);
 
@@ -416,12 +621,20 @@ export default function GamePlayerPage() {
 
   const reloadGame = () => {
     if (iframeRef.current) {
+      gameLoadStartedAtRef.current = performance.now();
       iframeRef.current.src = iframeRef.current.src;
     }
   };
 
   const handleReturn = () => {
     if (document.fullscreenElement) document.exitFullscreen();
+    if (isDesktopApp && isStandaloneGameWindow) {
+      window.fuzzDesktop.closeGameWindow().catch((closeError) => {
+        console.error('[GamePlayer] Could not close game player window:', closeError);
+        setError(closeError.message || t('common.error'));
+      });
+      return;
+    }
     navigate('/library');
   };
 
@@ -433,7 +646,7 @@ export default function GamePlayerPage() {
     console.log(`[Console] ${key}: ${isPressed ? 'Pressed' : 'Released'}`);
   };
 
-  if (!isDesktopApp) {
+  if (!isDesktopApp && !isMobileWeb) {
     return (
       <div className="page" role="status">
         <p>{t('game.desktopOnly')}</p>
@@ -445,19 +658,25 @@ export default function GamePlayerPage() {
   if (loading) return <div style={{ color: '#fff', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{t('game.launching')}</div>;
   if (error) return <div style={{ color: '#ed5555', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{error}</div>;
 
+  const latestNetwork = networkSamples[networkSamples.length - 1];
+
   return (
     <div ref={fullscreenContainerRef} style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: '#000', overflow: 'hidden', zIndex: 9999, display: 'flex', flexDirection: 'column' }}>
       
       {/* Tepa panel */}
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.8rem 1rem', backgroundColor: 'rgba(16, 11, 10, 0.75)', backdropFilter: 'blur(4px)', zIndex: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: isMobileWeb ? 'wrap' : 'nowrap', gap: '0.5rem', padding: isMobileWeb ? '0.45rem' : '0.8rem 1rem', backgroundColor: 'rgba(16, 11, 10, 0.75)', backdropFilter: 'blur(4px)', zIndex: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMobileWeb ? '0.45rem' : '1rem', minWidth: 0 }}>
           <button onClick={handleReturn} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <i className="fa-solid fa-arrow-left"></i> Orqaga
           </button>
           <span style={{ color: '#8a1200', fontWeight: 'bold' }}>{gameTitle || id}</span>
           <span style={{ color: '#43b581', fontSize: '0.9rem' }}><i className="fa-solid fa-clock"></i> {Math.floor(secondsPlayed / 60)}m {secondsPlayed % 60}s</span>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <span title="Taxminiy internet tezligi" style={{ alignSelf: 'center', color: latestNetwork?.online ? '#43b581' : '#ed5555', fontSize: '0.85rem', padding: '0 0.4rem' }}>
+            <i className="fa-solid fa-wifi"></i>{' '}
+            {latestNetwork?.downlink == null ? '—' : `${latestNetwork.downlink.toFixed(1)} Mbps`}
+          </span>
           <button onClick={() => setIsSettingsOpen(true)} title="Konsol Sozlamalari" style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
             <i className="fa-solid fa-gear"></i>
           </button>
@@ -469,7 +688,7 @@ export default function GamePlayerPage() {
             <i className={`fa-solid ${isFullscreen ? 'fa-compress' : 'fa-expand'}`}></i>
           </button>
           <button onClick={() => setIsBreakMenuOpen(true)} style={{ background: '#8a1200', color: '#fff', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
-            <i className="fa-solid fa-pause"></i> Break Menu
+            <i className="fa-solid fa-pause"></i> {isMobileWeb ? 'Menu' : 'Break Menu'}
           </button>
         </div>
       </div>
@@ -534,6 +753,8 @@ export default function GamePlayerPage() {
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(16, 11, 10, 0.98)', zIndex: 99999, overflowY: 'auto', padding: '2rem' }}>
           <BreakMenu
             secondsPlayed={secondsPlayed}
+            networkSamples={networkSamples}
+            gameLoadMs={gameLoadMs}
             onReturn={handleReturn}
             onClose={() => {
               setIsBreakMenuOpen(false);

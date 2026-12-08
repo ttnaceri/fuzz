@@ -138,7 +138,7 @@ export default function Header() {
               download
             >
               <i className="fa-solid fa-download" style={{ marginRight: '0.4rem' }} />
-              {t('header.setupDownload')}
+              {t('header.download')}
             </a>
           )}
           {!isDesktopApp && isMobileOrTablet && !isWebAppInstalled && (

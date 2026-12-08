@@ -94,6 +94,7 @@ export function getAdminPermission(path, method) {
     ['/fuzz/api/admin/api-keys', 'manage_api'],
     ['/fuzz/api/admin/webhooks', 'manage_webhooks'],
     ['/fuzz/api/admin/backend', 'manage_backend'],
+    ['/fuzz/api/admin/multiplayer-backends', 'manage_backend'],
     ['/fuzz/api/admin/server', 'manage_backend'],
     ['/fuzz/api/admin/roles', 'manage_roles'],
     ['/fuzz/api/admin/permissions', 'manage_permissions'],

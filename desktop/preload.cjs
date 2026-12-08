@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('fuzzDesktop', {
     return () => ipcRenderer.removeListener('fuzz:window-state', listener);
   },
   setWindowMode: (mode) => ipcRenderer.invoke('fuzz:set-window-mode', mode),
+  openGameWindow: (gameId) => ipcRenderer.invoke('fuzz:open-game-window', gameId),
+  closeGameWindow: () => ipcRenderer.invoke('fuzz:close-game-window'),
   ensureAccountData: (user) => ipcRenderer.invoke('fuzz:ensure-account-data', user),
   isGameInstalled: (gameId, title) => ipcRenderer.invoke('fuzz:is-game-installed', gameId, title),
   installGame: (game) => ipcRenderer.invoke('fuzz:install-game', game),

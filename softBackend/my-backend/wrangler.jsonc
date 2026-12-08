@@ -10,6 +10,20 @@
 		"crons": ["0 * * * *"]
 	},
 	"upload_source_maps": true,
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "MULTIPLAYER_ROOMS",
+				"class_name": "MultiplayerRooms"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["MultiplayerRooms"]
+		}
+	],
 	
 	// D1 ma'lumotlar bazasi ulanishi (fuzz-db)
 	"d1_databases": [

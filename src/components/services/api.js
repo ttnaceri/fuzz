@@ -38,7 +38,13 @@ function buildUrl(path, params) {
   return url;
 }
 
-async function request(method, path, { params, body, headers = {}, retryOnNetworkError = false } = {}) {
+async function request(method, path, {
+  params,
+  body,
+  headers = {},
+  retryOnNetworkError = false,
+  keepalive = false,
+} = {}) {
   const url = buildUrl(path, params);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.requestTimeout || 15000);
@@ -64,6 +70,7 @@ async function request(method, path, { params, body, headers = {}, retryOnNetwor
           headers: finalHeaders,
           body: finalBody,
           signal: controller.signal,
+          keepalive,
           cache: 'no-store',
         });
         break;

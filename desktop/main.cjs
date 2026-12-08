@@ -42,11 +42,14 @@ const GAME_SHORTCUT = 'Shift+Tab';
 const GAME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 let mainWindow;
+let gameWindow;
 let splashWindow;
 let gameShortcutActive = false;
 let gamePlayerActive = false;
 let pendingOpenGameId = null;
+let gameWindowGameId = null;
 let mainWindowMode = 'login';
+let applicationStarted = false;
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
 app.setPath('userData', path.join(runtimeRoot, 'config', 'electron'));
@@ -62,11 +65,13 @@ if (!app.requestSingleInstanceLock()) {
 
     const gameId = getOpenGameId(commandLine);
     if (!gameId) return;
-    if (mainWindow && !mainWindow.webContents.isLoading() && mainWindow.webContents.getURL().startsWith('fuzz://app/')) {
-      openGameInMainWindow(gameId);
-    } else {
+    if (!applicationStarted) {
       pendingOpenGameId = gameId;
+      return;
     }
+    openGamePlayerWindow(gameId).catch((error) => {
+      console.error('[desktop] Could not open game player window:', error);
+    });
   });
 
   app.whenReady().then(startApplication).catch((error) => {
@@ -77,6 +82,7 @@ if (!app.requestSingleInstanceLock()) {
 
 async function startApplication() {
   await ensureRuntimeLayout(runtimeRoot);
+  applicationStarted = true;
   registerIpcHandlers();
 
   if (isUpdateCheck) {
@@ -100,8 +106,13 @@ async function startApplication() {
 
   const gameId = pendingOpenGameId || getOpenGameId(process.argv);
   pendingOpenGameId = null;
-  mainWindow = createMainWindow(gameId ? 'main' : 'login');
-  await mainWindow.loadURL(gameId ? createGamePlayerUrl(gameId) : 'fuzz://app/login');
+  if (gameId) {
+    await openGamePlayerWindow(gameId);
+    return;
+  }
+
+  mainWindow = createMainWindow('login');
+  await mainWindow.loadURL('fuzz://app/login');
 }
 
 function registerIpcHandlers() {
@@ -133,6 +144,20 @@ function registerIpcHandlers() {
   ipcMain.handle('fuzz:set-window-mode', (event, mode) => {
     assertTrustedFrame(event);
     return setMainWindowMode(mode);
+  });
+
+  ipcMain.handle('fuzz:open-game-window', async (event, gameId) => {
+    assertTrustedFrame(event);
+    return openGamePlayerWindow(gameId);
+  });
+
+  ipcMain.handle('fuzz:close-game-window', (event) => {
+    assertTrustedFrame(event);
+    if (BrowserWindow.fromWebContents(event.sender) !== gameWindow) {
+      throw new Error('Only the game player window can close itself.');
+    }
+    gameWindow.close();
+    return true;
   });
 
   ipcMain.handle('fuzz:ensure-account-data', async (event, user) => {
@@ -175,13 +200,16 @@ function registerIpcHandlers() {
 
   ipcMain.handle('fuzz:set-game-player-active', (event, active) => {
     assertTrustedFrame(event);
+    if (BrowserWindow.fromWebContents(event.sender) !== gameWindow) {
+      throw new Error('The game player is not running in its dedicated window.');
+    }
     gamePlayerActive = Boolean(active);
     if (!gamePlayerActive) {
       unregisterGameShortcut();
       return true;
     }
 
-    return !mainWindow?.isFocused() || registerGameShortcut();
+    return !gameWindow?.isFocused() || registerGameShortcut();
   });
 }
 
@@ -322,12 +350,62 @@ function createMainWindow(initialMode = 'login') {
   window.on('maximize', notifyWindowState);
   window.on('unmaximize', notifyWindowState);
   window.webContents.on('before-input-event', (event, input) => {
-    if (
-      shouldBlockDeveloperToolsShortcut(input)
-      || shouldBlockGameRestartShortcut(input, gamePlayerActive)
-    ) {
+    if (shouldBlockDeveloperToolsShortcut(input)) {
       event.preventDefault();
     }
+  });
+  window.on('focus', unregisterGameShortcut);
+  window.on('blur', () => {
+    if (!gameWindow?.isFocused()) unregisterGameShortcut();
+  });
+  window.on('closed', () => {
+    mainWindow = null;
+  });
+  configureExternalNavigation(window);
+  return window;
+}
+
+async function openGamePlayerWindow(gameId) {
+  const normalizedGameId = String(gameId || '');
+  if (!GAME_ID_PATTERN.test(normalizedGameId)) {
+    throw new Error('A valid game ID is required to launch a game.');
+  }
+
+  if (gameWindow && !gameWindow.isDestroyed()) {
+    if (gameWindowGameId !== normalizedGameId) {
+      gamePlayerActive = false;
+      unregisterGameShortcut();
+      gameWindowGameId = normalizedGameId;
+      await gameWindow.loadURL(createGamePlayerUrl(normalizedGameId));
+    }
+    gameWindow.show();
+    gameWindow.focus();
+    return true;
+  }
+
+  gameWindowGameId = normalizedGameId;
+  const window = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    autoHideMenuBar: true,
+    icon: path.join(rendererRoot, 'image', 'logo.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: false,
+    },
+  });
+  gameWindow = window;
+
+  window.once('ready-to-show', () => {
+    window.show();
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+    splashWindow = null;
   });
   window.on('focus', () => {
     if (gamePlayerActive && !registerGameShortcut()) {
@@ -335,17 +413,33 @@ function createMainWindow(initialMode = 'login') {
     }
   });
   window.on('blur', unregisterGameShortcut);
+  window.webContents.on('before-input-event', (event, input) => {
+    if (
+      shouldBlockDeveloperToolsShortcut(input)
+      || shouldBlockGameRestartShortcut(input, gamePlayerActive)
+    ) {
+      event.preventDefault();
+    }
+  });
   window.on('closed', () => {
-    mainWindow = null;
+    if (gameWindow !== window) return;
+    gameWindow = null;
+    gameWindowGameId = null;
     gamePlayerActive = false;
     unregisterGameShortcut();
   });
-  window.webContents.on('did-finish-load', () => {
-    if (window !== mainWindow || !pendingOpenGameId) return;
-    const gameId = pendingOpenGameId;
-    pendingOpenGameId = null;
-    openGameInMainWindow(gameId);
-  });
+  configureExternalNavigation(window);
+
+  try {
+    await window.loadURL(createGamePlayerUrl(normalizedGameId));
+  } catch (error) {
+    if (!window.isDestroyed()) window.close();
+    throw error;
+  }
+  return true;
+}
+
+function configureExternalNavigation(window) {
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('mailto:')) shell.openExternal(url);
     return { action: 'deny' };
@@ -356,7 +450,6 @@ function createMainWindow(initialMode = 'login') {
       if (url.startsWith('https://') || url.startsWith('mailto:')) shell.openExternal(url);
     }
   });
-  return window;
 }
 
 function setMainWindowMode(mode) {
@@ -385,16 +478,7 @@ function getOpenGameId(args) {
 }
 
 function createGamePlayerUrl(gameId) {
-  return `fuzz://app/game/${encodeURIComponent(gameId)}/play`;
-}
-
-function openGameInMainWindow(gameId) {
-  if (!mainWindow || !GAME_ID_PATTERN.test(String(gameId || ''))) return;
-  mainWindow.show();
-  mainWindow.focus();
-  mainWindow.loadURL(createGamePlayerUrl(gameId)).catch((error) => {
-    console.error('[desktop] Could not open game in GamePlayer:', error);
-  });
+  return `fuzz://app/game/${encodeURIComponent(gameId)}/play?standalone=1`;
 }
 
 function getGameLaunchArguments(gameId) {
@@ -495,8 +579,8 @@ async function createWindowsGameShortcut(paths) {
 function registerGameShortcut() {
   if (gameShortcutActive) return true;
   gameShortcutActive = globalShortcut.register(GAME_SHORTCUT, () => {
-    if (gamePlayerActive && mainWindow?.isFocused()) {
-      mainWindow.webContents.send('fuzz:toggle-break-menu');
+    if (gamePlayerActive && gameWindow?.isFocused()) {
+      gameWindow.webContents.send('fuzz:toggle-break-menu');
     }
   });
   return gameShortcutActive;

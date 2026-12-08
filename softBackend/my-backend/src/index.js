@@ -34,17 +34,32 @@ import {
 import { ensureFuzzIdSchema, generateUniqueFuzzId } from './utils/fuzzId.js';
 import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
 import { deleteGame } from './utils/deleteGame.js';
+import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
 
 const app = new Hono();
 
 const allowedOrigins = ['https://fuzz-tau.vercel.app', 'http://localhost:5173', 'http://localhost:3000', 'fuzz://app'];
 
-app.use('*', cors({
-  origin: (origin) => allowedOrigins.includes(origin) ? origin : undefined,
+const corsMiddleware = cors({
+  origin: async (origin, c) => {
+    if (allowedOrigins.includes(origin)) return origin;
+    const match = c.req.path.match(/^\/fuzz\/api\/games\/([^/]+)\/multiplayer(?:\/|$)/);
+    if (!origin || !match) return undefined;
+    await ensureMultiplayerBackendTable(c.env.DB);
+    const backend = await c.env.DB.prepare(
+      'SELECT allowed_origins FROM multiplayer_backends WHERE game_id = ?'
+    ).bind(match[1]).first();
+    return backend && parseAllowedOrigins(backend.allowed_origins).includes(origin) ? origin : undefined;
+  },
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
-}));
+});
+
+app.use('*', async (c, next) => {
+  if (c.req.header('Upgrade')?.toLowerCase() === 'websocket') return next();
+  return corsMiddleware(c, next);
+});
 
 // ==========================================
 // RUXSATLAR
@@ -1085,3 +1100,5 @@ export default {
     }
   },
 };
+
+export { MultiplayerRooms } from './multiplayerRooms.js';

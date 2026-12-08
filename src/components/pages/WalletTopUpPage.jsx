@@ -15,6 +15,7 @@ export default function WalletTopUpPage() {
   const [selectedMethod, setSelectedMethod] = useState(null);
   const [rate, setRate] = useState(12500);
   const [amount, setAmount] = useState('');
+  const [cardLast4, setCardLast4] = useState('');
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uzumCard, setUzumCard] = useState({ cardNumber: '', cardHolder: '', fee: 2500 });
@@ -88,14 +89,20 @@ export default function WalletTopUpPage() {
       info(t('wallet.amount'));
       return;
     }
+    if (!/^\d{4}$/.test(cardLast4)) {
+      info(t('wallet.cardLast4Required'));
+      return;
+    }
 
     try {
       await api.post('/api/payment-request', {
         amount_uzs: Number(cleanAmount),
         method,
+        card_last4: cardLast4,
       });
       success(t('wallet.requestSent') || 'Request sent!');
       setAmount('');
+      setCardLast4('');
       setSelectedMethod(null);
     } catch (err) {
       info((t('common.error')) + ': ' + (err.message || t('common.error')));
@@ -157,7 +164,7 @@ export default function WalletTopUpPage() {
           </div>
         ) : (
           <div style={{ backgroundColor: '#241411', padding: '2rem', borderRadius: '8px', border: '1px solid #48201a', maxWidth: '600px', margin: '0 auto' }}>
-            <button onClick={() => { setSelectedMethod(null); setStarsUsd('1'); setStarsAmount(10); }} style={{ background: 'none', border: 'none', color: '#b9a6a2', cursor: 'pointer', marginBottom: '1rem', padding: 0 }}>
+            <button onClick={() => { setSelectedMethod(null); setStarsUsd('1'); setStarsAmount(10); setCardLast4(''); }} style={{ background: 'none', border: 'none', color: '#b9a6a2', cursor: 'pointer', marginBottom: '1rem', padding: 0 }}>
               <i className="fa-solid fa-arrow-left"></i> {t('common.back')}
             </button>
 
@@ -218,6 +225,23 @@ export default function WalletTopUpPage() {
                     ≈ ${(Number(amount.replace(/\s/g, '')) / rate).toFixed(2)}
                   </div>
                 </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="payer-card-last4">{t('wallet.payerCardLast4')}</label>
+                  <input
+                    id="payer-card-last4"
+                    type="text"
+                    className="form-input"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={4}
+                    value={cardLast4}
+                    onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="1234"
+                    aria-required="true"
+                    aria-describedby="payer-card-last4-help"
+                  />
+                  <small id="payer-card-last4-help" style={{ color: '#b9a6a2' }}>{t('wallet.cardLast4Hint')}</small>
+                </div>
                 <button className="btn btn-primary" onClick={() => handleCardPay('card')} style={{ width: '100%', marginTop: '1rem' }}>{t('wallet.submit')}</button>
               </div>
             )}
@@ -249,6 +273,23 @@ export default function WalletTopUpPage() {
                     ≈ ${((Number(amount.replace(/\s/g, '')) + uzumCard.fee) / rate).toFixed(2)}
                     <span style={{ color: '#f0b44d', marginLeft: '0.5rem', fontSize: '0.7rem' }}>(+{uzumCard.fee.toLocaleString()} {t('wallet.commission')})</span>
                   </div>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="payer-card-last4">{t('wallet.payerCardLast4')}</label>
+                  <input
+                    id="payer-card-last4"
+                    type="text"
+                    className="form-input"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={4}
+                    value={cardLast4}
+                    onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="1234"
+                    aria-required="true"
+                    aria-describedby="payer-card-last4-help"
+                  />
+                  <small id="payer-card-last4-help" style={{ color: '#b9a6a2' }}>{t('wallet.cardLast4Hint')}</small>
                 </div>
                 <button className="btn btn-primary" onClick={() => handleCardPay('uzum_card')} style={{ width: '100%', marginTop: '1rem' }}>{t('wallet.submit')}</button>
               </div>

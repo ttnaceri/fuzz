@@ -22,6 +22,7 @@ import AdminRoles from './AdminRoles.jsx';
 import AdminPermissions from './AdminPermissions.jsx';
 import AdminNewGame from './AdminNewGame.jsx';
 import AdminBundles from './AdminBundles.jsx';
+import AdminMultiplayerBackends from './AdminMultiplayerBackends.jsx';
 
 export const adminRoute = {
   path: '/admin',
@@ -47,6 +48,7 @@ export const adminRoute = {
     { path: 'api', element: <AdminApi /> },
     { path: 'webhooks', element: <AdminWebhooks /> },
     { path: 'backend', element: <AdminBackend /> },
+    { path: 'multiplayer', element: <AdminMultiplayerBackends /> },
     { path: 'user-logs', element: <AdminUserLogs /> },
     { path: 'roles', element: <AdminRoles /> },
     { path: 'permissions', element: <AdminPermissions /> },

@@ -277,6 +277,7 @@ export default function GamePlayerPage() {
   const iframeRef = useRef(null);
   const gameContainerRef = useRef(null);
   const fullscreenContainerRef = useRef(null);
+  const playedSecondsRef = useRef(0);
 
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
@@ -357,23 +358,27 @@ export default function GamePlayerPage() {
 
   useEffect(() => {
     if (!gameUrl || isBreakMenuOpen) return;
-    const interval = setInterval(() => setSecondsPlayed(prev => prev + 1), 1000);
+    const interval = setInterval(() => {
+      playedSecondsRef.current += 1;
+      setSecondsPlayed(playedSecondsRef.current);
+    }, 1000);
     return () => clearInterval(interval);
   }, [gameUrl, isBreakMenuOpen]);
 
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (secondsPlayed > 5) {
-        const data = new Blob([JSON.stringify({ gameId: id, seconds: secondsPlayed })], { type: 'application/json' });
-        navigator.sendBeacon(`${config.apiBaseUrl}/api/games/track-time`, data);
-      }
+    let reported = false;
+    const reportPlayTime = () => {
+      if (reported || playedSecondsRef.current <= 5) return;
+      reported = true;
+      const data = new Blob([JSON.stringify({ gameId: id, seconds: playedSecondsRef.current })], { type: 'application/json' });
+      navigator.sendBeacon(`${config.apiBaseUrl}/api/games/track-time`, data);
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('beforeunload', reportPlayTime);
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      handleBeforeUnload();
+      window.removeEventListener('beforeunload', reportPlayTime);
+      reportPlayTime();
     };
-  }, [secondsPlayed, id]);
+  }, [id]);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -390,10 +395,6 @@ export default function GamePlayerPage() {
   };
 
   const handleReturn = () => {
-    if (secondsPlayed > 5) {
-      const data = new Blob([JSON.stringify({ gameId: id, seconds: secondsPlayed })], { type: 'application/json' });
-      navigator.sendBeacon(`${config.apiBaseUrl}/api/games/track-time`, data);
-    }
     if (document.fullscreenElement) document.exitFullscreen();
     navigate('/library');
   };

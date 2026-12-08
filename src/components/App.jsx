@@ -210,7 +210,7 @@ export default function App() {
                 >
                   <video
                     ref={visionVideoRef}
-                    src="/image/fuzzVision.mp4"
+                    src="image/fuzzVision.mp4"
                     aria-label="Fuzz Vision intro"
                     autoPlay={false}
                     controls={false}

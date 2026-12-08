@@ -1,18 +1,38 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
+import { playNotificationSound } from './useSound.js';
 
 let idCounter = 0;
+let toasts = [];
+const listeners = new Set();
+
+function emitToasts() {
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getToastsSnapshot() {
+  return toasts;
+}
 
 export function useToast() {
-  const [toasts, setToasts] = useState([]);
+  const currentToasts = useSyncExternalStore(subscribe, getToastsSnapshot, getToastsSnapshot);
 
   const dismiss = useCallback((id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    toasts = toasts.filter((toast) => toast.id !== id);
+    emitToasts();
   }, []);
 
   const push = useCallback(
     (message, type = 'info', timeout = 4000) => {
       const id = ++idCounter;
-      setToasts((prev) => [...prev, { id, message, type }]);
+      toasts = [...toasts, { id, message, type }];
+      emitToasts();
+      playNotificationSound();
+
       if (timeout > 0) {
         setTimeout(() => dismiss(id), timeout);
       }
@@ -21,12 +41,20 @@ export function useToast() {
     [dismiss]
   );
 
-  const success = useCallback((m, t) => push(m, 'success', t), [push]);
-  const error = useCallback((m, t) => push(m, 'error', t), [push]);
-  const info = useCallback((m, t) => push(m, 'info', t), [push]);
-  const warning = useCallback((m, t) => push(m, 'warning', t), [push]);
+  const success = useCallback((message, timeout) => push(message, 'success', timeout), [push]);
+  const error = useCallback((message, timeout) => push(message, 'error', timeout), [push]);
+  const info = useCallback((message, timeout) => push(message, 'info', timeout), [push]);
+  const warning = useCallback((message, timeout) => push(message, 'warning', timeout), [push]);
 
-  return { toasts, push, success, error, info, warning, dismiss };
+  return {
+    toasts: currentToasts,
+    push,
+    success,
+    error,
+    info,
+    warning,
+    dismiss,
+  };
 }
 
 export default useToast;

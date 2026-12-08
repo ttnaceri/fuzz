@@ -7,6 +7,7 @@ import { LanguageProvider } from './context/LanguageContext.jsx';
 import { router } from './router.jsx';
 import { ToastHost } from './common/Toast.jsx';
 import useToast from './hooks/useToast.js';
+import { useSound } from './hooks/useSound.js';
 import OfflineBanner from './common/OfflineBanner.jsx';
 import { isMobileDevice } from './utils/device.js';
 
@@ -34,6 +35,7 @@ class ErrorBoundary extends Component {
 
 function GlobalToastHost() {
   const { toasts, dismiss } = useToast();
+  useSound();
   return <ToastHost toasts={toasts} dismiss={dismiss} />;
 }
 

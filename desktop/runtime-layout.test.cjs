@@ -3,7 +3,10 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { shouldBlockGameRestartShortcut } = require('./game-shortcuts.cjs');
+const {
+  shouldBlockDeveloperToolsShortcut,
+  shouldBlockGameRestartShortcut,
+} = require('./game-shortcuts.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
 const {
@@ -45,6 +48,20 @@ test('blocks Shift+F1 only while the game player is active', () => {
     shift: true,
     control: true,
   }, true), false);
+});
+
+test('blocks DevTools shortcuts in the desktop app', () => {
+  for (const input of [
+    { type: 'keyDown', key: 'F12' },
+    { type: 'keyDown', key: 'i', control: true, shift: true },
+    { type: 'keyDown', key: 'j', control: true, shift: true },
+    { type: 'keyDown', key: 'c', meta: true, alt: true },
+  ]) {
+    assert.equal(shouldBlockDeveloperToolsShortcut(input), true);
+  }
+
+  assert.equal(shouldBlockDeveloperToolsShortcut({ type: 'keyUp', key: 'F12' }), false);
+  assert.equal(shouldBlockDeveloperToolsShortcut({ type: 'keyDown', key: 'i', control: true }), false);
 });
 
 test('loads autoUpdater from CommonJS and ESM namespace export shapes', () => {
@@ -153,6 +170,27 @@ test('reports whether a game shortcut is installed', async () => {
     await fs.writeFile(path.join(gameDirectory, 'game-123.lnk'), '');
     assert.equal(await isGameInstalled(root, 'game-123'), true);
     await assert.rejects(isGameInstalled(root, '../unsafe'), /valid game ID/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('finds existing installations by title after a game ID migration', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-migrated-game-id-'));
+  const oldGameId = 'legacy-game-123';
+  const gameDirectory = path.join(root, 'games', 'installed', oldGameId);
+  const manifestDirectory = path.join(root, 'games', 'manifests');
+  try {
+    await fs.mkdir(gameDirectory, { recursive: true });
+    await fs.mkdir(manifestDirectory, { recursive: true });
+    await fs.writeFile(path.join(gameDirectory, `${oldGameId}.lnk`), '');
+    await fs.writeFile(path.join(manifestDirectory, `${oldGameId}.json`), JSON.stringify({
+      id: oldGameId,
+      title: 'Example Game',
+    }));
+
+    assert.equal(await isGameInstalled(root, '123456789', 'Example Game'), true);
+    assert.equal(await isGameInstalled(root, '987654321', 'Other Game'), false);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

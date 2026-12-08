@@ -15,6 +15,12 @@ export function isNotificationSoundEnabled() {
   return getPreferences().notificationSound !== false;
 }
 
+export function getNotificationVolume() {
+  const savedVolume = getPreferences().notificationVolume;
+  if (savedVolume == null || !Number.isFinite(Number(savedVolume))) return 50;
+  return Math.min(100, Math.max(0, Number(savedVolume)));
+}
+
 export function applyReducedMotionPreference(enabled = getPreferences().reduceMotion === true) {
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.reduceMotion = enabled ? 'true' : 'false';

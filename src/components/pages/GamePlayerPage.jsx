@@ -4,6 +4,7 @@ import { api } from '../services/api.js';
 import { config } from '../config/config.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
+import { playNotificationSound } from '../hooks/useSound.js';
 
 // ==========================================
 // BREAK MENU KOMPONENTI
@@ -260,6 +261,7 @@ export default function GamePlayerPage() {
 
   const [gameUrl, setGameUrl] = useState('');
   const [gameTitle, setGameTitle] = useState('');
+  const [showOverlayNotice, setShowOverlayNotice] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [shortcutError, setShortcutError] = useState('');
@@ -279,6 +281,28 @@ export default function GamePlayerPage() {
   const gameContainerRef = useRef(null);
   const fullscreenContainerRef = useRef(null);
   const playedSecondsRef = useRef(0);
+  const overlayNoticeShownRef = useRef(null);
+  const overlayNoticeTimeoutRef = useRef(null);
+
+  useEffect(() => () => {
+    if (overlayNoticeTimeoutRef.current) {
+      clearTimeout(overlayNoticeTimeoutRef.current);
+    }
+  }, []);
+
+  const handleGameLoaded = () => {
+    if (overlayNoticeShownRef.current === id) return;
+    overlayNoticeShownRef.current = id;
+    if (overlayNoticeTimeoutRef.current) {
+      clearTimeout(overlayNoticeTimeoutRef.current);
+    }
+    setShowOverlayNotice(true);
+    playNotificationSound({ allowBeforeInteraction: true });
+    overlayNoticeTimeoutRef.current = setTimeout(() => {
+      setShowOverlayNotice(false);
+      overlayNoticeTimeoutRef.current = null;
+    }, 5000);
+  };
 
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
@@ -287,13 +311,11 @@ export default function GamePlayerPage() {
     let active = true;
     setLoading(true);
     Promise.resolve()
-      .then(() => window.fuzzDesktop.isGameInstalled(id))
-      .then((installed) => {
-        if (!installed) throw new Error(t('library.notInstalled'));
-        return api.get(`/api/games/${id}/play`);
-      })
-      .then(({ game_url: url, title }) => {
+      .then(() => api.get(`/api/games/${id}/play`))
+      .then(async ({ game_url: url, title }) => {
         if (!url) throw new Error(t('common.error'));
+        const installed = await window.fuzzDesktop.isGameInstalled(id, title);
+        if (!installed) throw new Error(t('library.notInstalled'));
         if (active) {
           setGameTitle(title || id);
           setGameUrl(url);
@@ -456,6 +478,41 @@ export default function GamePlayerPage() {
           {shortcutError}
         </p>
       )}
+      {showOverlayNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'absolute',
+            top: '5rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 30,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.85rem',
+            width: 'min(440px, calc(100vw - 2rem))',
+            boxSizing: 'border-box',
+            padding: '0.9rem 1.1rem',
+            color: '#f5eeee',
+            background: 'rgba(24, 15, 12, 0.94)',
+            border: '1px solid #6a3428',
+            borderRadius: '10px',
+            boxShadow: '0 12px 36px rgba(0, 0, 0, 0.55)',
+          }}
+        >
+          <img
+            src="/image/logo.png"
+            alt="Fuzz"
+            style={{ width: 42, height: 42, objectFit: 'contain', flex: '0 0 auto' }}
+          />
+          <span style={{ fontSize: '0.95rem', lineHeight: 1.45 }}>
+            Access Fuzz Overlay while playing.
+            <br />
+            Press <strong style={{ color: '#f0b44d' }}>Shift + Tab</strong>.
+          </span>
+        </div>
+      )}
 
       {/* O'yin maydoni */}
       <div ref={gameContainerRef} style={{ flex: 1, width: '100%', height: '100%', position: 'relative' }}>
@@ -463,6 +520,7 @@ export default function GamePlayerPage() {
           ref={iframeRef}
           src={gameUrl}
           title="Fuzz Game"
+          onLoad={handleGameLoaded}
           style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
           allowFullScreen
         />

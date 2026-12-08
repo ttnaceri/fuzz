@@ -1,3 +1,5 @@
+import { resolveGameId } from './gameIds.js';
+
 export const GIFT_CARD_AMOUNTS = [5, 10, 20, 30, 50, 70, 80, 100];
 
 export class GiftTransferError extends Error {
@@ -31,12 +33,13 @@ export async function transferGame(db, senderId, recipientInput, gameSelector) {
   if (!selector) throw new GiftTransferError('Sovg‘a qilinadigan o‘yinni tanlang');
 
   const recipient = await findRecipient(db, senderId, recipientInput);
+  const gameId = await resolveGameId(db, selector);
   let game = await db.prepare(`
     SELECT games.id, games.title
     FROM user_library
     JOIN games ON games.id = user_library.game_id
     WHERE user_library.user_id = ? AND games.id = ?
-  `).bind(senderId, selector).first();
+  `).bind(senderId, gameId).first();
 
   if (!game) {
     const matches = await db.prepare(`

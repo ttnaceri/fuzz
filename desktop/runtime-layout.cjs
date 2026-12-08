@@ -115,14 +115,41 @@ async function resolveInstalledGameShortcut(root, gameId) {
   return path.join(gameDirectory, shortcuts[0].name);
 }
 
-async function isGameInstalled(root, gameId) {
+async function isGameInstalled(root, gameId, title) {
   try {
     await resolveInstalledGameShortcut(root, gameId);
     return true;
   } catch (error) {
-    if (error.code === 'GAME_NOT_INSTALLED' || error.code === 'ENOENT') return false;
+    if (error.code !== 'GAME_NOT_INSTALLED' && error.code !== 'ENOENT') throw error;
+  }
+
+  const normalizedTitle = String(title || '').trim().toLocaleLowerCase();
+  if (!normalizedTitle) return false;
+
+  const installedRoot = path.join(root, 'games', 'installed');
+  const manifestRoot = path.join(root, 'games', 'manifests');
+  let directories;
+  try {
+    directories = await fs.readdir(installedRoot, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
     throw error;
   }
+
+  for (const directory of directories) {
+    if (!directory.isDirectory() || !GAME_ID_PATTERN.test(directory.name)) continue;
+    try {
+      const manifest = JSON.parse(await fs.readFile(path.join(manifestRoot, `${directory.name}.json`), 'utf8'));
+      if (String(manifest.title || '').trim().toLocaleLowerCase() !== normalizedTitle) continue;
+      await resolveInstalledGameShortcut(root, directory.name);
+      return true;
+    } catch (error) {
+      if (error.code === 'GAME_NOT_INSTALLED' || error.code === 'ENOENT') continue;
+      if (error instanceof SyntaxError) continue;
+      throw error;
+    }
+  }
+  return false;
 }
 
 function resolveGameShortcutPaths(root, gameId, title, rawUrl) {

@@ -157,6 +157,7 @@ export default function AdminAllGames() {
           <tr style={{ backgroundColor: '#19100e', color: '#b9a6a2', textAlign: 'left' }}>
             <th style={{ padding: '1rem' }}>Rasm</th>
             <th style={{ padding: '1rem' }}>Nomi</th>
+            <th style={{ padding: '1rem' }}>Game ID</th>
             <th style={{ padding: '1rem' }}>Narxi</th>
             <th style={{ padding: '1rem' }}>Chegirma</th>
             <th style={{ padding: '1rem' }}>Bundle</th>
@@ -174,6 +175,7 @@ export default function AdminAllGames() {
               <tr key={g.id} style={{ borderBottom: '1px solid #48201a', color: '#f5eeee' }} onContextMenu={(e) => handleContextMenu(e, g)}>
                 <td style={{ padding: '1rem' }}>{g.image ? <img src={g.image} style={{ width: 50, height: 30, objectFit: 'cover', borderRadius: 4 }} alt="" /> : 'Yo\'q'}</td>
                 <td style={{ padding: '1rem', fontWeight: 'bold' }}>{g.title}</td>
+                <td style={{ padding: '1rem', fontVariantNumeric: 'tabular-nums' }}>{g.id}</td>
                 <td style={{ padding: '1rem', color: '#43b581' }}>${g.price}</td>
                 <td style={{ padding: '1rem', color: '#f0b44d' }}>{g.discount > 0 ? `${g.discount}%` : '—'}</td>
 

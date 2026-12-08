@@ -20,6 +20,7 @@ globalThis.document = { documentElement: { dataset: {} } };
 const {
   applyReducedMotionPreference,
   getPreferences,
+  getNotificationVolume,
   isNotificationSoundEnabled,
   updatePreferences,
 } = await import('./preferences.js');
@@ -33,6 +34,12 @@ test('preferences have working defaults and persist changes without replacing ot
 
   assert.deepEqual(getPreferences(), { notificationSound: false, reduceMotion: true });
   assert.equal(isNotificationSoundEnabled(), false);
+  assert.equal(getNotificationVolume(), 50);
+
+  updatePreferences({ notificationVolume: 73 });
+  assert.equal(getNotificationVolume(), 73);
+  updatePreferences({ notificationVolume: 150 });
+  assert.equal(getNotificationVolume(), 100);
 });
 
 test('reduced-motion preference updates the document and is restored from storage', () => {

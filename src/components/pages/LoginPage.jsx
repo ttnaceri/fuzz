@@ -89,7 +89,8 @@ export default function LoginPage() {
   });
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState(null);
-  const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth <= 1024);
+  const isDesktopApp = Boolean(window.fuzzDesktop);
+  const [isMobile, setIsMobile] = useState(!isDesktopApp && typeof window !== 'undefined' && window.innerWidth <= 1024);
   const isPhone = isMobileDevice();
 
   const [qrToken, setQrToken] = useState('');
@@ -102,7 +103,7 @@ export default function LoginPage() {
   const navigatedRef = useRef(false);
 
   useEffect(() => {
-    const checkMobile = () => setIsMobile(window.innerWidth <= 1024);
+    const checkMobile = () => setIsMobile(!window.fuzzDesktop && window.innerWidth <= 1024);
     checkMobile();
     window.addEventListener('resize', checkMobile);
     return () => window.removeEventListener('resize', checkMobile);
@@ -286,17 +287,17 @@ export default function LoginPage() {
       : apiError?.message;
 
   const styles = {
-    wrapper: { minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 15% 15%, rgba(138,18,0,0.2), transparent 34%), #100b0a', padding: 'clamp(1rem, 4vw, 3rem)' },
-    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: '18px', width: '100%', maxWidth: '1080px', boxShadow: '0 24px 80px rgba(0,0,0,0.55)', position: 'relative', overflow: 'hidden' },
-    body: { display: 'flex', flexDirection: isMobile ? 'column' : 'row', padding: 'clamp(1.25rem, 4vw, 3.25rem)', gap: 'clamp(1.5rem, 4vw, 3.5rem)' },
-    formSide: { flex: '1 1 480px', display: 'flex', flexDirection: 'column', minWidth: 0 },
-    qrSide: { flex: '0 1 380px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : 'clamp(1.5rem, 4vw, 3rem)', paddingTop: isMobile ? '2rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
-    title: { color: '#f0b44d', fontSize: '1.2rem', textTransform: 'uppercase', letterSpacing: '0.12em', margin: '0 0 1.5rem', fontWeight: '800' },
-    input: { width: '100%', padding: '1rem 1.1rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '8px', color: '#f5eeee', outline: 'none', fontSize: '1.08rem', boxSizing: 'border-box' },
+    wrapper: { minHeight: isDesktopApp ? '0' : 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 15% 15%, rgba(138,18,0,0.2), transparent 34%), #100b0a', padding: isDesktopApp ? '0.75rem' : 'clamp(1rem, 4vw, 3rem)' },
+    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: isDesktopApp ? '12px' : '18px', width: '100%', maxWidth: isDesktopApp ? '760px' : '1080px', boxShadow: '0 24px 80px rgba(0,0,0,0.55)', position: 'relative', overflow: 'hidden' },
+    body: { display: 'flex', flexDirection: isDesktopApp ? 'row' : isMobile ? 'column' : 'row', padding: isDesktopApp ? '1.5rem' : 'clamp(1.25rem, 4vw, 3.25rem)', gap: isDesktopApp ? '1.5rem' : 'clamp(1.5rem, 4vw, 3.5rem)' },
+    formSide: { flex: isDesktopApp ? '1 1 0' : '1 1 480px', display: 'flex', flexDirection: 'column', minWidth: 0 },
+    qrSide: { flex: isDesktopApp ? '0 0 190px' : '0 1 380px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : isDesktopApp ? '1.25rem' : 'clamp(1.5rem, 4vw, 3rem)', paddingTop: isMobile ? '2rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
+    title: { color: '#f0b44d', fontSize: isDesktopApp ? '1rem' : '1.2rem', textTransform: 'uppercase', letterSpacing: '0.12em', margin: isDesktopApp ? '0 0 0.9rem' : '0 0 1.5rem', fontWeight: '800' },
+    input: { width: '100%', padding: isDesktopApp ? '0.75rem 0.85rem' : '1rem 1.1rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '8px', color: '#f5eeee', outline: 'none', fontSize: isDesktopApp ? '0.95rem' : '1.08rem', boxSizing: 'border-box' },
     errorBox: { backgroundColor: 'rgba(237, 85, 85, 0.1)', border: '1px solid #ed5555', padding: '0.9rem 1rem', borderRadius: '8px', color: '#ed5555', marginBottom: '1rem', fontSize: '0.95rem' },
     btnPrimary: { width: '100%', padding: '1rem', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '700', fontSize: '1.05rem', cursor: 'pointer', background: 'linear-gradient(90deg, #9e1b06 0%, #560a02 100%)' },
-    footer: { backgroundColor: '#160d0b', padding: '1.25rem clamp(1.25rem, 4vw, 3.25rem)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', borderTop: '1px solid #48201a', fontSize: '1rem', color: '#b9a6a2' },
-    qrBox: { backgroundColor: '#fff', padding: '1rem', borderRadius: '14px', margin: '1rem 0', position: 'relative', width: 276, height: 276, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', boxShadow: '0 12px 35px rgba(0,0,0,0.28)' },
+    footer: { backgroundColor: '#160d0b', padding: isDesktopApp ? '0.85rem 1.5rem' : '1.25rem clamp(1.25rem, 4vw, 3.25rem)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', borderTop: '1px solid #48201a', fontSize: isDesktopApp ? '0.85rem' : '1rem', color: '#b9a6a2' },
+    qrBox: { backgroundColor: '#fff', padding: isDesktopApp ? '0.5rem' : '1rem', borderRadius: '14px', margin: isDesktopApp ? '0.5rem 0' : '1rem 0', position: 'relative', width: isDesktopApp ? 180 : 276, height: isDesktopApp ? 180 : 276, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', boxShadow: '0 12px 35px rgba(0,0,0,0.28)' },
   };
 
   return (
@@ -377,7 +378,7 @@ export default function LoginPage() {
               <QRBoundary>
                 <div style={styles.qrBox}>
                   {qrStatus === 'pending' && qrUrl && !showSuccessOverlay && (
-                    <QRCodeSVG value={qrUrl} size={240} />
+                    <QRCodeSVG value={qrUrl} size={isDesktopApp ? 160 : 240} />
                   )}
                   {qrStatus === 'initializing' && !showSuccessOverlay && (
                     <div style={{ width: 240, height: 240, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#241411' }}>

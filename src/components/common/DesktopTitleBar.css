@@ -1,0 +1,64 @@
+.desktop-titlebar {
+  display: none;
+}
+
+.app-shell--desktop .desktop-titlebar {
+  display: flex;
+  flex: 0 0 36px;
+  align-items: stretch;
+  justify-content: space-between;
+  height: 36px;
+  color: #f5eeee;
+  background: #17110f;
+  border-bottom: 1px solid #38221d;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+.desktop-titlebar__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.8rem;
+  color: #f5eeee;
+  font-size: 0.82rem;
+  font-weight: 600;
+  -webkit-app-region: drag;
+}
+
+.desktop-titlebar__brand img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.desktop-titlebar__controls {
+  display: flex;
+  -webkit-app-region: no-drag;
+}
+
+.desktop-titlebar__button {
+  display: grid;
+  width: 46px;
+  height: 35px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  color: #d7cecb;
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.desktop-titlebar__button:hover {
+  color: #fff;
+  background: #39221c;
+}
+
+.desktop-titlebar__button--close:hover {
+  background: #b42318;
+}
+
+.desktop-titlebar__button i {
+  font-size: 0.8rem;
+}

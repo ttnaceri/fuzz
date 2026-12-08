@@ -6,7 +6,8 @@ import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
 import { authService } from '../services/authService.js';
 import Sidebar from '../common/Sidebar.jsx';
-import { applyReducedMotionPreference, getPreferences, updatePreferences } from '../utils/preferences.js';
+import { applyReducedMotionPreference, getNotificationVolume, getPreferences, updatePreferences } from '../utils/preferences.js';
+import { storage } from '../utils/storage.js';
 import { stopNotificationSound } from '../hooks/useSound.js';
 
 export default function SettingsPage() {
@@ -19,6 +20,7 @@ export default function SettingsPage() {
   const [notificationSound, setNotificationSound] = useState(
     () => getPreferences().notificationSound !== false,
   );
+  const [notificationVolume, setNotificationVolume] = useState(getNotificationVolume);
   const [reduceMotion, setReduceMotion] = useState(
     () => getPreferences().reduceMotion === true,
   );
@@ -43,6 +45,45 @@ export default function SettingsPage() {
     setReduceMotion(enabled);
     updatePreferences({ reduceMotion: enabled });
     applyReducedMotionPreference(enabled);
+  };
+
+  const handleNotificationVolumeChange = (event) => {
+    const volume = Number(event.target.value);
+    setNotificationVolume(volume);
+    updatePreferences({ notificationVolume: volume });
+  };
+
+  const handleExportData = () => {
+    try {
+      const exportData = {
+        exportedAt: new Date().toISOString(),
+        account: user ? {
+          id: user.id,
+          fuzzId: user.fuzz_id,
+          username: user.username,
+          email: user.email,
+          role: user.role,
+          telegramId: user.telegram_id,
+          balance: user.balance,
+        } : null,
+        preferences: getPreferences(),
+        cart: storage.getCart(),
+      };
+      const objectUrl = URL.createObjectURL(new Blob(
+        [JSON.stringify(exportData, null, 2)],
+        { type: 'application/json' },
+      ));
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `fuzz-data-${Date.now()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      success(t('settings.dataExportSuccess'));
+    } catch (exportError) {
+      toastError(exportError.message || t('common.error'));
+    }
   };
 
   const handleRequestTelegram = async (e) => {
@@ -143,6 +184,23 @@ export default function SettingsPage() {
               <span style={{ display: 'block', color: '#b9a6a2', fontSize: '0.9rem' }}>{t('settings.notificationSoundDescription')}</span>
             </span>
           </label>
+          <label style={{ display: 'block', margin: '0 0 1rem 1.85rem', opacity: notificationSound ? 1 : 0.55 }}>
+            <span style={{ display: 'flex', justifyContent: 'space-between', color: '#b9a6a2', fontSize: '0.9rem' }}>
+              <span>{t('settings.notificationVolume')}</span>
+              <span>{notificationVolume}%</span>
+            </span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={notificationVolume}
+              disabled={!notificationSound}
+              onChange={handleNotificationVolumeChange}
+              aria-label={t('settings.notificationVolume')}
+              style={{ width: '100%', accentColor: '#8a1200' }}
+            />
+          </label>
           <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', cursor: 'pointer' }}>
             <input
               type="checkbox"
@@ -155,6 +213,17 @@ export default function SettingsPage() {
               <span style={{ display: 'block', color: '#b9a6a2', fontSize: '0.9rem' }}>{t('settings.reduceMotionDescription')}</span>
             </span>
           </label>
+        </div>
+
+        <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+          <h3 style={{ color: '#f5eeee', marginBottom: '0.5rem' }}>{t('settings.dataPrivacy')}</h3>
+          <p style={{ color: '#b9a6a2', fontSize: '0.9rem', marginBottom: '1rem' }}>
+            {t('settings.dataExportDescription')}
+          </p>
+          <button type="button" className="btn btn-secondary" onClick={handleExportData}>
+            <i className="fa-solid fa-file-arrow-down" aria-hidden="true" />
+            {t('settings.exportData')}
+          </button>
         </div>
 
         {/* Telegram ID */}

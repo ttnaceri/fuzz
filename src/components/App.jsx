@@ -10,6 +10,7 @@ import useToast from './hooks/useToast.js';
 import { useSound } from './hooks/useSound.js';
 import OfflineBanner from './common/OfflineBanner.jsx';
 import { isMobileDevice } from './utils/device.js';
+import DesktopTitleBar from './common/DesktopTitleBar.jsx';
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -49,6 +50,7 @@ export default function App() {
           <AuthProvider>
             <CartProvider>
               <div className={`app-shell ${deviceClass}`}>
+                <DesktopTitleBar />
                 <RouterProvider router={router} />
                 <GlobalToastHost />
                 <OfflineBanner />

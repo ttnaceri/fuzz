@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { authorizeApiKey } from './utils/apiKeys.js';
 import { ensurePromoCodeTables, normalizePromoCode } from './utils/promoCodes.js';
+import { resolveGameId } from './utils/gameIds.js';
 
 const integrationApp = new Hono();
 
@@ -43,13 +44,14 @@ integrationApp.get('/games/:id', async (c) => {
   if (denied) return denied;
 
   try {
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
     const game = await c.env.DB.prepare(`
       SELECT g.id, g.title, g.price, g.genre, g.image, g.company_id,
         c.name AS company_name, g.discount, g.release_date, g.created_at
       FROM games g
       LEFT JOIN companies c ON c.id = g.company_id
       WHERE g.id = ? AND g.available = 1
-    `).bind(c.req.param('id')).first();
+    `).bind(gameId).first();
     if (!game) return c.json({ error: 'O‘yin topilmadi' }, 404);
     return c.json({ data: game });
   } catch (error) {

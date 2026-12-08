@@ -11,6 +11,13 @@ export default function MainLayout() {
   const [contextMenu, setContextMenu] = useState(null);
 
   useEffect(() => {
+    if (!window.fuzzDesktop) return;
+    window.fuzzDesktop.setWindowMode('main').catch((error) => {
+      console.error('[desktop] Could not change window mode:', error);
+    });
+  }, []);
+
+  useEffect(() => {
     const handleContextMenu = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       e.preventDefault(); 

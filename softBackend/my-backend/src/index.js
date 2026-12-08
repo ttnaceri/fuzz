@@ -32,6 +32,8 @@ import {
   normalizeActivationCode,
 } from './utils/firstPasswordSetup.js';
 import { ensureFuzzIdSchema, generateUniqueFuzzId } from './utils/fuzzId.js';
+import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
+import { deleteGame } from './utils/deleteGame.js';
 
 const app = new Hono();
 
@@ -57,6 +59,27 @@ app.use('/fuzz/api/init-db', async (c, next) => {
     hasAdmin = !!(await c.env.DB.prepare("SELECT id FROM users WHERE role IN ('admin','super_admin') LIMIT 1").first());
   } catch { /* users jadvali hali yo'q */ }
   if (hasAdmin) return requireAdmin(c, next);
+  await next();
+});
+
+app.use('/fuzz/api/*', async (c, next) => {
+  const gameIdRoutes = [
+    /^\/fuzz\/api\/games(?:\/|$)/,
+    /^\/fuzz\/api\/(?:bundles|promocodes)(?:\/|$)/,
+    /^\/fuzz\/api\/users\/[^/]+\/(?:library|owns|wishlist)(?:\/|$)/,
+    /^\/fuzz\/api\/(?:wishlist|store)(?:\/|$)/,
+    /^\/fuzz\/api\/gifts\/game$/,
+    /^\/fuzz\/api\/admin\/(?:all-games|games|bundles|promocodes)(?:\/|$)/,
+    /^\/fuzz\/api\/console\/command$/,
+  ];
+  if (gameIdRoutes.some((route) => route.test(c.req.path))) {
+    try {
+      await ensureNumericGameIds(c.env.DB);
+    } catch (error) {
+      console.error('[game-id-migration] Failed to migrate game IDs:', error);
+      return c.json({ error: 'O‘yin IDlarini yangilashda xatolik' }, 500);
+    }
+  }
   await next();
 });
 
@@ -358,6 +381,7 @@ app.get('/fuzz/api/init-db', async (c) => {
     await ensureQrTable(c.env.DB);
     await ensureRegisterTable(c.env.DB);
     await ensureResetTable(c.env.DB);
+    await ensureNumericGameIds(c.env.DB);
 
     return c.json({ message: "Barcha jadvallar yaratildi!" });
   } catch (err) {
@@ -618,7 +642,8 @@ app.post('/fuzz/api/admin/console', async (c) => {
           ]);
           response = `Foydalanuvchi ${target} va unga tegishli barcha ma'lumotlar o'chirildi.`;
         } else {
-          await c.env.DB.prepare('DELETE FROM games WHERE id = ?').bind(target).run();
+          const deleted = await deleteGame(c.env.DB, target);
+          if (!deleted) return c.json({ error: 'O\'yin topilmadi' }, 404);
           response = `O'yin ${target} o'chirildi.`;
         }
       }
@@ -632,7 +657,10 @@ app.post('/fuzz/api/admin/console', async (c) => {
       } else {
         const user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(targetUser).first();
         if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
-        await c.env.DB.prepare('INSERT INTO user_library (id, user_id, game_id) VALUES (?, ?, ?)').bind(crypto.randomUUID(), user.id, typeOrId).run();
+        const gameId = await resolveGameId(c.env.DB, typeOrId);
+        const game = await c.env.DB.prepare('SELECT id FROM games WHERE id = ?').bind(gameId).first();
+        if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
+        await c.env.DB.prepare('INSERT INTO user_library (id, user_id, game_id) VALUES (?, ?, ?)').bind(crypto.randomUUID(), user.id, game.id).run();
         response = `${targetUser} ga o'yin qo'shildi.`;
       }
     } else if (action === 'take') {
@@ -646,7 +674,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
         response = `${targetUser} dan o'yin olib tashlandi.`;
       }
     } else if (action === 'discount') {
-      const gameId = parts[1];
+      const gameId = await resolveGameId(c.env.DB, parts[1]);
       const percent = parseInt(parts[2]);
       if (!Number.isInteger(percent) || percent < 10 || percent > 95) return c.json({ error: 'Chegirma 10% dan 95% gacha bo\'lishi kerak!' }, 400);
       const game = await c.env.DB.prepare('SELECT id, title, discount FROM games WHERE id = ?').bind(gameId).first();

@@ -61,7 +61,7 @@ export default function LibraryPage() {
         setGames(libraryGames);
         if (isDesktopApp) {
           Promise.all(libraryGames.map(async (game) => (
-            [String(game.id), await window.fuzzDesktop.isGameInstalled(game.id)]
+            [String(game.id), await window.fuzzDesktop.isGameInstalled(game.id, game.title)]
           )))
             .then((statuses) => {
               if (active) setInstalledIds(new Set(statuses.filter(([, installed]) => installed).map(([id]) => id)));

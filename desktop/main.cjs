@@ -21,7 +21,10 @@ const {
 } = require('./runtime-layout.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
-const { shouldBlockGameRestartShortcut } = require('./game-shortcuts.cjs');
+const {
+  shouldBlockDeveloperToolsShortcut,
+  shouldBlockGameRestartShortcut,
+} = require('./game-shortcuts.cjs');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'fuzz', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -43,6 +46,7 @@ let splashWindow;
 let gameShortcutActive = false;
 let gamePlayerActive = false;
 let pendingOpenGameId = null;
+let mainWindowMode = 'login';
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
 app.setPath('userData', path.join(runtimeRoot, 'config', 'electron'));
@@ -94,21 +98,51 @@ async function startApplication() {
     if (updateInstalled) return;
   }
 
-  mainWindow = createMainWindow();
   const gameId = pendingOpenGameId || getOpenGameId(process.argv);
   pendingOpenGameId = null;
-  await mainWindow.loadURL(gameId ? createGamePlayerUrl(gameId) : 'fuzz://app/');
+  mainWindow = createMainWindow(gameId ? 'main' : 'login');
+  await mainWindow.loadURL(gameId ? createGamePlayerUrl(gameId) : 'fuzz://app/login');
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('fuzz:window-control', (event, action) => {
+    assertTrustedFrame(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+
+    if (action === 'minimize') {
+      mainWindow.minimize();
+      return true;
+    }
+    if (action === 'toggle-maximize') {
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      else mainWindow.maximize();
+      return true;
+    }
+    if (action === 'close') {
+      mainWindow.close();
+      return true;
+    }
+    throw new Error('Invalid desktop window action.');
+  });
+
+  ipcMain.handle('fuzz:is-window-maximized', (event) => {
+    assertTrustedFrame(event);
+    return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized());
+  });
+
+  ipcMain.handle('fuzz:set-window-mode', (event, mode) => {
+    assertTrustedFrame(event);
+    return setMainWindowMode(mode);
+  });
+
   ipcMain.handle('fuzz:ensure-account-data', async (event, user) => {
     assertTrustedFrame(event);
     return ensureAccountData(runtimeRoot, user);
   });
 
-  ipcMain.handle('fuzz:is-game-installed', async (event, gameId) => {
+  ipcMain.handle('fuzz:is-game-installed', async (event, gameId, title) => {
     assertTrustedFrame(event);
-    return isGameInstalled(runtimeRoot, gameId);
+    return isGameInstalled(runtimeRoot, gameId, title);
   });
 
   ipcMain.handle('fuzz:install-game', async (event, game) => {
@@ -198,6 +232,7 @@ function createStartupSplash() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: false,
     },
   });
 }
@@ -254,12 +289,14 @@ async function checkForStartupUpdates() {
   }
 }
 
-function createMainWindow() {
+function createMainWindow(initialMode = 'login') {
+  const initialBounds = initialMode === 'login'
+    ? { width: 800, height: 620, minWidth: 720, minHeight: 540 }
+    : { width: 1440, height: 900, minWidth: 900, minHeight: 600 };
+  mainWindowMode = initialMode;
   const window = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 900,
-    minHeight: 600,
+    ...initialBounds,
+    frame: false,
     show: false,
     autoHideMenuBar: true,
     icon: path.join(rendererRoot, 'image', 'logo.png'),
@@ -268,6 +305,7 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: false,
     },
   });
 
@@ -276,8 +314,18 @@ function createMainWindow() {
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
     splashWindow = null;
   });
+  const notifyWindowState = () => {
+    if (!window.isDestroyed()) {
+      window.webContents.send('fuzz:window-state', { maximized: window.isMaximized() });
+    }
+  };
+  window.on('maximize', notifyWindowState);
+  window.on('unmaximize', notifyWindowState);
   window.webContents.on('before-input-event', (event, input) => {
-    if (shouldBlockGameRestartShortcut(input, gamePlayerActive)) {
+    if (
+      shouldBlockDeveloperToolsShortcut(input)
+      || shouldBlockGameRestartShortcut(input, gamePlayerActive)
+    ) {
       event.preventDefault();
     }
   });
@@ -309,6 +357,25 @@ function createMainWindow() {
     }
   });
   return window;
+}
+
+function setMainWindowMode(mode) {
+  if (mode !== 'login' && mode !== 'main') {
+    throw new Error('Invalid desktop window mode.');
+  }
+  if (mode === mainWindowMode) return true;
+
+  mainWindowMode = mode;
+  if (!mainWindow || mainWindow.isDestroyed()) return true;
+
+  const bounds = mode === 'login'
+    ? { width: 800, height: 620, minWidth: 720, minHeight: 540 }
+    : { width: 1440, height: 900, minWidth: 900, minHeight: 600 };
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  mainWindow.setMinimumSize(bounds.minWidth, bounds.minHeight);
+  mainWindow.setSize(bounds.width, bounds.height);
+  mainWindow.center();
+  return true;
 }
 
 function getOpenGameId(args) {

@@ -1,8 +1,16 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('fuzzDesktop', {
+  controlWindow: (action) => ipcRenderer.invoke('fuzz:window-control', action),
+  isWindowMaximized: () => ipcRenderer.invoke('fuzz:is-window-maximized'),
+  onWindowState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('fuzz:window-state', listener);
+    return () => ipcRenderer.removeListener('fuzz:window-state', listener);
+  },
+  setWindowMode: (mode) => ipcRenderer.invoke('fuzz:set-window-mode', mode),
   ensureAccountData: (user) => ipcRenderer.invoke('fuzz:ensure-account-data', user),
-  isGameInstalled: (gameId) => ipcRenderer.invoke('fuzz:is-game-installed', gameId),
+  isGameInstalled: (gameId, title) => ipcRenderer.invoke('fuzz:is-game-installed', gameId, title),
   installGame: (game) => ipcRenderer.invoke('fuzz:install-game', game),
   setGamePlayerActive: (active) => ipcRenderer.invoke('fuzz:set-game-player-active', active),
   onBreakMenuToggle: (callback) => {

@@ -2,16 +2,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useAuth from '../hooks/useAuth.js';
 import { useTheme } from '../context/useTheme.js';
+import { useLanguage } from '../context/useLanguage.js';
 import { api } from '../services/api.js';
 
 const HELP = {
   status: 'Shows your account status and the next scheduled payment (if any).',
   whoami: 'Shows your username, Fuzz ID, role, Telegram ID, and email.',
+  profile: 'Shows your local account profile summary.',
+  balance: 'Shows your current Fuzz wallet balance.',
+  library: 'Lists games in your library.',
+  wishlist: 'Lists games in your wishlist.',
+  theme: 'Use "theme dark", "theme light", or "theme toggle".',
+  language: 'Use "language uz", "language ru", or "language en".',
+  logout: 'Signs you out of this account.',
   '/logout': 'Signs you out of this account.',
   help: 'Shows all commands, or details for one command.',
   purchases: 'Shows your five most recent payments.',
   notifications: 'Reports whether notification history is available.',
   'download status': 'Shows whether Fuzz is currently tracking downloads.',
+  downloads: 'Shows whether Fuzz is currently tracking downloads.',
   'gift game': 'Transfer a game you own: gift game <username or 9-digit Fuzz ID> "<game title>".',
   'gift card': 'Send $5, $10, $20, $30, $50, $70, $80, or $100: gift card <username or 9-digit Fuzz ID> <amount>.',
   refill: 'Use "refill stars <amount>" for a Telegram Stars invoice, or "refill card" to see cards and request a card top-up.',
@@ -71,7 +80,8 @@ export default function UserConsole() {
   const { user, isAuthenticated, loading: authLoading, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const { setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
+  const { lang, setLang } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [input, setInput] = useState('');
@@ -184,6 +194,84 @@ export default function UserConsole() {
       appendOutput('Usage: darkmode <true|false>');
       return;
     }
+    if (normalized === 'theme') {
+      appendOutput(`Theme: ${theme}`);
+      return;
+    }
+    const themeMatch = normalized.match(/^theme\s+(dark|light|toggle)$/);
+    if (themeMatch) {
+      const nextTheme = themeMatch[1] === 'toggle'
+        ? theme === 'dark' ? 'light' : 'dark'
+        : themeMatch[1];
+      setTheme(nextTheme);
+      appendOutput(`Theme set to ${nextTheme}.`);
+      return;
+    }
+    if (normalized.startsWith('theme ')) {
+      appendOutput('Usage: theme <dark|light|toggle>');
+      return;
+    }
+    if (normalized === 'language' || normalized === 'lang') {
+      appendOutput(`Language: ${lang}. Use "language uz|ru|en" to change it.`);
+      return;
+    }
+    const languageMatch = normalized.match(/^(?:language|lang)\s+(uz|ru|en)$/);
+    if (languageMatch) {
+      setLang(languageMatch[1]);
+      appendOutput(`Language set to ${languageMatch[1]}.`);
+      return;
+    }
+    if (normalized.startsWith('language ') || normalized.startsWith('lang ')) {
+      appendOutput('Usage: language <uz|ru|en>');
+      return;
+    }
+    if (normalized === 'balance') {
+      setBusy(true);
+      try {
+        const result = await api.get('/api/auth/me');
+        const balance = Number(result?.user?.balance);
+        if (!Number.isFinite(balance)) throw new Error('Balance response was invalid.');
+        appendOutput(`Balance: $${balance.toFixed(2)} Fuzz.`);
+      } catch (error) {
+        appendOutput(`Error: ${error.message}`);
+      } finally {
+        setBusy(false);
+        inputRef.current?.focus();
+      }
+      return;
+    }
+    if (normalized === 'profile') {
+      appendOutput([
+        `Username: ${user?.username || '—'}`,
+        `Fuzz ID: ${user?.fuzz_id || '—'}`,
+        `Role: ${user?.role || '—'}`,
+        `Email: ${user?.email || '—'}`,
+      ].join('\n'));
+      return;
+    }
+    if (normalized === 'library' || normalized === 'wishlist') {
+      setBusy(true);
+      try {
+        const { games = [] } = await api.get(
+          `/api/users/${encodeURIComponent(user.id)}/${normalized}`,
+        );
+        if (!Array.isArray(games) || games.length === 0) {
+          appendOutput(`Your ${normalized} is empty.`);
+        } else {
+          const listedGames = games.slice(0, 20).map((game) => `• ${game.title || game.id}`);
+          const remaining = games.length - listedGames.length;
+          appendOutput(
+            `${normalized === 'library' ? 'Library' : 'Wishlist'} (${games.length}):\n${listedGames.join('\n')}${remaining ? `\n… and ${remaining} more` : ''}`,
+          );
+        }
+      } catch (error) {
+        appendOutput(`Error: ${error.message}`);
+      } finally {
+        setBusy(false);
+        inputRef.current?.focus();
+      }
+      return;
+    }
     const openMatch = normalized.match(/^open\s+([a-z0-9-]+(?:\/[a-z0-9-]+)*)$/);
     if (openMatch) {
       const page = OPENABLE_PAGES[openMatch[1]];
@@ -199,7 +287,7 @@ export default function UserConsole() {
       appendOutput('Usage: open <page_name>');
       return;
     }
-    if (normalized === '/logout') {
+    if (normalized === '/logout' || normalized === 'logout') {
       appendOutput('Signing out…');
       await closeConsole();
       await logout();
@@ -210,7 +298,7 @@ export default function UserConsole() {
       appendOutput('Bildirishnomalar tarixi hozircha mavjud emas: bu versiyada bildirishnomalar saqlanmaydi.');
       return;
     }
-    if (normalized === 'download status') {
+    if (normalized === 'download status' || normalized === 'downloads') {
       appendOutput('Fuzz boshqarayotgan faol yuklab olish yo‘q. Yuklab olish menejeri hozircha mavjud emas, shuning uchun progress va tarix kuzatilmaydi.');
       return;
     }

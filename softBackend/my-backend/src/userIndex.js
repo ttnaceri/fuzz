@@ -5,6 +5,7 @@ import { formatPurchaseHistory } from './utils/consoleCommands.js';
 import { PromoCodeError, redeemPromoCode, validatePromoCode } from './utils/promoCodes.js';
 import { GiftTransferError, transferGame, transferGiftCard } from './utils/gifts.js';
 import { ensureFirstPasswordTable } from './utils/firstPasswordSetup.js';
+import { resolveGameId } from './utils/gameIds.js';
 
 const userApp = new Hono();
 
@@ -67,9 +68,10 @@ userApp.get('/users/:userId/library', async (c) => {
 // O'yin sotib olinganligini tekshirish
 userApp.get('/users/:userId/owns/:gameId', async (c) => {
   try {
+    const gameId = await resolveGameId(c.env.DB, c.req.param('gameId'));
     const owned = await c.env.DB.prepare(
       'SELECT * FROM user_library WHERE user_id = ? AND game_id = ?'
-    ).bind(c.req.param('userId'), c.req.param('gameId')).first();
+    ).bind(c.req.param('userId'), gameId).first();
     return c.json({ owned: !!owned });
   } catch (err) { return c.json({ owned: false }); }
 });
@@ -272,7 +274,8 @@ userApp.post('/store/buy', async (c) => {
     const me = await getAuthUser(c);
     const { gameId, promoCode } = await c.req.json();
     if (!gameId) return c.json({ error: 'Ma\'lumot yetarli emas' }, 400);
-    const purchase = await checkoutGames(c.env.DB, me.id, [gameId], promoCode);
+    const resolvedGameId = await resolveGameId(c.env.DB, gameId);
+    const purchase = await checkoutGames(c.env.DB, me.id, [resolvedGameId], promoCode);
     return c.json({ message: 'Sotib olindi!', ...purchase });
   } catch (err) {
     if (err instanceof CheckoutError) return c.json({ error: err.message }, err.status);
@@ -285,7 +288,10 @@ userApp.post('/store/checkout', async (c) => {
   try {
     const me = await getAuthUser(c);
     const { gameIds, promoCode } = await c.req.json();
-    const purchase = await checkoutGames(c.env.DB, me.id, gameIds, promoCode);
+    const resolvedGameIds = Array.isArray(gameIds)
+      ? await Promise.all(gameIds.map((gameId) => resolveGameId(c.env.DB, gameId)))
+      : gameIds;
+    const purchase = await checkoutGames(c.env.DB, me.id, resolvedGameIds, promoCode);
     return c.json({ message: 'Savat muvaffaqiyatli xarid qilindi!', ...purchase });
   } catch (err) {
     if (err instanceof CheckoutError) return c.json({ error: err.message }, err.status);
@@ -363,8 +369,9 @@ userApp.get('/users/:userId/wishlist', async (c) => {
 userApp.post('/wishlist', async (c) => {
   try {
     const userId = (await getAuthUser(c)).id;
-    const { gameId } = await c.req.json();
-    if (!gameId) return c.json({ error: 'Ma\'lumot yetarli emas' }, 400);
+    const { gameId: requestedGameId } = await c.req.json();
+    if (!requestedGameId) return c.json({ error: 'Ma\'lumot yetarli emas' }, 400);
+    const gameId = await resolveGameId(c.env.DB, requestedGameId);
 
     const existing = await c.env.DB.prepare('SELECT * FROM user_wishlist WHERE user_id = ? AND game_id = ?').bind(userId, gameId).first();
     if (existing) return c.json({ error: 'Allaqachon wishlistda!' }, 400);
@@ -380,8 +387,9 @@ userApp.delete('/wishlist/:userId/:gameId', async (c) => {
   try {
     const me = await getAuthUser(c);
     if (me.id !== c.req.param('userId') && !isAdminRole(me.role)) return c.json({ error: 'Ruxsat yo\'q' }, 403);
+    const gameId = await resolveGameId(c.env.DB, c.req.param('gameId'));
     await c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id = ? AND game_id = ?')
-      .bind(c.req.param('userId'), c.req.param('gameId')).run();
+      .bind(c.req.param('userId'), gameId).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
 });
@@ -390,11 +398,12 @@ userApp.delete('/wishlist/:userId/:gameId', async (c) => {
 userApp.get('/games/:id/play', requireAuth, async (c) => {
   try {
     const me = await getAuthUser(c);
-    const game = await c.env.DB.prepare('SELECT title, game_url, price, discount FROM games WHERE id = ?').bind(c.req.param('id')).first();
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
+    const game = await c.env.DB.prepare('SELECT title, game_url, price, discount FROM games WHERE id = ?').bind(gameId).first();
     if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
     const isFree = !(Number(game.price) > 0) || Number(game.discount) >= 100;
     if (!isFree && !isAdminRole(me.role)) {
-      const owned = await c.env.DB.prepare('SELECT id FROM user_library WHERE user_id = ? AND game_id = ?').bind(me.id, c.req.param('id')).first();
+      const owned = await c.env.DB.prepare('SELECT id FROM user_library WHERE user_id = ? AND game_id = ?').bind(me.id, gameId).first();
       if (!owned) return c.json({ error: 'Bu o\'yinni avval sotib oling' }, 403);
     }
     return c.json({ game_url: game.game_url, title: game.title });
@@ -406,7 +415,7 @@ userApp.post('/games/track-time', async (c) => {
   try {
     const userId = (await getAuthUser(c)).id;
     const body = await c.req.json();
-    const gameId = body.gameId;
+    const gameId = await resolveGameId(c.env.DB, body.gameId);
     const seconds = Math.floor(Number(body.seconds));
     if (!gameId || !(seconds > 0) || seconds > 6 * 3600) return c.json({ error: 'Ma\'lumot yetarli emas' }, 400);
     const existing = await c.env.DB.prepare('SELECT * FROM game_stats WHERE user_id = ? AND game_id = ?').bind(userId, gameId).first();
@@ -476,12 +485,13 @@ userApp.get('/games', async (c) => {
 
 userApp.get('/games/:id', async (c) => {
   try {
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
     const game = await c.env.DB.prepare(`
       SELECT g.*, c.name AS company_name
       FROM games g
       LEFT JOIN companies c ON c.id = g.company_id
       WHERE g.id = ?
-    `).bind(c.req.param('id')).first();
+    `).bind(gameId).first();
     if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
     return c.json({ game: stripUrl(game) });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }

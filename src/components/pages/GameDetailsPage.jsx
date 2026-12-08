@@ -77,7 +77,7 @@ export default function GameDetailsPage() {
                 setInLibrary(owned);
                 if (owned && isDesktopApp) {
                   try {
-                    setIsInstalled(await window.fuzzDesktop.isGameInstalled(g.id));
+                    setIsInstalled(await window.fuzzDesktop.isGameInstalled(g.id, g.title));
                   } catch (statusError) {
                     setInstallStatusError(statusError.message || t('common.error'));
                   }
@@ -324,6 +324,7 @@ export default function GameDetailsPage() {
           </div>
 
           <div className="game-details__meta">
+            <div><span>{t('game.gameId')}</span><strong>{game.id}</strong></div>
             {game.developer && <div><span>{t('game.developer')}</span><strong>{game.developer}</strong></div>}
             {game.publisher && <div><span>{t('game.publisher')}</span><strong>{game.publisher}</strong></div>}
             <div><span>{t('game.company')}</span><strong>{game.company_name || '—'}</strong></div>

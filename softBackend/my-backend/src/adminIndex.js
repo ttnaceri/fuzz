@@ -23,6 +23,7 @@ import {
   hashActivationCode,
 } from './utils/firstPasswordSetup.js';
 import { canUpdateFuzzId, generateUniqueFuzzId } from './utils/fuzzId.js';
+import { generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -311,6 +312,7 @@ adminApp.put('/admin/companies/:id', async (c) => {
 // ==========================================
 adminApp.get('/admin/all-games', async (c) => {
   try {
+    await ensureNumericGameIds(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
     const games = await c.env.DB.prepare('SELECT * FROM games').all();
     return c.json({ games: games.results || [] });
@@ -319,10 +321,10 @@ adminApp.get('/admin/all-games', async (c) => {
 
 adminApp.post('/admin/games', async (c) => {
   try {
+    const id = await generateUniqueGameId(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
     const { title, price, genre, image, game_url, company_id, release_date } = await c.req.json();
     if (!title || !price || !game_url || !company_id) return c.json({ error: 'Majburiy maydonlarni to\'ldiring!' }, 400);
-    const id = crypto.randomUUID();
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
     await c.env.DB.prepare('INSERT INTO games (id, title, price, genre, image, game_url, company_id, available, release_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, title, parseFloat(price), genre || '', safeImage, game_url, company_id, 1, release_date || null).run();
@@ -334,7 +336,7 @@ adminApp.put('/admin/games/:id', async (c) => {
   try {
     await ensureGameReleaseDateColumn(c.env.DB);
     const { title, price, genre, image, game_url, discount, release_date } = await c.req.json();
-    const gameId = c.req.param('id');
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
     const currentGame = await c.env.DB.prepare('SELECT id, title, discount FROM games WHERE id = ?').bind(gameId).first();
     if (!currentGame) return c.json({ error: 'O\'yin topilmadi' }, 404);
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
@@ -407,11 +409,14 @@ adminApp.delete('/admin/bundles/:id', async (c) => {
 
 adminApp.post('/admin/bundles/:id/games', async (c) => {
   try {
-    const { gameId } = await c.req.json();
-    if (!gameId) return c.json({ error: 'O\'yin ID sini kiriting!' }, 400);
+    const { gameId: requestedGameId } = await c.req.json();
+    if (!requestedGameId) return c.json({ error: 'O\'yin ID sini kiriting!' }, 400);
+    const gameId = await resolveGameId(c.env.DB, requestedGameId);
+    const game = await c.env.DB.prepare('SELECT id FROM games WHERE id = ?').bind(gameId).first();
+    if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
     const id = crypto.randomUUID();
     await c.env.DB.prepare('INSERT INTO bundle_games (id, bundle_id, game_id) VALUES (?, ?, ?)')
-      .bind(id, c.req.param('id'), gameId).run();
+      .bind(id, c.req.param('id'), game.id).run();
     return c.json({ message: "O'yin bundlega qo'shildi!" }, 201);
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
@@ -510,7 +515,9 @@ adminApp.post('/admin/promocodes', async (c) => {
     const creditCents = Math.round(credit * 100);
     const normalizedCredit = creditCents / 100;
     const scope = discount != null && discount_scope === 'specific_game' ? 'specific_game' : 'all_games';
-    const gameId = scope === 'specific_game' && discount != null ? String(game_id || '') : null;
+    const gameId = scope === 'specific_game' && discount != null
+      ? await resolveGameId(c.env.DB, game_id)
+      : null;
     const hasDateExpiry = expires_at != null && expires_at !== '';
     const expiresAt = hasDateExpiry ? new Date(expires_at) : null;
     const maxRedemptions = max_redemptions == null || max_redemptions === ''

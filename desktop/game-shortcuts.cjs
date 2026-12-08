@@ -10,4 +10,17 @@ function shouldBlockGameRestartShortcut(input, gamePlayerActive) {
   );
 }
 
-module.exports = { shouldBlockGameRestartShortcut };
+function shouldBlockDeveloperToolsShortcut(input) {
+  if (input?.type !== 'keyDown') return false;
+  if (input.key === 'F12') return true;
+
+  const key = String(input.key || '').toLowerCase();
+  const windowsShortcut = input.control && input.shift;
+  const macShortcut = input.meta && input.alt;
+  return Boolean((windowsShortcut || macShortcut) && ['i', 'j', 'c'].includes(key));
+}
+
+module.exports = {
+  shouldBlockDeveloperToolsShortcut,
+  shouldBlockGameRestartShortcut,
+};

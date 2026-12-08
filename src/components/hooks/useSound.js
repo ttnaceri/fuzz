@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { isNotificationSoundEnabled } from '../utils/preferences.js';
+import { getNotificationVolume, isNotificationSoundEnabled } from '../utils/preferences.js';
 
 let isUnlocked = false;
 let notificationAudio = null;
@@ -11,14 +11,14 @@ function getNotificationAudio() {
   return notificationAudio;
 }
 
-export function playNotificationSound() {
-  if (!isUnlocked || !isNotificationSoundEnabled()) return;
+export function playNotificationSound({ allowBeforeInteraction = false } = {}) {
+  if ((!isUnlocked && !allowBeforeInteraction) || !isNotificationSoundEnabled()) return;
 
   const audio = getNotificationAudio();
   if (!audio) return;
 
   audio.currentTime = 0;
-  audio.volume = 0.5;
+  audio.volume = getNotificationVolume() / 100;
   audio.play().catch((error) => console.warn('Notification audio failed:', error));
 }
 
@@ -41,7 +41,7 @@ export function useSound() {
         audioRef.current.play().then(() => {
           audioRef.current.pause();
           audioRef.current.currentTime = 0;
-          audioRef.current.volume = 0.5;
+          audioRef.current.volume = getNotificationVolume() / 100;
         }).catch(() => {});
       }
       document.removeEventListener('pointerdown', unlockAudio);

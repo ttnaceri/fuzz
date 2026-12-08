@@ -3,6 +3,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { shouldBlockGameRestartShortcut } = require('./game-shortcuts.cjs');
+const { loadAutoUpdater } = require('./updater-loader.cjs');
+const { createSplashHtml } = require('./splash.cjs');
 const {
   ensureAccountData,
   ensureRuntimeLayout,
@@ -10,6 +13,59 @@ const {
   resolveGameShortcutPaths,
   resolveInstalledGameShortcut,
 } = require('./runtime-layout.cjs');
+
+test('blocks Shift+F1 only while the game player is active', () => {
+  assert.equal(shouldBlockGameRestartShortcut({
+    type: 'keyDown',
+    key: 'F1',
+    shift: true,
+    control: false,
+    alt: false,
+    meta: false,
+  }, true), true);
+
+  assert.equal(shouldBlockGameRestartShortcut({
+    type: 'keyDown',
+    key: 'F1',
+    shift: true,
+  }, false), false);
+  assert.equal(shouldBlockGameRestartShortcut({
+    type: 'keyUp',
+    key: 'F1',
+    shift: true,
+  }, true), false);
+  assert.equal(shouldBlockGameRestartShortcut({
+    type: 'keyDown',
+    key: 'F2',
+    shift: true,
+  }, true), false);
+  assert.equal(shouldBlockGameRestartShortcut({
+    type: 'keyDown',
+    key: 'F1',
+    shift: true,
+    control: true,
+  }, true), false);
+});
+
+test('loads autoUpdater from CommonJS and ESM namespace export shapes', () => {
+  const autoUpdater = {};
+
+  assert.equal(loadAutoUpdater({ autoUpdater }), autoUpdater);
+  assert.equal(loadAutoUpdater({ default: { autoUpdater } }), autoUpdater);
+  assert.throws(
+    () => loadAutoUpdater({}),
+    /electron-updater did not expose an autoUpdater instance/,
+  );
+});
+
+test('embeds the splash logo so it loads from the data URL origin', async () => {
+  const logo = await fs.readFile(path.join(__dirname, '..', 'image', 'logo.png'));
+  const html = createSplashHtml(logo);
+  const embeddedLogo = html.match(/<img src="data:image\/png;base64,([^"]+)"/);
+
+  assert.ok(embeddedLogo);
+  assert.deepEqual(Buffer.from(embeddedLogo[1], 'base64'), logo);
+});
 
 test('creates the documented Fuzz runtime folders and default config', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-layout-'));

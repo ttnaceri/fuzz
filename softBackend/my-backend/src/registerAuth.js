@@ -5,6 +5,7 @@
 import { Hono } from 'hono';
 import { createToken } from './utils/jwt.js';
 import { hashPassword } from './utils/password.js';
+import { generateUniqueFuzzId } from './utils/fuzzId.js';
 
 const MIN_PASSWORD = 6;
 const CODE_TTL_MS = 5 * 60 * 1000;       // 5 daqiqa (YANGI)
@@ -158,14 +159,15 @@ app.post('/auth/register/complete', async (c) => {
     if (exists) return c.json({ error: 'Username, email yoki Telegram ID band' }, 409);
 
     const id = crypto.randomUUID();
+    const fuzzId = await generateUniqueFuzzId(c.env.DB);
     await c.env.DB.batch([
-      c.env.DB.prepare('INSERT INTO users (id, username, email, password, role, telegram_id) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(id, username, email, await hashPassword(password), 'user', tid),
+      c.env.DB.prepare('INSERT INTO users (id, fuzz_id, username, email, password, role, telegram_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, fuzzId, username, email, await hashPassword(password), 'user', tid),
       c.env.DB.prepare('DELETE FROM reg_sessions WHERE telegram_id = ?').bind(tid),
     ]);
 
     const jwt = await createToken({ sub: id }, c.env);
-    return c.json({ ok: true, token: jwt, user: { id, username, role: 'user', balance: 0 } }, 201);
+    return c.json({ ok: true, token: jwt, user: { id, fuzz_id: fuzzId, username, role: 'user', balance: 0 } }, 201);
   } catch (err) {
     return c.json({ error: 'Server xatosi', detail: String(err?.message || err) }, 500);
   }

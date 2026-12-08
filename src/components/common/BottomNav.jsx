@@ -43,6 +43,7 @@ export default function BottomNav() {
     { name: t('nav.news'), icon: 'fa-newspaper', action: handleNewsClick },
     { name: t('settings.title'), icon: 'fa-gear', path: '/settings' },
     { name: t('nav.library'), icon: 'fa-book', path: '/library' },
+    { name: t('gifts.title'), icon: 'fa-gift', path: '/gifts' },
     // Hamyon o'rniga 3 ta yangi tugma:
     { name: t('wallet.topUp'), icon: 'fa-plus-circle', path: '/wallet/topup' },
     { name: t('wallet.history'), icon: 'fa-list', path: '/wallet/history' },

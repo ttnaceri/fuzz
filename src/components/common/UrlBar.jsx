@@ -14,8 +14,10 @@ export default function UrlBar() {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const { t } = useLanguage();
-  const { info, error } = useToast();
+  const { error } = useToast();
   const initialIndex = useRef(getHistoryIndex());
+  const copiedTimeoutRef = useRef(null);
+  const [copied, setCopied] = useState(false);
   const addressUrl = useMemo(() => {
     const origin = window.fuzzDesktop ? 'https://fuzz-tau.vercel.app' : window.location.origin;
     return new URL(`${location.pathname}${location.search}${location.hash}`, origin).href;
@@ -33,10 +35,19 @@ export default function UrlBar() {
     }));
   }, [location.pathname, location.search, location.hash, location.key, navigationType]);
 
+  useEffect(() => () => {
+    if (copiedTimeoutRef.current) clearTimeout(copiedTimeoutRef.current);
+  }, []);
+
   const copyUrl = async () => {
     try {
       await navigator.clipboard.writeText(addressUrl);
-      info(t('common.urlCopied'));
+      if (copiedTimeoutRef.current) clearTimeout(copiedTimeoutRef.current);
+      setCopied(true);
+      copiedTimeoutRef.current = setTimeout(() => {
+        setCopied(false);
+        copiedTimeoutRef.current = null;
+      }, 800);
     } catch {
       error(t('common.urlCopyFailed'));
     }
@@ -67,13 +78,22 @@ export default function UrlBar() {
         </button>
         <button
           type="button"
+          className="urlbar__button"
+          aria-label={t('common.reload')}
+          title={t('common.reload')}
+          onClick={() => window.location.reload()}
+        >
+          <i className="fa-solid fa-rotate-right" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
           className="urlbar__address urlbar__address-button"
-          aria-label={t('common.copyUrl')}
-          title={t('common.copyUrl')}
+          aria-label={copied ? 'Copied!' : t('common.copyUrl')}
+          title={copied ? 'Copied!' : t('common.copyUrl')}
           onClick={copyUrl}
         >
           <i className="fa-solid fa-globe urlbar__globe" aria-hidden="true" />
-          <span className="urlbar__text">{addressUrl}</span>
+          <span className="urlbar__text" aria-live="polite">{copied ? 'Copied!' : addressUrl}</span>
         </button>
 
         <button

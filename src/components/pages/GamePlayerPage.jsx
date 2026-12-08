@@ -259,6 +259,7 @@ export default function GamePlayerPage() {
   const isDesktopApp = Boolean(window.fuzzDesktop);
 
   const [gameUrl, setGameUrl] = useState('');
+  const [gameTitle, setGameTitle] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [shortcutError, setShortcutError] = useState('');
@@ -291,9 +292,12 @@ export default function GamePlayerPage() {
         if (!installed) throw new Error(t('library.notInstalled'));
         return api.get(`/api/games/${id}/play`);
       })
-      .then(({ game_url: url }) => {
+      .then(({ game_url: url, title }) => {
         if (!url) throw new Error(t('common.error'));
-        if (active) setGameUrl(url);
+        if (active) {
+          setGameTitle(title || id);
+          setGameUrl(url);
+        }
       })
       .catch((launchError) => {
         if (active) setError(launchError.message || t('common.error'));
@@ -428,7 +432,7 @@ export default function GamePlayerPage() {
           <button onClick={handleReturn} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <i className="fa-solid fa-arrow-left"></i> Orqaga
           </button>
-          <span style={{ color: '#8a1200', fontWeight: 'bold' }}>{id}</span>
+          <span style={{ color: '#8a1200', fontWeight: 'bold' }}>{gameTitle || id}</span>
           <span style={{ color: '#43b581', fontSize: '0.9rem' }}><i className="fa-solid fa-clock"></i> {Math.floor(secondsPlayed / 60)}m {secondsPlayed % 60}s</span>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>

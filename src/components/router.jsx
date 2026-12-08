@@ -16,6 +16,7 @@ import TopSellersPage from './pages/TopSellersPage.jsx';
 import SearchPage from './pages/SearchPage.jsx';
 import GameDetailsPage from './pages/GameDetailsPage.jsx';
 import LibraryPage from './pages/LibraryPage.jsx';
+import GiftsPage from './pages/GiftsPage.jsx';
 import DownloadsPage from './pages/DownloadsPage.jsx';
 import WishlistPage from './pages/WishlistPage.jsx';
 import CartPage from './pages/CartPage.jsx';
@@ -146,6 +147,7 @@ export const router = createBrowserRouter([
       { path: 'company/:id', element: <CompanyDetailsPage /> },
       
       { path: 'library', element: <ProtectedRoute><LibraryPage /></ProtectedRoute> },
+      { path: 'gifts', element: <ProtectedRoute><GiftsPage /></ProtectedRoute> },
       { path: 'downloads', element: <ProtectedRoute><DownloadsPage /></ProtectedRoute> },
       { path: 'wishlist', element: <ProtectedRoute><WishlistPage /></ProtectedRoute> },
       { path: 'cart', element: <CartPage /> },

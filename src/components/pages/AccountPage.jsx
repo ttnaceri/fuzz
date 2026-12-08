@@ -36,6 +36,12 @@ export default function AccountPage() {
                 {user?.roleName || user?.role || 'user'}
               </p>
             </div>
+            <div>
+              <p style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.2rem' }}>{t('account.fuzzId')}</p>
+              <p style={{ color: '#f5eeee', fontSize: '1rem', fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', margin: 0 }}>
+                {user?.fuzz_id || '—'}
+              </p>
+            </div>
           </div>
 
           <button className="btn btn-secondary mt-2" onClick={logout} style={{ marginTop: '1.5rem' }}>

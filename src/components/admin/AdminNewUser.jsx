@@ -10,30 +10,34 @@ export default function AdminNewUser() {
   const [form, setForm] = useState({
     username: '',
     email: '',
-    password: '',
     telegramId: '',
     balance: '0',
   });
+  const [activation, setActivation] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.username || !form.email || !form.password) {
+    if (!form.username || !form.email) {
       return toastError(t('common.error') || 'Barcha maydonlarni to\'ldiring');
     }
 
     setLoading(true);
     try {
-      // Backendning mavjud /auth/register endpointini ishlatamiz
-      await api.post('/api/auth/register', {
+      const result = await api.post('/api/admin/users', {
         username: form.username,
         email: form.email,
-        password: form.password,
-        telegramId: form.telegramId.trim() || null, // Telegram ID ni ham yuboramiz
+        telegramId: form.telegramId.trim() || null,
+        balance: Number(form.balance),
       });
 
       success(t('common.success') || 'Foydalanuvchi yaratildi!');
-      setForm({ username: '', email: '', password: '', telegramId: '', balance: '0' });
+      setActivation({
+        username: result.user.username,
+        code: result.activationCode,
+        expiresAt: result.expiresAt,
+      });
+      setForm({ username: '', email: '', telegramId: '', balance: '0' });
     } catch (err) {
       toastError(err.message || t('common.error'));
     } finally {
@@ -67,6 +71,16 @@ export default function AdminNewUser() {
       </h1>
 
       <div style={{ backgroundColor: '#241411', padding: '2rem', borderRadius: '8px', border: '1px solid #48201a', maxWidth: '600px' }}>
+        {activation && (
+          <div role="status" style={{ backgroundColor: '#100b0a', border: '1px solid #43b581', borderRadius: '6px', padding: '1rem', marginBottom: '1rem', color: '#f5eeee' }}>
+            <strong>{t('admin.activationCode')}: {activation.username}</strong>
+            <p style={{ color: '#b9a6a2' }}>{t('admin.activationCodeHelp')}</p>
+            <code style={{ display: 'block', fontSize: '1.2rem', letterSpacing: '0.12em', wordBreak: 'break-word', userSelect: 'all' }}>{activation.code}</code>
+            <small style={{ display: 'block', color: '#b9a6a2', marginTop: '0.5rem' }}>
+              {t('admin.activationCodeExpires')}: {new Date(activation.expiresAt).toLocaleString()}
+            </small>
+          </div>
+        )}
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           
           <div>
@@ -104,17 +118,6 @@ export default function AdminNewUser() {
             <small style={{ color: '#6b524e', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
               {t('admin.telegramIdHint') || 'Faqat raqamlar (masalan: 5801429782)'}
             </small>
-          </div>
-
-          <div>
-            <label style={labelStyle}>{t('profile.password') || 'Parol'}</label>
-            <input
-              type="password"
-              style={inputStyle}
-              value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              required
-            />
           </div>
 
           <div>

@@ -124,6 +124,13 @@ export default function ProfilePage() {
 
           <div>
             <label style={{ display: 'block', color: '#b9a6a2', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+              {t('profile.fuzzId')}
+            </label>
+            <strong style={{ color: '#f5eeee', fontVariantNumeric: 'tabular-nums' }}>{user?.fuzz_id || '—'}</strong>
+          </div>
+
+          <div>
+            <label style={{ display: 'block', color: '#b9a6a2', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
               {t('profile.role')}
             </label>
             <strong style={{ color: '#f5eeee' }}>{user?.role || 'user'}</strong>

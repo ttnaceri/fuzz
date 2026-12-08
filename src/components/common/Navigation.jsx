@@ -59,6 +59,7 @@ export default function Navigation() {
         </NavLink>
         <div className="nav-dropdown-content">
           <NavLink to="/library">{t('nav.library')}</NavLink>
+          <NavLink to="/gifts">{t('gifts.title')}</NavLink>
           <NavLink to="/downloads">{t('common.downloads')}</NavLink>
           <NavLink to="/purchases">{t('common.purchases')}</NavLink>
         </div>

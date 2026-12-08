@@ -2,6 +2,7 @@
 import { Hono } from 'hono';
 import { createToken } from './utils/jwt.js';
 import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
+import { ensureFuzzIdSchema } from './utils/fuzzId.js';
 
 const QR_TTL_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -9,6 +10,7 @@ const TOKEN_RE = /^[a-f0-9]{64}$/;
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
 const publicUser = (u) => ({
   id: u.id,
+  fuzz_id: u.fuzz_id,
   username: u.username,
   email: u.email,
   role: u.role,
@@ -129,6 +131,7 @@ qrApp.get('/auth/qr/status', async (c) => {
 
     if (consumed?.user_id) {
       await ensureRoleSchema(c.env.DB);
+      await ensureFuzzIdSchema(c.env.DB);
       const user = await c.env.DB.prepare(`
         SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
         FROM users LEFT JOIN roles ON roles.id = users.role_id

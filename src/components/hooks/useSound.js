@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isNotificationSoundEnabled } from '../utils/preferences.js';
 
 let isUnlocked = false;
 let notificationAudio = null;
@@ -11,7 +12,7 @@ function getNotificationAudio() {
 }
 
 export function playNotificationSound() {
-  if (!isUnlocked) return;
+  if (!isUnlocked || !isNotificationSoundEnabled()) return;
 
   const audio = getNotificationAudio();
   if (!audio) return;
@@ -19,6 +20,12 @@ export function playNotificationSound() {
   audio.currentTime = 0;
   audio.volume = 0.5;
   audio.play().catch((error) => console.warn('Notification audio failed:', error));
+}
+
+export function stopNotificationSound() {
+  if (!notificationAudio) return;
+  notificationAudio.pause();
+  notificationAudio.currentTime = 0;
 }
 
 export function useSound() {

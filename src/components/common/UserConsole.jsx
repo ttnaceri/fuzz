@@ -6,9 +6,14 @@ import { api } from '../services/api.js';
 
 const HELP = {
   status: 'Shows your account status and the next scheduled payment (if any).',
-  whoami: 'Shows your username, role, Telegram ID, and email.',
+  whoami: 'Shows your username, Fuzz ID, role, Telegram ID, and email.',
   '/logout': 'Signs you out of this account.',
   help: 'Shows all commands, or details for one command.',
+  purchases: 'Shows your five most recent payments.',
+  notifications: 'Reports whether notification history is available.',
+  'download status': 'Shows whether Fuzz is currently tracking downloads.',
+  'gift game': 'Transfer a game you own: gift game <username or 9-digit Fuzz ID> "<game title>".',
+  'gift card': 'Send $5, $10, $20, $30, $50, $70, $80, or $100: gift card <username or 9-digit Fuzz ID> <amount>.',
   refill: 'Use "refill stars <amount>" for a Telegram Stars invoice, or "refill card" to see cards and request a card top-up.',
   cancel: 'Cancels your latest pending card top-up request.',
   clear: 'Clears the console output.',
@@ -28,6 +33,7 @@ const OPENABLE_PAGES = {
   search: '/search',
   companies: '/companies',
   library: '/library',
+  gifts: '/gifts',
   downloads: '/downloads',
   wishlist: '/wishlist',
   cart: '/cart',
@@ -62,7 +68,7 @@ function isEditableTarget(target) {
 }
 
 export default function UserConsole() {
-  const { isAuthenticated, loading: authLoading, logout } = useAuth();
+  const { user, isAuthenticated, loading: authLoading, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const { setTheme } = useTheme();
@@ -200,7 +206,18 @@ export default function UserConsole() {
       navigate('/login', { replace: true });
       return;
     }
-
+    if (normalized === 'notifications') {
+      appendOutput('Bildirishnomalar tarixi hozircha mavjud emas: bu versiyada bildirishnomalar saqlanmaydi.');
+      return;
+    }
+    if (normalized === 'download status') {
+      appendOutput('Fuzz boshqarayotgan faol yuklab olish yo‘q. Yuklab olish menejeri hozircha mavjud emas, shuning uchun progress va tarix kuzatilmaydi.');
+      return;
+    }
+    if (normalized === 'download' || normalized.startsWith('download ')) {
+      appendOutput('Usage: download status');
+      return;
+    }
     setBusy(true);
     try {
       const result = await api.post('/api/console/command', {

@@ -25,6 +25,13 @@ import {
   requestAdminTelegramIdChange,
   verifyAdminTelegramIdChange,
 } from './utils/adminTelegramIdChange.js';
+import {
+  ACTIVATION_CODE_MAX_ATTEMPTS,
+  ensureFirstPasswordTable,
+  hashActivationCode,
+  normalizeActivationCode,
+} from './utils/firstPasswordSetup.js';
+import { ensureFuzzIdSchema, generateUniqueFuzzId } from './utils/fuzzId.js';
 
 const app = new Hono();
 
@@ -57,6 +64,7 @@ const MIN_PASSWORD = 6;
 // YANGILANDI: email qo'shildi
 const publicUser = (u) => ({
   id: u.id,
+  fuzz_id: u.fuzz_id,
   username: u.username,
   email: u.email,
   role: u.role,
@@ -204,6 +212,7 @@ app.get('/fuzz/api/init-db', async (c) => {
       );
     `).run();
 
+    await ensureFuzzIdSchema(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
 
     await c.env.DB.prepare(`
@@ -395,15 +404,28 @@ app.get('/fuzz/api/images/:id', async (c) => {
 app.post('/fuzz/api/auth/login', async (c) => {
   try {
     const { username, password, mode = 'my_device', guestHours = 1 } = await c.req.json();
-    if (!username || !password) return c.json({ error: 'Parol yoki username xato!' }, 401);
+    const normalizedUsername = typeof username === 'string' ? username.trim() : '';
+    if (!normalizedUsername) return c.json({ error: 'Parol yoki username xato!' }, 401);
+    if (typeof password !== 'string' || !password) {
+      await ensureFirstPasswordTable(c.env.DB);
+      const pendingSetup = await c.env.DB.prepare(`
+        SELECT first_password_codes.user_id
+        FROM first_password_codes
+        JOIN users ON users.id = first_password_codes.user_id
+        WHERE users.username = ? AND first_password_codes.used_at IS NULL
+      `).bind(normalizedUsername).first();
+      if (pendingSetup) return c.json({ setupRequired: true });
+      return c.json({ error: 'Parol yoki username xato!' }, 401);
+    }
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     await ensureRoleSchema(c.env.DB);
+    await ensureFuzzIdSchema(c.env.DB);
     const user = await c.env.DB.prepare(`
       SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
       LEFT JOIN roles ON roles.id = users.role_id
       WHERE users.username = ?
-    `).bind(username).first();
+    `).bind(normalizedUsername).first();
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
     if (!user || !ok) return c.json({ error: 'Parol yoki username xato!' }, 401);
@@ -417,6 +439,84 @@ app.post('/fuzz/api/auth/login', async (c) => {
     const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
     return c.json({ token, user: publicUser(user), mode, ttlSeconds });
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
+});
+
+app.post('/fuzz/api/auth/first-password', async (c) => {
+  try {
+    const { username, activationCode, newPassword } = await c.req.json();
+    const normalizedUsername = typeof username === 'string' ? username.trim() : '';
+    if (!normalizedUsername || !activationCode || !newPassword) {
+      return c.json({ error: 'Username, kod va yangi parol kerak' }, 400);
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD) {
+      return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi bo'lishi kerak` }, 400);
+    }
+
+    await ensureFirstPasswordTable(c.env.DB);
+    const row = await c.env.DB.prepare(`
+      SELECT first_password_codes.*
+      FROM first_password_codes
+      JOIN users ON users.id = first_password_codes.user_id
+      WHERE users.username = ?
+    `).bind(normalizedUsername).first();
+    if (!row || row.used_at || row.expires_at <= Date.now()) {
+      return c.json({ error: 'Faollashtirish kodi noto‘g‘ri yoki muddati tugagan' }, 400);
+    }
+    if ((row.attempts || 0) >= ACTIVATION_CODE_MAX_ATTEMPTS) {
+      return c.json({ error: 'Urinishlar tugadi. Admin yangi kod berishi kerak.' }, 429);
+    }
+
+    let submittedCodeHash = null;
+    if (normalizeActivationCode(activationCode)) {
+      submittedCodeHash = await hashActivationCode(activationCode);
+    }
+    if (!submittedCodeHash || submittedCodeHash !== row.code_hash) {
+      await c.env.DB.prepare(`
+        UPDATE first_password_codes
+        SET attempts = attempts + 1
+        WHERE user_id = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?
+      `).bind(row.user_id, Date.now(), ACTIVATION_CODE_MAX_ATTEMPTS).run();
+      return c.json({ error: 'Faollashtirish kodi noto‘g‘ri yoki muddati tugagan' }, 400);
+    }
+
+    const claimId = crypto.randomUUID();
+    const passwordHash = await hashPassword(newPassword);
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE first_password_codes SET used_at = ?
+        WHERE user_id = ? AND code_hash = ? AND used_at IS NULL
+          AND expires_at > ? AND attempts < ?
+      `).bind(claimId, row.user_id, submittedCodeHash, Date.now(), ACTIVATION_CODE_MAX_ATTEMPTS),
+      c.env.DB.prepare(`
+        UPDATE users SET password = ?
+        WHERE id = ? AND EXISTS (
+          SELECT 1 FROM first_password_codes WHERE user_id = ? AND used_at = ?
+        )
+      `).bind(passwordHash, row.user_id, row.user_id, claimId),
+      c.env.DB.prepare('DELETE FROM first_password_codes WHERE user_id = ? AND used_at = ?')
+        .bind(row.user_id, claimId),
+    ]);
+
+    if (results?.[0]?.meta?.changes !== 1 || results?.[1]?.meta?.changes !== 1) {
+      return c.json({ error: 'Kod ishlatilgan yoki muddati tugagan' }, 400);
+    }
+
+    await ensureRoleSchema(c.env.DB);
+    const user = await c.env.DB.prepare(`
+      SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+      FROM users
+      LEFT JOIN roles ON roles.id = users.role_id
+      WHERE users.id = ?
+    `).bind(row.user_id).first();
+    if (!user || user.role === 'banned') return c.json({ error: 'Akkaunt bloklangan' }, 403);
+
+    const ttlSeconds = getSessionTtlSeconds('my_device');
+    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
+    return c.json({ token, user: publicUser(user), mode: 'my_device', ttlSeconds });
+  } catch (err) {
+    console.error('[auth] Birinchi parol o‘rnatilmadi:', err?.message || err);
+    return c.json({ error: 'Parolni o‘rnatishda server xatosi' }, 500);
+  }
 });
 
 app.get('/fuzz/api/auth/me', requireAuth, async (c) => {
@@ -460,11 +560,12 @@ app.post('/fuzz/api/auth/register', async (c) => {
     if (existing) return c.json({ error: 'Bu username yoki email band!' }, 409);
 
     const id = crypto.randomUUID();
-    await c.env.DB.prepare('INSERT INTO users (id, username, email, password, role, telegram_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, username, email, await hashPassword(password), 'user', telegramId || null).run();
+    const fuzzId = await generateUniqueFuzzId(c.env.DB);
+    await c.env.DB.prepare('INSERT INTO users (id, fuzz_id, username, email, password, role, telegram_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, fuzzId, username, email, await hashPassword(password), 'user', telegramId || null).run();
 
     const token = await createToken({ sub: id }, c.env);
-    return c.json({ token, user: { id, username, role: 'user', balance: 0 } }, 201);
+    return c.json({ token, user: { id, fuzz_id: fuzzId, username, role: 'user', balance: 0 } }, 201);
   } catch (err) { return c.json({ error: 'Server xatosi: ' + err.message }, 500); }
 });
 
@@ -481,6 +582,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
     let response = '';
 
     if (action === 'kill') {
+      await ensureFirstPasswordTable(c.env.DB);
       const target = parts[1];
       if (!target) {
         response = "Xato: foydalanuvchi nomini kiriting.";
@@ -492,6 +594,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
           c.env.DB.prepare('DELETE FROM payment_requests WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
           c.env.DB.prepare('DELETE FROM payments WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
           c.env.DB.prepare('DELETE FROM reset_codes WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
+          c.env.DB.prepare('DELETE FROM first_password_codes WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
           c.env.DB.prepare('DELETE FROM users WHERE role != "admin"'),
         ]);
         response = "Barcha oddiy foydalanuvchilar va ularning ma'lumotlari o'chirildi.";
@@ -509,6 +612,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
             c.env.DB.prepare('DELETE FROM payment_requests WHERE user_id = ?').bind(user.id),
             c.env.DB.prepare('DELETE FROM payments WHERE user_id = ?').bind(user.id),
             c.env.DB.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(user.id),
+            c.env.DB.prepare('DELETE FROM first_password_codes WHERE user_id = ?').bind(user.id),
             c.env.DB.prepare('DELETE FROM reg_sessions WHERE telegram_id = ?').bind(user.telegram_id || ''),
             c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
           ]);
@@ -598,7 +702,8 @@ app.post('/fuzz/api/admin/console', async (c) => {
       const newBalance = parseFloat(parts[2]) || 0;
       if (!newName || !isNameValid(newName)) return c.json({ error: 'Nom noto\'g\'ri!' }, 400);
       const id = crypto.randomUUID();
-      await c.env.DB.prepare('INSERT INTO users (id, username, email, password, role, balance) VALUES (?, ?, ?, ?, ?, ?)').bind(id, newName, `${newName}@temp.com`, await randomPasswordHash(), 'user', newBalance).run();
+      const fuzzId = await generateUniqueFuzzId(c.env.DB);
+      await c.env.DB.prepare('INSERT INTO users (id, fuzz_id, username, email, password, role, balance) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, fuzzId, newName, `${newName}@temp.com`, await randomPasswordHash(), 'user', newBalance).run();
       response = `${newName} yaratildi.`;
     } else if (action === 'newupd') {
       const username = parts[1];

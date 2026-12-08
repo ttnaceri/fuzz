@@ -8,10 +8,11 @@ export default function AdminEditUser() {
   const { t } = useLanguage();
   const { user } = useAuth();
   const canAssignAdmin = user?.role === 'super_admin';
+  const canEditFuzzId = user?.role === 'super_admin';
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [form, setForm] = useState({ username: '', email: '', telegram_id: '', balance: '', role: 'user', role_id: '' });
+  const [form, setForm] = useState({ username: '', email: '', telegram_id: '', fuzz_id: '', balance: '', role: 'user', role_id: '' });
   const [roles, setRoles] = useState([]);
   const { success, error: toastError } = useToast();
   const [loading, setLoading] = useState(false);
@@ -50,6 +51,7 @@ export default function AdminEditUser() {
       username: user.username,
       email: user.email,
       telegram_id: user.telegram_id || '',
+      fuzz_id: user.fuzz_id || '',
       balance: user.balance.toString(),
       role: user.role,
       role_id: user.role_id || '',
@@ -119,6 +121,20 @@ export default function AdminEditUser() {
             <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>Telegram ID</label>
             <input type="text" value={form.telegram_id} onChange={e => setForm({ ...form, telegram_id: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
           </div>
+
+          {canEditFuzzId && (
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>{t('admin.fuzzId')}</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={9}
+                value={form.fuzz_id}
+                onChange={(e) => setForm({ ...form, fuzz_id: e.target.value.replace(/\D/g, '').slice(0, 9) })}
+                style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }}
+              />
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem' }}>
             <div style={{ flex: 1 }}>

@@ -19,6 +19,9 @@ const {
   resolveGameShortcutPaths,
   resolveInstalledGameShortcut,
 } = require('./runtime-layout.cjs');
+const { loadAutoUpdater } = require('./updater-loader.cjs');
+const { createSplashHtml } = require('./splash.cjs');
+const { shouldBlockGameRestartShortcut } = require('./game-shortcuts.cjs');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'fuzz', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -80,7 +83,9 @@ async function startApplication() {
   registerFuzzProtocol();
   if (isPackaged) {
     splashWindow = createStartupSplash();
-    await splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(createSplashHtml())}`);
+    const logo = await fs.readFile(path.join(rendererRoot, 'image', 'logo.png'));
+    const splashHtml = createSplashHtml(logo);
+    await splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(splashHtml)}`);
     if (process.platform === 'win32') {
       await setSplashStatus('O‘rnatilgan o‘yinlar tayyorlanmoqda...');
       await migrateInstalledGameShortcuts();
@@ -197,22 +202,6 @@ function createStartupSplash() {
   });
 }
 
-function createSplashHtml() {
-  const logo = pathToFileURL(path.join(rendererRoot, 'image', 'logo.png')).toString();
-  return `<!doctype html>
-<html lang="uz">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;background:#160c0a;color:#f5eeee;font:14px "Segoe UI",sans-serif}
-main{text-align:center;width:100%;padding:28px}img{width:76px;height:76px;object-fit:contain;margin-bottom:12px}
-h1{font-size:23px;margin:0 0 16px}p{color:#c9b8b2;margin:0 0 20px;min-height:20px}
-.spinner{width:24px;height:24px;margin:auto;border:3px solid #542017;border-top-color:#e0331d;border-radius:50%;animation:spin .8s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-</style></head>
-<body><main><img src="${logo}" alt="Fuzz"><h1>Fuzz</h1><p id="status">Yangilanishlar tekshirilmoqda...</p><div class="spinner"></div></main></body>
-</html>`;
-}
-
 async function setSplashStatus(message) {
   if (!splashWindow || splashWindow.isDestroyed()) return;
   await splashWindow.webContents.executeJavaScript(
@@ -223,7 +212,7 @@ async function setSplashStatus(message) {
 async function checkForStartupUpdates() {
   while (true) {
     try {
-      const { autoUpdater } = await import('electron-updater');
+      const autoUpdater = loadAutoUpdater();
       autoUpdater.autoDownload = false;
       autoUpdater.autoInstallOnAppQuit = false;
       await setSplashStatus('Yangilanishlar tekshirilmoqda...');
@@ -286,6 +275,11 @@ function createMainWindow() {
     window.show();
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
     splashWindow = null;
+  });
+  window.webContents.on('before-input-event', (event, input) => {
+    if (shouldBlockGameRestartShortcut(input, gamePlayerActive)) {
+      event.preventDefault();
+    }
   });
   window.on('focus', () => {
     if (gamePlayerActive && !registerGameShortcut()) {
@@ -450,7 +444,7 @@ function unregisterGameShortcut() {
 async function checkForUpdates(exitWhenIdle = false) {
   if (!isPackaged) return;
   try {
-    const { autoUpdater } = await import('electron-updater');
+    const autoUpdater = loadAutoUpdater();
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     if (exitWhenIdle) {

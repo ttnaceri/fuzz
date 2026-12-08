@@ -81,6 +81,12 @@ export default function LoginPage() {
   const returnFrom = location.state?.from || '/account';
 
   const [form, setForm] = useState({ username: '', password: '' });
+  const [isSettingInitialPassword, setIsSettingInitialPassword] = useState(false);
+  const [initialPasswordForm, setInitialPasswordForm] = useState({
+    activationCode: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState(null);
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth <= 1024);
@@ -180,21 +186,13 @@ export default function LoginPage() {
 
   useEffect(() => {
     isMountedRef.current = true;
-    if (isPhone) {
-      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-      setQrToken('');
-      setQrStatus('disabled');
-      return () => {
-        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-      };
-    }
     if (!qrToken) { createQrChallenge(); return; }
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(() => pollStatus(qrToken), POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     };
-  }, [qrToken, createQrChallenge, pollStatus, isPhone]);
+  }, [qrToken, createQrChallenge, pollStatus]);
 
   useEffect(() => {
     return () => {
@@ -225,12 +223,47 @@ export default function LoginPage() {
   const handleLogin = async (e) => {
     e.preventDefault();
     setApiError(null);
-    if (!form.username || !form.password) {
+    if (!form.username) {
       setApiError({ message: t('auth.fillAll') });
       return;
     }
     setLoading(true);
     try {
+      if (isSettingInitialPassword) {
+        if (!initialPasswordForm.activationCode || !initialPasswordForm.newPassword || !initialPasswordForm.confirmPassword) {
+          setApiError({ message: t('auth.fillAll') });
+          return;
+        }
+        if (initialPasswordForm.newPassword.length < 6) {
+          setApiError({ message: t('auth.minimumPassword') });
+          return;
+        }
+        if (initialPasswordForm.newPassword !== initialPasswordForm.confirmPassword) {
+          setApiError({ message: t('auth.passwordMismatch') });
+          return;
+        }
+        const result = await api.post('/api/auth/first-password', {
+          username: form.username,
+          activationCode: initialPasswordForm.activationCode,
+          newPassword: initialPasswordForm.newPassword,
+        });
+        setSession(result.user, result.token, result.mode || 'my_device');
+        success(t('common.success'));
+        navigate(returnFrom, { replace: true });
+        return;
+      }
+
+      if (!form.password) {
+        const result = await api.post('/api/auth/login', { username: form.username });
+        if (result?.setupRequired) {
+          setIsSettingInitialPassword(true);
+          setApiError(null);
+          return;
+        }
+        setApiError({ message: t('auth.fillAll') });
+        return;
+      }
+
       await login(form);
       success(t('common.success'));
       navigate(returnFrom, { replace: true });
@@ -291,26 +324,47 @@ export default function LoginPage() {
 
           <div style={styles.formSide}>
             <div style={{ color: '#b9a6a2', fontSize: '0.95rem', marginBottom: '0.6rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>FUZZ</div>
-            <h3 style={styles.title}>{t('auth.loginTitle')}</h3>
+            <h3 style={styles.title}>{isSettingInitialPassword ? t('auth.setupPasswordTitle') : t('auth.loginTitle')}</h3>
             {apiErrorMessage && <div style={styles.errorBox}>{apiErrorMessage}</div>}
 
             <form onSubmit={handleLogin}>
               <div style={{ marginBottom: '1.2rem' }}>
                 <label htmlFor="login-username" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.usernamePlaceholder')}</label>
-                <input id="login-username" type="text" style={styles.input} placeholder={t('auth.usernamePlaceholder')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="username" />
+                <input id="login-username" type="text" style={styles.input} placeholder={t('auth.usernamePlaceholder')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="username" readOnly={isSettingInitialPassword} />
               </div>
-              <div style={{ marginBottom: '1.2rem' }}>
-                <label htmlFor="login-password" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.passwordPlaceholder')}</label>
-                <input id="login-password" type="password" style={styles.input} placeholder={t('auth.passwordPlaceholder')} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="current-password" />
-              </div>
+              {isSettingInitialPassword ? (
+                <>
+                  <div style={{ marginBottom: '1.2rem' }}>
+                    <label htmlFor="activation-code" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.activationCode')}</label>
+                    <input id="activation-code" type="text" style={styles.input} value={initialPasswordForm.activationCode} onChange={(e) => setInitialPasswordForm({ ...initialPasswordForm, activationCode: e.target.value })} autoComplete="one-time-code" />
+                  </div>
+                  <div style={{ marginBottom: '1.2rem' }}>
+                    <label htmlFor="initial-password" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.newPassword')}</label>
+                    <input id="initial-password" type="password" style={styles.input} value={initialPasswordForm.newPassword} onChange={(e) => setInitialPasswordForm({ ...initialPasswordForm, newPassword: e.target.value })} autoComplete="new-password" />
+                  </div>
+                  <div style={{ marginBottom: '1.2rem' }}>
+                    <label htmlFor="confirm-initial-password" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.confirmPassword')}</label>
+                    <input id="confirm-initial-password" type="password" style={styles.input} value={initialPasswordForm.confirmPassword} onChange={(e) => setInitialPasswordForm({ ...initialPasswordForm, confirmPassword: e.target.value })} autoComplete="new-password" />
+                  </div>
+                </>
+              ) : (
+                <div style={{ marginBottom: '1.2rem' }}>
+                  <label htmlFor="login-password" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.passwordPlaceholder')}</label>
+                  <input id="login-password" type="password" style={styles.input} placeholder={t('auth.passwordPlaceholder')} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="current-password" />
+                </div>
+              )}
               <button type="submit" style={styles.btnPrimary} disabled={loading}>
-                {loading ? t('auth.signingIn') : t('auth.signIn')}
+                {loading ? t('auth.signingIn') : (isSettingInitialPassword ? t('auth.setupPassword') : t('auth.signIn'))}
               </button>
             </form>
 
-            <div style={{ marginTop: '1rem', fontSize: '0.85rem' }}>
+            {isSettingInitialPassword ? (
+              <button type="button" onClick={() => { setIsSettingInitialPassword(false); setInitialPasswordForm({ activationCode: '', newPassword: '', confirmPassword: '' }); setApiError(null); }} style={{ marginTop: '1rem', padding: 0, background: 'none', border: 0, color: '#b9a6a2', textDecoration: 'underline', cursor: 'pointer' }}>
+                {t('auth.backToLogin')}
+              </button>
+            ) : <div style={{ marginTop: '1rem', fontSize: '0.85rem' }}>
               <Link to="/reset-password" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.forgotPassword')}</Link>
-            </div>
+            </div>}
             {isPhone && (
               <Link to="/qr-scanner" style={{ marginTop: '1rem', color: '#f0b44d', textDecoration: 'underline', fontSize: '0.95rem' }}>
                 {t('auth.qrScannerLink')}
@@ -318,7 +372,7 @@ export default function LoginPage() {
             )}
           </div>
 
-          {!isPhone && <div style={styles.qrSide}>
+          <div style={styles.qrSide}>
               <h3 style={styles.title}>{t('auth.qrTitle')}</h3>
               <QRBoundary>
                 <div style={styles.qrBox}>
@@ -353,7 +407,7 @@ export default function LoginPage() {
                   {t('common.retry')}
                 </button>
               )}
-          </div>}
+          </div>
 
         </div>
 

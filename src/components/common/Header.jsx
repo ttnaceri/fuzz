@@ -7,7 +7,7 @@ import Navigation from './Navigation.jsx';
 import SearchBar from './SearchBar.jsx';
 import useToast from '../hooks/useToast.js';
 import UrlBar from './UrlBar.jsx';
-import { isMobileDevice } from '../utils/device.js';
+import { isMobileDevice, isMobileOrTabletDevice } from '../utils/device.js';
 
 export default function Header() {
   const { user, isAuthenticated, isAdmin, switchAccount, signOut, getSavedAccounts } = useAuth();
@@ -17,6 +17,7 @@ export default function Header() {
   const navigate = useNavigate();
 
   const [isMobile] = useState(isMobileDevice);
+  const [isMobileOrTablet] = useState(isMobileOrTabletDevice);
   const isDesktopApp = Boolean(window.fuzzDesktop);
   const isWebAppInstalled = window.matchMedia('(display-mode: standalone)').matches
     || window.navigator.standalone === true;
@@ -26,7 +27,7 @@ export default function Header() {
   const menuRef = useRef(null);
 
   useEffect(() => {
-    if (isDesktopApp || !isMobile || isWebAppInstalled) return undefined;
+    if (isDesktopApp || !isMobileOrTablet || isWebAppInstalled) return undefined;
 
     const handleInstallPrompt = (event) => {
       event.preventDefault();
@@ -34,7 +35,7 @@ export default function Header() {
     };
     window.addEventListener('beforeinstallprompt', handleInstallPrompt);
     return () => window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
-  }, [isDesktopApp, isMobile, isWebAppInstalled]);
+  }, [isDesktopApp, isMobileOrTablet, isWebAppInstalled]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -130,7 +131,7 @@ export default function Header() {
         {!isMobile && <SearchBar />}
 
         <div className="header__actions" style={{ marginLeft: '1rem', flexShrink: 0 }}>
-          {!isDesktopApp && !isMobile && (
+          {!isDesktopApp && !isMobileOrTablet && (
             <a
               href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
               className="btn btn-primary btn-sm"
@@ -140,7 +141,7 @@ export default function Header() {
               {t('header.setupDownload')}
             </a>
           )}
-          {!isDesktopApp && isMobile && !isWebAppInstalled && (
+          {!isDesktopApp && isMobileOrTablet && !isWebAppInstalled && (
             <button
               type="button"
               onClick={handleInstallWebApp}

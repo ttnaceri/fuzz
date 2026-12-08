@@ -6,6 +6,7 @@
 // MUHIM: verifyToken(c.env) — env uzatiladi, c emas.
 
 import { verifyToken } from '../utils/jwt.js';
+import { ensureFuzzIdSchema } from '../utils/fuzzId.js';
 
 export const ROLE_PERMISSION_KEYS = [
   'view_dashboard',
@@ -140,8 +141,9 @@ export async function getAuthUser(c) {
     if (!payload?.sub) return null;
 
     await ensureRoleSchema(c.env.DB);
+    await ensureFuzzIdSchema(c.env.DB);
     const user = await c.env.DB.prepare(`
-      SELECT users.id, users.username, users.email, users.role, users.role_id,
+      SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
         users.balance, users.telegram_id, users.language, users.created_at,
         roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users

@@ -6,14 +6,22 @@ import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
 import { authService } from '../services/authService.js';
 import Sidebar from '../common/Sidebar.jsx';
+import { applyReducedMotionPreference, getPreferences, updatePreferences } from '../utils/preferences.js';
+import { stopNotificationSound } from '../hooks/useSound.js';
 
 export default function SettingsPage() {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const { user, refreshUser, logout } = useAuth();
   const { success, error: toastError } = useToast();
-  const { t } = useLanguage();
+  const { lang, setLang, t } = useLanguage();
   const navigate = useNavigate();
 
+  const [notificationSound, setNotificationSound] = useState(
+    () => getPreferences().notificationSound !== false,
+  );
+  const [reduceMotion, setReduceMotion] = useState(
+    () => getPreferences().reduceMotion === true,
+  );
   const [tgStep, setTgStep] = useState(1);
   const [newTgId, setNewTgId] = useState('');
   const [tgCode, setTgCode] = useState('');
@@ -22,6 +30,20 @@ export default function SettingsPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteLoading, setDeleteLoading] = useState(false);
+
+  const handleNotificationSoundChange = (event) => {
+    const enabled = event.target.checked;
+    setNotificationSound(enabled);
+    updatePreferences({ notificationSound: enabled });
+    if (!enabled) stopNotificationSound();
+  };
+
+  const handleReduceMotionChange = (event) => {
+    const enabled = event.target.checked;
+    setReduceMotion(enabled);
+    updatePreferences({ reduceMotion: enabled });
+    applyReducedMotionPreference(enabled);
+  };
 
   const handleRequestTelegram = async (e) => {
     e.preventDefault();
@@ -86,11 +108,53 @@ export default function SettingsPage() {
       <div style={{ flex: 1, padding: '1.5rem' }}>
         <h1 className="page-title">{t('settings.title')}</h1>
 
-        {/* Theme */}
         <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
-          <h3 style={{ color: '#f5eeee', marginBottom: '0.5rem' }}>{t('settings.theme')}</h3>
-          <p>{t('settings.theme')}: <strong>{theme === 'dark' ? t('settings.themeDark') : t('settings.themeLight')}</strong></p>
-          <button className="btn btn-secondary mt-2" onClick={toggleTheme}>{t('settings.theme')}</button>
+          <h3 style={{ color: '#f5eeee', marginBottom: '0.5rem' }}>{t('settings.appearance')}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+            <div>
+              <label htmlFor="settings-theme" className="form-label">{t('settings.theme')}</label>
+              <select id="settings-theme" className="form-input" value={theme} onChange={(event) => setTheme(event.target.value)}>
+                <option value="dark">{t('settings.themeDark')}</option>
+                <option value="light">{t('settings.themeLight')}</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="settings-language" className="form-label">{t('settings.language')}</label>
+              <select id="settings-language" className="form-input" value={lang} onChange={(event) => setLang(event.target.value)}>
+                <option value="uz">O‘zbekcha</option>
+                <option value="ru">Русский</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+          <h3 style={{ color: '#f5eeee', marginBottom: '1rem' }}>{t('settings.preferences')}</h3>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', marginBottom: '1rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={notificationSound}
+              onChange={handleNotificationSoundChange}
+              style={{ width: '1.1rem', height: '1.1rem', marginTop: '0.15rem', accentColor: '#8a1200' }}
+            />
+            <span>
+              <strong>{t('settings.notificationSound')}</strong>
+              <span style={{ display: 'block', color: '#b9a6a2', fontSize: '0.9rem' }}>{t('settings.notificationSoundDescription')}</span>
+            </span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={reduceMotion}
+              onChange={handleReduceMotionChange}
+              style={{ width: '1.1rem', height: '1.1rem', marginTop: '0.15rem', accentColor: '#8a1200' }}
+            />
+            <span>
+              <strong>{t('settings.reduceMotion')}</strong>
+              <span style={{ display: 'block', color: '#b9a6a2', fontSize: '0.9rem' }}>{t('settings.reduceMotionDescription')}</span>
+            </span>
+          </label>
         </div>
 
         {/* Telegram ID */}

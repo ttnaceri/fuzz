@@ -1,7 +1,10 @@
 import { Hono } from 'hono';
 import { getAuthUser, requireAuth, requireSelfOrAdmin, isAdminRole } from './middleware/auth.js';
 import { checkoutGames, CheckoutError } from './utils/gameCheckout.js';
+import { formatPurchaseHistory } from './utils/consoleCommands.js';
 import { PromoCodeError, redeemPromoCode, validatePromoCode } from './utils/promoCodes.js';
+import { GiftTransferError, transferGame, transferGiftCard } from './utils/gifts.js';
+import { ensureFirstPasswordTable } from './utils/firstPasswordSetup.js';
 
 const userApp = new Hono();
 
@@ -11,8 +14,17 @@ userApp.use('/promocodes/*', requireAuth);
 userApp.use('/wishlist', requireAuth);
 userApp.use('/wishlist/*', requireAuth);
 userApp.use('/games/track-time', requireAuth);
+userApp.use('/gifts/*', requireAuth);
 
 const stripUrl = ({ game_url, ...rest }) => rest;
+
+function giftErrorResponse(c, error) {
+  if (error instanceof GiftTransferError) {
+    return c.json({ error: error.message }, error.status);
+  }
+  console.error('[gifts] Sovg‘ani o‘tkazishda xatolik:', error?.message || error);
+  return c.json({ error: 'Sovg‘ani o‘tkazishda server xatosi' }, 500);
+}
 
 const getConsoleCards = (env) => [
   {
@@ -60,6 +72,34 @@ userApp.get('/users/:userId/owns/:gameId', async (c) => {
     ).bind(c.req.param('userId'), c.req.param('gameId')).first();
     return c.json({ owned: !!owned });
   } catch (err) { return c.json({ owned: false }); }
+});
+
+userApp.post('/gifts/game', async (c) => {
+  try {
+    const sender = c.get('user');
+    const { recipient, gameId } = await c.req.json();
+    const result = await transferGame(c.env.DB, sender.id, recipient, gameId);
+    return c.json({
+      message: `${result.gameTitle} тоглоом ${result.recipientUsername} хэрэглэгчид шилжлээ.`,
+      ...result,
+    });
+  } catch (error) {
+    return giftErrorResponse(c, error);
+  }
+});
+
+userApp.post('/gifts/card', async (c) => {
+  try {
+    const sender = c.get('user');
+    const { recipient, amount } = await c.req.json();
+    const result = await transferGiftCard(c.env.DB, sender.id, recipient, amount);
+    return c.json({
+      message: `$${result.amount} ${result.recipientUsername} хэрэглэгч рүү амжилттай шилжлээ.`,
+      ...result,
+    });
+  } catch (error) {
+    return giftErrorResponse(c, error);
+  }
 });
 
 // FAQAT USERNAME'NI YANGILASH
@@ -200,6 +240,7 @@ userApp.post('/users/:userId/telegram/verify', async (c) => {
 // ==========================================
 userApp.delete('/users/:userId/danger', async (c) => {
   try {
+    await ensureFirstPasswordTable(c.env.DB);
     const userId = c.req.param('userId');
     const me = await getAuthUser(c);
     if (me.id !== userId && !isAdminRole(me.role)) {
@@ -214,6 +255,7 @@ userApp.delete('/users/:userId/danger', async (c) => {
       c.env.DB.prepare('DELETE FROM payment_requests WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM payments WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(userId),
+      c.env.DB.prepare('DELETE FROM first_password_codes WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM telegram_change_codes WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
     ]);
@@ -348,14 +390,14 @@ userApp.delete('/wishlist/:userId/:gameId', async (c) => {
 userApp.get('/games/:id/play', requireAuth, async (c) => {
   try {
     const me = await getAuthUser(c);
-    const game = await c.env.DB.prepare('SELECT game_url, price, discount FROM games WHERE id = ?').bind(c.req.param('id')).first();
+    const game = await c.env.DB.prepare('SELECT title, game_url, price, discount FROM games WHERE id = ?').bind(c.req.param('id')).first();
     if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
     const isFree = !(Number(game.price) > 0) || Number(game.discount) >= 100;
     if (!isFree && !isAdminRole(me.role)) {
       const owned = await c.env.DB.prepare('SELECT id FROM user_library WHERE user_id = ? AND game_id = ?').bind(me.id, c.req.param('id')).first();
       if (!owned) return c.json({ error: 'Bu o\'yinni avval sotib oling' }, 403);
     }
-    return c.json({ game_url: game.game_url });
+    return c.json({ game_url: game.game_url, title: game.title });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
 });
 
@@ -528,11 +570,49 @@ userApp.post('/console/command', async (c) => {
       return c.json({
         message: [
           `Username: ${me.username}`,
+          `Fuzz ID: ${me.fuzz_id || 'Not set'}`,
           `Role: ${me.custom_role_name || me.role}`,
           `Telegram ID: ${me.telegram_id || 'Not linked'}`,
           `Email: ${me.email || 'Not set'}`,
         ].join('\n'),
       });
+    }
+
+    if (normalized.startsWith('gift game ') || normalized.startsWith('gift card ')) {
+      try {
+        const gameGift = command.match(/^gift\s+game\s+(\S+)\s+(.+)$/i);
+        if (gameGift) {
+          let gameSelector = gameGift[2].trim();
+          if (
+            (gameSelector.startsWith('"') && gameSelector.endsWith('"'))
+            || (gameSelector.startsWith("'") && gameSelector.endsWith("'"))
+          ) {
+            gameSelector = gameSelector.slice(1, -1);
+          }
+          const result = await transferGame(c.env.DB, me.id, gameGift[1], gameSelector);
+          return c.json({ message: `${result.gameTitle} o‘yini ${result.recipientUsername} ga o‘tkazildi.` });
+        }
+
+        const cardGift = command.match(/^gift\s+card\s+(\S+)\s+(\d+(?:\.\d+)?)$/i);
+        if (cardGift) {
+          const result = await transferGiftCard(c.env.DB, me.id, cardGift[1], cardGift[2]);
+          return c.json({ message: `$${result.amount} ${result.recipientUsername} ga yuborildi.` });
+        }
+        return c.json({ error: 'Ishlatish: gift game <username yoki Fuzz ID> "<o‘yin nomi>" | gift card <username yoki Fuzz ID> <miqdor>' }, 400);
+      } catch (error) {
+        return giftErrorResponse(c, error);
+      }
+    }
+
+    if (normalized === 'gift' || normalized.startsWith('gift ')) {
+      return c.json({ error: 'Ishlatish: gift game <username yoki Fuzz ID> "<o‘yin nomi>" | gift card <username yoki Fuzz ID> <miqdor>' }, 400);
+    }
+
+    if (normalized === 'purchases') {
+      const result = await c.env.DB.prepare(
+        'SELECT amount_usd, stars_paid, created_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 5'
+      ).bind(me.id).all();
+      return c.json({ message: formatPurchaseHistory(result.results || []) });
     }
 
     if (normalized === 'refill card') {

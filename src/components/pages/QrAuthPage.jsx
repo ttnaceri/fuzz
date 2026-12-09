@@ -10,7 +10,7 @@ const TOKEN_RE = /^[a-f0-9]{64}$/;
 export default function QrAuthPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { user, logout, loading } = useAuth();
+  const { user, loading } = useAuth();
   const { t } = useLanguage();
   const token = params.get('token') || '';
 
@@ -20,8 +20,14 @@ export default function QrAuthPage() {
   const [guestHours, setGuestHours] = useState(1);
   const [code, setCode] = useState('');
   const [selectedLabel, setSelectedLabel] = useState('');
+  const [approvalToken, setApprovalToken] = useState('');
+  const [approvalUsername, setApprovalUsername] = useState('');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [secureSetupRequired, setSecureSetupRequired] = useState(false);
 
   const hasSessionToken = Boolean(storage.getAuth()?.token || storage.getAuthSession()?.token);
+  const canApprove = hasSessionToken || Boolean(approvalToken);
 
   useEffect(() => {
     if (state !== 'approved') return;
@@ -30,15 +36,10 @@ export default function QrAuthPage() {
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [state, navigate]);
 
-  const reLogin = async () => {
-    await logout();
-    navigate('/login', { replace: true, state: { from: `/qr-auth?token=${token}` } });
-  };
-
   const getJwt = () => storage.getAuth()?.token || storage.getAuthSession()?.token;
 
   const callApi = async (endpoint, body) => {
-    const jwt = getJwt();
+    const jwt = approvalToken || getJwt();
     if (!jwt) throw new Error('Sessiya topilmadi. Qaytadan login qiling.');
 
     const res = await fetch(`${config.apiBaseUrl}/api/auth/qr/${endpoint}`, {
@@ -52,6 +53,35 @@ export default function QrAuthPage() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     return data;
+  };
+
+  const approveWithPassword = async (event) => {
+    event.preventDefault();
+    setErrorMsg('');
+    setState('sending');
+    try {
+      const res = await fetch(`${config.apiBaseUrl}/api/auth/qr/password-approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, username: loginUsername, password: loginPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSecureSetupRequired(data?.code === 'FUZZ_SECURE_SETUP_REQUIRED');
+        if (data?.code === 'FUZZ_SECURE_SETUP_REQUIRED') setErrorMsg(`${data.error}. ${t('auth.qrSecureSetupHint')}`);
+        else setErrorMsg(data?.error || `HTTP ${res.status}`);
+        setState('confirm');
+        return;
+      }
+      setApprovalToken(data.approvalToken);
+      setApprovalUsername(data.user?.username || loginUsername);
+      setLoginPassword('');
+      setSecureSetupRequired(false);
+      setState('confirm');
+    } catch (error) {
+      setErrorMsg(error.message || t('auth.qrPasswordError'));
+      setState('confirm');
+    }
   };
 
   // 1. Rejim tanlash
@@ -161,13 +191,48 @@ export default function QrAuthPage() {
     );
   }
 
-  if (!hasSessionToken) {
+  if (!canApprove) {
     return (
       <div style={box}>
         <i className="fa-solid fa-lock" style={{ fontSize: '2.5rem', color: '#8a1200' }} />
-        <h3 style={{ margin: '1rem 0 0.5rem' }}>Please sign in again</h3>
-        <p style={{ color: '#b9a6a2', fontSize: '0.9rem' }}>Sign in on this phone first. You'll come back here automatically.</p>
-        <button type="button" style={{ ...primary, marginTop: '1.5rem' }} onClick={reLogin}>Sign in</button>
+        <h3 style={{ margin: '1rem 0 0.5rem' }}>{t('auth.qrPasswordTitle')}</h3>
+        <p style={{ color: '#b9a6a2', fontSize: '0.9rem' }}>{t('auth.qrPasswordInfo')}</p>
+        {errorMsg && (
+          <div style={{ margin: '1rem 0', padding: '0.8rem', borderRadius: 4, border: '1px solid #ed5555', color: '#ed5555', background: 'rgba(237,85,85,0.1)', fontSize: '0.85rem' }}>
+            {errorMsg}
+          </div>
+        )}
+        {secureSetupRequired && (
+          <Link to="/login" state={{ from: `/qr-auth?token=${token}` }} style={{ ...secondary, display: 'block', marginBottom: '1rem', textDecoration: 'none', boxSizing: 'border-box' }}>
+            {t('auth.qrSecureSetupLink')}
+          </Link>
+        )}
+        <form onSubmit={approveWithPassword}>
+          <input
+            type="text"
+            autoComplete="username"
+            value={loginUsername}
+            onChange={(event) => setLoginUsername(event.target.value)}
+            placeholder={t('auth.usernamePlaceholder')}
+            aria-label={t('auth.usernamePlaceholder')}
+            style={{ ...input, marginTop: '0.75rem' }}
+            required
+          />
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={loginPassword}
+            onChange={(event) => setLoginPassword(event.target.value)}
+            placeholder={t('auth.passwordPlaceholder')}
+            aria-label={t('auth.passwordPlaceholder')}
+            style={{ ...input, marginTop: '0.75rem' }}
+            required
+          />
+          <button type="submit" style={{ ...primary, marginTop: '1rem' }} disabled={state === 'sending'}>
+            <i className={state === 'sending' ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-arrow-right-to-bracket'} />
+            <span style={{ flex: 1 }}>{state === 'sending' ? t('auth.signingIn') : t('auth.qrPasswordSubmit')}</span>
+          </button>
+        </form>
       </div>
     );
   }
@@ -199,7 +264,7 @@ export default function QrAuthPage() {
         </h3>
         <p style={{ color: '#b9a6a2', fontSize: '0.9rem' }}>
           {showCheck
-            ? `Kompyuteringiz ${user?.username ? user.username + ' ' : ''}sifatida kirdi.`
+            ?             `Kompyuteringiz ${(user?.username || approvalUsername) ? (user?.username || approvalUsername) + ' ' : ''}sifatida kirdi.`
             : 'Kompyuteringiz uchun sessiya yaratilmoqda...'}
         </p>
         {showCheck && selectedLabel && (

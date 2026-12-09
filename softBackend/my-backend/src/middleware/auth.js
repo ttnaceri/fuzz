@@ -140,7 +140,7 @@ export async function getAuthUser(c) {
       return null;
     }
 
-    if (!payload?.sub) return null;
+    if (!payload?.sub || payload.purpose) return null;
 
     await ensureRoleSchema(c.env.DB);
     await ensureFuzzIdSchema(c.env.DB);

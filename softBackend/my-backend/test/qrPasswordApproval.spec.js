@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+import qrApp from '../src/qrAuth.js';
+import { hashPassword } from '../src/utils/password.js';
+
+const JWT_SECRET = 'test-secret-for-qr-password-approval';
+const QR_TOKEN = 'a'.repeat(64);
+
+function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure-secret' } = {}) {
+  const user = {
+    id: 'user-1',
+    username: 'qr-user',
+    password: null,
+    role: 'user',
+    secure_secret: secureSecret,
+    ban_expires_at: null,
+  };
+  const challenge = { token: QR_TOKEN, status: 'pending', expires_at: expiresAt, auth_attempts: 0 };
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      const statement = {
+        sql,
+        args: [],
+        bind(...args) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          statements.push({ sql, args: this.args });
+          if (sql.includes('UPDATE qr_sessions SET auth_attempts')) {
+            if (challenge.status === 'pending' && challenge.expires_at > this.args[1] && challenge.auth_attempts < 5) {
+              challenge.auth_attempts += 1;
+              return { meta: { changes: 1 } };
+            }
+            return { meta: { changes: 0 } };
+          }
+          if (sql.includes("UPDATE qr_sessions SET status = 'approved'")) {
+            if (challenge.status === 'pending' && challenge.expires_at > this.args[4]) {
+              challenge.status = 'approved';
+              return { meta: { changes: 1 } };
+            }
+            return { meta: { changes: 0 } };
+          }
+          return { meta: { changes: 1 } };
+        },
+        async first() {
+          if (sql.includes('SELECT token, expires_at, auth_attempts')) {
+            return challenge.status === 'pending' && challenge.expires_at > this.args[1] ? challenge : null;
+          }
+          if (sql.includes('SELECT * FROM users WHERE username')) {
+            return this.args[0] === user.username ? user : null;
+          }
+          if (sql.includes('SELECT * FROM users WHERE id')) {
+            return this.args[0] === user.id ? user : null;
+          }
+          if (sql.includes('SELECT secure_secret FROM users')) {
+            return { secure_secret: user.secure_secret };
+          }
+          return null;
+        },
+      };
+      return statement;
+    },
+  };
+  return { db, challenge, statements, user };
+}
+
+async function post(db, path, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return qrApp.request(path, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  }, { DB: db, JWT_SECRET });
+}
+
+describe('password approval for QR login', () => {
+  it('issues a QR-bound approval credential and allows it to approve that QR only', async () => {
+    const { db, challenge, user } = createDb();
+    user.password = await hashPassword('correct-password');
+
+    const login = await post(db, '/auth/qr/password-approve', {
+      token: QR_TOKEN,
+      username: user.username,
+      password: 'correct-password',
+    });
+    const loginData = await login.json();
+
+    expect(login.status).toBe(200);
+    expect(loginData.approvalToken).toBeTruthy();
+    expect(loginData.token).toBeUndefined();
+    expect(loginData.user.username).toBe(user.username);
+
+    const mismatchedQr = await post(db, '/auth/qr/approve', {
+      token: 'b'.repeat(64),
+      mode: 'fuzz_client',
+    }, loginData.approvalToken);
+    expect(mismatchedQr.status).toBe(401);
+    expect(challenge.status).toBe('pending');
+
+    const approved = await post(db, '/auth/qr/approve', {
+      token: QR_TOKEN,
+      mode: 'fuzz_client',
+    }, loginData.approvalToken);
+    expect(approved.status).toBe(200);
+    expect(challenge.status).toBe('approved');
+  });
+
+  it('rejects invalid credentials, expired challenges, and accounts without Fuzz Secure', async () => {
+    const invalid = createDb();
+    invalid.user.password = await hashPassword('correct-password');
+    const badPassword = await post(invalid.db, '/auth/qr/password-approve', {
+      token: QR_TOKEN,
+      username: invalid.user.username,
+      password: 'wrong-password',
+    });
+    expect(badPassword.status).toBe(401);
+    expect(invalid.challenge.auth_attempts).toBe(1);
+
+    const expired = createDb({ expiresAt: Date.now() - 1 });
+    expired.user.password = await hashPassword('correct-password');
+    const expiredQr = await post(expired.db, '/auth/qr/password-approve', {
+      token: QR_TOKEN,
+      username: expired.user.username,
+      password: 'correct-password',
+    });
+    expect(expiredQr.status).toBe(410);
+
+    const unconfigured = createDb({ secureSecret: null });
+    unconfigured.user.password = await hashPassword('correct-password');
+    const noSecure = await post(unconfigured.db, '/auth/qr/password-approve', {
+      token: QR_TOKEN,
+      username: unconfigured.user.username,
+      password: 'correct-password',
+    });
+    expect(noSecure.status).toBe(403);
+    expect((await noSecure.json()).code).toBe('FUZZ_SECURE_SETUP_REQUIRED');
+  });
+});

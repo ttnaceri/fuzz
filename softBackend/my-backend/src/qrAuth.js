@@ -1,9 +1,10 @@
 // softBackend/my-backend/src/qrAuth.js
 import { Hono } from 'hono';
-import { createToken } from './utils/jwt.js';
+import { createToken, verifyToken } from './utils/jwt.js';
+import { hashPassword, verifyPassword } from './utils/password.js';
 import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
 import { ensureFuzzIdSchema } from './utils/fuzzId.js';
-import { ensureFuzzSecureSchema } from './utils/fuzzSecure.js';
+import { ensureFuzzSecureSchema, restoreExpiredUserBan } from './utils/fuzzSecure.js';
 
 const QR_TTL_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -58,6 +59,7 @@ export async function ensureQrTable(db) {
       guest_hours INTEGER DEFAULT 1,
       code TEXT,
       code_expires_at INTEGER,
+      auth_attempts INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL
     );
@@ -66,6 +68,7 @@ export async function ensureQrTable(db) {
   try { await db.prepare("ALTER TABLE qr_sessions ADD COLUMN guest_hours INTEGER DEFAULT 1").run(); } catch {}
   try { await db.prepare("ALTER TABLE qr_sessions ADD COLUMN code TEXT").run(); } catch {}
   try { await db.prepare("ALTER TABLE qr_sessions ADD COLUMN code_expires_at INTEGER").run(); } catch {}
+  try { await db.prepare("ALTER TABLE qr_sessions ADD COLUMN auth_attempts INTEGER NOT NULL DEFAULT 0").run(); } catch {}
 }
 
 async function sendBotCode(botToken, chatId, code) {
@@ -101,6 +104,8 @@ qrApp.use('/auth/qr/*', async (c, next) => {
 
 qrApp.post('/auth/qr/create', async (c) => {
   try {
+    const body = await c.req.json().catch(() => ({}));
+    const mode = ['my_device', 'fuzz_client'].includes(body.mode) ? body.mode : 'my_device';
     const now = Date.now();
     try {
       await c.env.DB.prepare('DELETE FROM qr_sessions WHERE expires_at < ?').bind(now - QR_TTL_MS).run();
@@ -111,14 +116,112 @@ qrApp.post('/auth/qr/create', async (c) => {
     const ua = (c.req.header('User-Agent') || '').slice(0, 200);
 
     await c.env.DB.prepare(
-      'INSERT INTO qr_sessions (token, status, user_agent, created_at, expires_at) VALUES (?, ?, ?, ?, ?)'
-    ).bind(token, 'pending', ua, now, expiresAt).run();
+      'INSERT INTO qr_sessions (token, status, user_agent, mode, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(token, 'pending', ua, mode, now, expiresAt).run();
 
     return c.json({ token, expiresAt, ttlMs: QR_TTL_MS });
   } catch (err) {
     return c.json({ error: 'QR yaratishda xato', detail: String(err?.message || err) }, 500);
   }
 });
+
+qrApp.post('/auth/qr/password-approve', async (c) => {
+  try {
+    const { token, username, password } = await c.req.json();
+    const normalizedUsername = typeof username === 'string' ? username.trim() : '';
+    if (!TOKEN_RE.test(token || '') || !normalizedUsername || typeof password !== 'string' || !password) {
+      return c.json({ error: 'QR kodi, username va parolni kiriting' }, 400);
+    }
+
+    const challenge = await c.env.DB.prepare(`
+      SELECT token, expires_at, auth_attempts
+      FROM qr_sessions
+      WHERE token = ? AND status = 'pending' AND expires_at > ?
+    `).bind(token, Date.now()).first();
+    if (!challenge) return c.json({ error: 'QR muddati tugagan yoki allaqachon ishlatilgan', code: 'QR_EXPIRED' }, 410);
+    if (Number(challenge.auth_attempts || 0) >= 5) {
+      return c.json({ error: 'Urinishlar tugadi. Yangi QR kod yarating.', code: 'QR_ATTEMPTS_EXHAUSTED' }, 429);
+    }
+
+    await ensureFuzzSecureSchema(c.env.DB);
+    const user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?')
+      .bind(normalizedUsername).first();
+    const { ok, needsRehash } = user
+      ? await verifyPassword(password, user.password)
+      : { ok: false, needsRehash: false };
+    if (!user || !ok) {
+      const attempt = await c.env.DB.prepare(`
+        UPDATE qr_sessions SET auth_attempts = auth_attempts + 1
+        WHERE token = ? AND status = 'pending' AND expires_at > ? AND auth_attempts < 5
+      `).bind(token, Date.now()).run();
+      if (attempt?.meta?.changes !== 1) {
+        return c.json({ error: 'Urinishlar tugadi. Yangi QR kod yarating.', code: 'QR_ATTEMPTS_EXHAUSTED' }, 429);
+      }
+      return c.json({ error: 'Parol yoki username xato' }, 401);
+    }
+
+    const banState = await restoreExpiredUserBan(c.env.DB, user);
+    if (banState?.role === 'banned') {
+      return c.json({
+        error: 'Akkaunt bloklangan',
+        reason: banState.ban_reason || null,
+        expiresAt: banState.ban_expires_at || null,
+      }, 403);
+    }
+    if (!user.secure_secret) {
+      return c.json({
+        error: 'QR orqali kirishdan oldin parol bilan kirib Fuzz Secure sozlamasini yakunlang',
+        code: 'FUZZ_SECURE_SETUP_REQUIRED',
+      }, 403);
+    }
+    if (needsRehash) {
+      await c.env.DB.prepare('UPDATE users SET password = ? WHERE id = ?')
+        .bind(await hashPassword(password), user.id).run();
+    }
+
+    const ttlSeconds = Math.max(1, Math.ceil((Number(challenge.expires_at) - Date.now()) / 1000));
+    const approvalToken = await createToken({
+      sub: user.id,
+      purpose: 'fuzz_qr_approval',
+      qrToken: token,
+    }, c.env, ttlSeconds);
+    return c.json({
+      approvalToken,
+      user: { id: user.id, username: user.username },
+      expiresAt: challenge.expires_at,
+    });
+  } catch (error) {
+    console.error('[qr-auth] Password approval failed:', error?.message || error);
+    return c.json({ error: 'QR login tasdiqlanmadi' }, 500);
+  }
+});
+
+async function getQrApprover(c, qrToken) {
+  const user = await getAuthUser(c);
+  if (user) return user;
+
+  const authorization = c.req.header('Authorization') || '';
+  if (!authorization.startsWith('Bearer ')) return null;
+  let payload;
+  try {
+    payload = await verifyToken(authorization.slice(7).trim(), c.env);
+  } catch {
+    return null;
+  }
+  if (
+    payload?.purpose !== 'fuzz_qr_approval'
+    || payload.qrToken !== qrToken
+    || typeof payload.sub !== 'string'
+  ) return null;
+
+  await ensureFuzzSecureSchema(c.env.DB);
+  const approver = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+    .bind(payload.sub).first();
+  if (!approver) return null;
+  const banState = await restoreExpiredUserBan(c.env.DB, approver);
+  if (banState?.role === 'banned' || !approver.secure_secret) return null;
+  return approver;
+}
 
 qrApp.get('/auth/qr/status', async (c) => {
   try {
@@ -165,7 +268,10 @@ qrApp.get('/auth/qr/status', async (c) => {
 // ==========================================
 qrApp.post('/auth/qr/approve', async (c) => {
   try {
-    const user = await getAuthUser(c);
+    const body = await c.req.json().catch(() => ({}));
+    const { token, mode, guestHours } = body;
+    if (!TOKEN_RE.test(token || '')) return c.json({ error: "Noto'g'ri QR kod" }, 400);
+    const user = await getQrApprover(c, token);
     if (!user) return c.json({ error: 'Tizimga kiring', code: 'AUTH_REQUIRED' }, 401);
     const secureState = await c.env.DB.prepare('SELECT secure_secret FROM users WHERE id = ?')
       .bind(user.id).first();
@@ -173,10 +279,6 @@ qrApp.post('/auth/qr/approve', async (c) => {
       return c.json({ error: 'Avval parol bilan kirib, Fuzz Secure sozlamasini yakunlang', code: 'FUZZ_SECURE_REQUIRED' }, 403);
     }
 
-    const body = await c.req.json().catch(() => ({}));
-    const { token, mode, guestHours } = body;
-
-    if (!TOKEN_RE.test(token || '')) return c.json({ error: "Noto'g'ri QR kod" }, 400);
     if (!SESSION_MODES.includes(mode)) return c.json({ error: "Noto'g'ri rejim" }, 400);
 
     // My Device uchun 2 xonali kod yuboramiz
@@ -222,10 +324,10 @@ qrApp.post('/auth/qr/approve', async (c) => {
 // ==========================================
 qrApp.post('/auth/qr/verify-code', async (c) => {
   try {
-    const user = await getAuthUser(c);
+    const { token, code } = await c.req.json().catch(() => ({}));
+    const user = await getQrApprover(c, token);
     if (!user) return c.json({ error: 'Tizimga kiring', code: 'AUTH_REQUIRED' }, 401);
 
-    const { token, code } = await c.req.json().catch(() => ({}));
     if (!TOKEN_RE.test(token || '')) return c.json({ error: "Noto'g'ri QR kod" }, 400);
     if (!/^\d{2}$/.test(String(code || ''))) return c.json({ error: 'Kod 2 xonali bo\'lishi kerak' }, 400);
 
@@ -258,10 +360,10 @@ qrApp.post('/auth/qr/verify-code', async (c) => {
 // ==========================================
 qrApp.post('/auth/qr/reject', async (c) => {
   try {
-    const user = await getAuthUser(c);
+    const { token } = await c.req.json().catch(() => ({}));
+    const user = await getQrApprover(c, token);
     if (!user) return c.json({ error: 'Tizimga kiring', code: 'AUTH_REQUIRED' }, 401);
 
-    const { token } = await c.req.json().catch(() => ({}));
     if (!TOKEN_RE.test(token || '')) return c.json({ error: "Noto'g'ri QR kod" }, 400);
 
     const res = await c.env.DB.prepare(

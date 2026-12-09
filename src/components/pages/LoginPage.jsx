@@ -93,8 +93,12 @@ export default function LoginPage() {
   const [secureChallenge, setSecureChallenge] = useState(null);
   const [secureSetupInfo, setSecureSetupInfo] = useState(null);
   const [secureCode, setSecureCode] = useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [useTelegramCode, setUseTelegramCode] = useState(false);
+  const [telegramCodeSending, setTelegramCodeSending] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState([]);
   const isDesktopApp = Boolean(window.fuzzDesktop);
-  const [isMobile, setIsMobile] = useState(!isDesktopApp && typeof window !== 'undefined' && window.innerWidth <= 1024);
+  const [isMobile, setIsMobile] = useState(!isDesktopApp && typeof window !== 'undefined' && window.innerWidth <= 680);
   const isPhone = isMobileDevice();
 
   const [qrToken, setQrToken] = useState('');
@@ -107,7 +111,7 @@ export default function LoginPage() {
   const navigatedRef = useRef(false);
 
   useEffect(() => {
-    const checkMobile = () => setIsMobile(!window.fuzzDesktop && window.innerWidth <= 1024);
+    const checkMobile = () => setIsMobile(!window.fuzzDesktop && window.innerWidth <= 680);
     checkMobile();
     window.addEventListener('resize', checkMobile);
     return () => window.removeEventListener('resize', checkMobile);
@@ -191,13 +195,14 @@ export default function LoginPage() {
 
   useEffect(() => {
     isMountedRef.current = true;
+    if (isPhone) return;
     if (!qrToken) { createQrChallenge(); return; }
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(() => pollStatus(qrToken), POLL_INTERVAL_MS);
     return () => {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     };
-  }, [qrToken, createQrChallenge, pollStatus]);
+  }, [qrToken, createQrChallenge, pollStatus, isPhone]);
 
   useEffect(() => {
     return () => {
@@ -225,8 +230,12 @@ export default function LoginPage() {
     navigate(returnFrom || '/account', { replace: true });
   };
 
-  const handleCloseDesktopLogin = () => {
-    window.fuzzDesktop?.controlWindow('close').catch((error) => {
+  const handleCloseLogin = () => {
+    if (!isDesktopApp) {
+      navigate('/');
+      return;
+    }
+    window.fuzzDesktop.controlWindow('close').catch((error) => {
       console.error('[desktop] Could not close login window:', error);
     });
   };
@@ -242,6 +251,8 @@ export default function LoginPage() {
     setSecureChallenge(result);
     setSecureSetupInfo(setupInfo);
     setSecureCode('');
+    setUseRecoveryCode(false);
+    setUseTelegramCode(false);
     setApiError(null);
   };
 
@@ -249,8 +260,20 @@ export default function LoginPage() {
     e.preventDefault();
     setApiError(null);
     if (secureChallenge) {
-      if (!/^\d{6}$/.test(secureCode)) {
+      if (secureChallenge.secureSetupRequired && !/^\d{6}$/.test(secureCode)) {
         setApiError({ message: t('auth.secureCodeLength') });
+        return;
+      }
+      if (!secureChallenge.secureSetupRequired && useRecoveryCode && !/^[A-Z0-9-]{12,64}$/i.test(secureCode)) {
+        setApiError({ message: t('auth.recoveryCodeInvalid') });
+        return;
+      }
+      if (!secureChallenge.secureSetupRequired && !useRecoveryCode && !/^\d{6}$/.test(secureCode)) {
+        setApiError({ message: t('auth.secureCodeLength') });
+        return;
+      }
+      if (!secureCode.trim()) {
+        setApiError({ message: secureChallenge.secureSetupRequired ? t('auth.secureCodeLength') : t('auth.secureCodeRequired') });
         return;
       }
       setLoading(true);
@@ -267,7 +290,11 @@ export default function LoginPage() {
         if (!result?.token || !result?.user) throw new Error(t('auth.secureChallengeError'));
         setSession(result.user, result.token, result.mode || 'my_device');
         success(t('common.success'));
-        navigate(returnFrom, { replace: true });
+        if (result.recoveryCodes?.length) {
+          setRecoveryCodes(result.recoveryCodes);
+        } else {
+          navigate(returnFrom, { replace: true });
+        }
       } catch (err) {
         setApiError({ message: err?.message || t('common.error') });
         if (err?.status === 410 || err?.status === 429) {
@@ -349,72 +376,52 @@ export default function LoginPage() {
       : apiError?.message;
 
   const styles = {
-    wrapper: { minHeight: isDesktopApp ? '100vh' : 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 15% 15%, rgba(138,18,0,0.2), transparent 34%), #100b0a', padding: isDesktopApp ? '1rem' : 'clamp(1rem, 4vw, 3rem)' },
-    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: isDesktopApp ? '12px' : '18px', width: '100%', maxWidth: isDesktopApp ? '705px' : '1080px', minHeight: isDesktopApp ? '470px' : undefined, display: 'flex', flexDirection: 'column', boxShadow: '0 24px 80px rgba(0,0,0,0.55)', position: 'relative', overflow: 'hidden' },
-    desktopNav: { minHeight: '46px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 1rem', borderBottom: '1px solid #48201a', backgroundColor: '#160d0b', WebkitAppRegion: 'drag' },
-    body: { flex: 1, display: 'flex', flexDirection: isDesktopApp ? 'row' : isMobile ? 'column' : 'row', padding: isDesktopApp ? '1.25rem 1.5rem' : 'clamp(1.25rem, 4vw, 3.25rem)', gap: isDesktopApp ? '1.5rem' : 'clamp(1.5rem, 4vw, 3.5rem)' },
-    formSide: { flex: isDesktopApp ? '1 1 0' : '1 1 480px', display: 'flex', flexDirection: 'column', minWidth: 0 },
-    qrSide: { flex: isDesktopApp ? '0 0 190px' : '0 1 380px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : isDesktopApp ? '1.25rem' : 'clamp(1.5rem, 4vw, 3rem)', paddingTop: isMobile ? '2rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
-    title: { color: '#f0b44d', fontSize: isDesktopApp ? '1rem' : '1.2rem', textTransform: 'uppercase', letterSpacing: '0.12em', margin: isDesktopApp ? '0 0 0.9rem' : '0 0 1.5rem', fontWeight: '800' },
-    input: { width: '100%', padding: isDesktopApp ? '0.75rem 0.85rem' : '1rem 1.1rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '8px', color: '#f5eeee', outline: 'none', fontSize: isDesktopApp ? '0.95rem' : '1.08rem', boxSizing: 'border-box' },
+    wrapper: { width: '100%', minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', padding: '0.75rem' },
+    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: '12px', width: '100%', maxWidth: isDesktopApp ? '705px' : '760px', minHeight: isDesktopApp ? '470px' : undefined, display: 'flex', flexDirection: 'column', boxShadow: '0 10px 28px rgba(0,0,0,0.22)', position: 'relative', overflow: 'hidden' },
+    header: { minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 1rem', borderBottom: '1px solid #48201a', backgroundColor: '#160d0b', WebkitAppRegion: isDesktopApp ? 'drag' : undefined },
+    body: { flex: 1, display: 'flex', flexDirection: isMobile ? 'column' : 'row', padding: isDesktopApp ? '1.25rem 1.5rem' : isMobile ? '1.25rem' : '1.5rem 1.75rem', gap: isMobile ? '1.5rem' : '1.5rem' },
+    formSide: { flex: isMobile ? '1 1 auto' : '1 1 0', display: 'flex', flexDirection: 'column', minWidth: 0 },
+    qrSide: { flex: isMobile ? '1 1 auto' : isDesktopApp ? '0 0 200px' : '0 0 250px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : isDesktopApp ? '1rem' : '1.5rem', paddingTop: isMobile ? '1.5rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minWidth: 0 },
+    title: { color: '#f0b44d', fontSize: '1rem', textTransform: 'uppercase', letterSpacing: '0.1em', margin: '0 0 1rem', fontWeight: '800' },
+    input: { width: '100%', padding: '0.7rem 0.85rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '6px', color: '#f5eeee', outline: 'none', fontSize: '0.95rem', boxSizing: 'border-box' },
     errorBox: { backgroundColor: 'rgba(237, 85, 85, 0.1)', border: '1px solid #ed5555', padding: '0.9rem 1rem', borderRadius: '8px', color: '#ed5555', marginBottom: '1rem', fontSize: '0.95rem' },
-    btnPrimary: { width: '100%', padding: '1rem', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '700', fontSize: '1.05rem', cursor: 'pointer', background: 'linear-gradient(90deg, #9e1b06 0%, #560a02 100%)' },
-    footer: { backgroundColor: '#160d0b', padding: isDesktopApp ? '0.85rem 1.5rem' : '1.25rem clamp(1.25rem, 4vw, 3.25rem)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', borderTop: '1px solid #48201a', fontSize: isDesktopApp ? '0.85rem' : '1rem', color: '#b9a6a2' },
-    qrBox: { backgroundColor: '#fff', padding: isDesktopApp ? '0.5rem' : '1rem', borderRadius: '14px', margin: isDesktopApp ? '0.5rem 0' : '1rem 0', position: 'relative', width: isDesktopApp ? 180 : 276, height: isDesktopApp ? 180 : 276, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', boxShadow: '0 12px 35px rgba(0,0,0,0.28)' },
+    btnPrimary: { width: '100%', padding: '0.75rem', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '700', fontSize: '1rem', cursor: 'pointer', background: '#8a1200' },
+    footer: { backgroundColor: '#160d0b', padding: '0.8rem 1.5rem', display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', borderTop: '1px solid #48201a', fontSize: '0.85rem', color: '#b9a6a2', textAlign: 'center' },
+    qrBox: { backgroundColor: '#fff', padding: isDesktopApp ? '0.5rem' : '0.65rem', borderRadius: '8px', margin: '0.5rem 0', position: 'relative', width: isDesktopApp ? 180 : 224, height: isDesktopApp ? 180 : 224, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' },
   };
 
   return (
     <div style={styles.wrapper}>
       <div style={styles.box}>
-        {isDesktopApp && (
-          <div style={styles.desktopNav}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', WebkitAppRegion: 'no-drag' }}>
-              {isChangingAccount && (
-                <button
-                  type="button"
-                  onClick={handleBack}
-                  aria-label={t('common.back')}
-                  title={t('common.back')}
-                  style={{ display: 'grid', width: 30, height: 30, placeItems: 'center', color: '#d2c2bd', background: 'transparent', border: 0, borderRadius: 5, cursor: 'pointer' }}
-                >
-                  <i className="fa-solid fa-chevron-left" aria-hidden="true" />
-                </button>
-              )}
-              <span style={{ color: '#f5eeee', fontSize: '0.9rem', fontWeight: 700, letterSpacing: '0.04em' }}>Fuzz</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleCloseDesktopLogin}
-              aria-label="Close window"
-              title="Close"
-              style={{ display: 'grid', width: 34, height: 34, placeItems: 'center', color: '#d7cecb', background: 'transparent', border: 0, borderRadius: 5, cursor: 'pointer', WebkitAppRegion: 'no-drag' }}
-            >
-              <i className="fa-solid fa-xmark" aria-hidden="true" />
-            </button>
+        <div style={styles.header}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', WebkitAppRegion: isDesktopApp ? 'no-drag' : undefined }}>
+            {isChangingAccount && (
+              <button
+                type="button"
+                onClick={handleBack}
+                aria-label={t('common.back')}
+                title={t('common.back')}
+                style={{ display: 'grid', width: 30, height: 30, placeItems: 'center', color: '#d2c2bd', background: 'transparent', border: 0, borderRadius: 5, cursor: 'pointer' }}
+              >
+                <i className="fa-solid fa-chevron-left" aria-hidden="true" />
+              </button>
+            )}
+            <span style={{ color: '#f5eeee', fontSize: '0.9rem', fontWeight: 700, letterSpacing: '0.04em' }}>Fuzz</span>
           </div>
-        )}
-        
-        {isChangingAccount && !isDesktopApp && (
           <button
-            onClick={handleBack}
-            aria-label={t('common.back')}
-            title={t('common.back')}
-            style={{
-              position: 'absolute', top: '1rem', left: '1rem',
-              background: 'transparent', border: '1px solid #48201a', color: '#f5eeee',
-              padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: '0.5rem',
-              fontSize: '0.85rem', zIndex: 10
-            }}
+            type="button"
+            onClick={handleCloseLogin}
+            aria-label="Close login"
+            title="Close"
+            style={{ display: 'grid', width: 34, height: 34, placeItems: 'center', color: '#d7cecb', background: 'transparent', border: 0, borderRadius: 5, cursor: 'pointer', WebkitAppRegion: 'no-drag' }}
           >
-            <i className="fa-solid fa-arrow-left"></i>
+            <i className="fa-solid fa-xmark" aria-hidden="true" />
           </button>
-        )}
+        </div>
 
         <div style={styles.body}>
 
           <div style={styles.formSide}>
-            {!isDesktopApp && <div style={{ color: '#b9a6a2', fontSize: '0.95rem', marginBottom: '0.6rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>FUZZ</div>}
             <h3 style={styles.title}>
               {secureChallenge
                 ? (secureChallenge.secureSetupRequired ? t('auth.secureSetupTitle') : t('auth.secureVerifyTitle'))
@@ -424,8 +431,8 @@ export default function LoginPage() {
 
             <form onSubmit={handleLogin}>
               {!secureChallenge && <div style={{ marginBottom: '1.2rem' }}>
-                <label htmlFor="login-username" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.usernamePlaceholder')}</label>
-                <input id="login-username" type="text" style={styles.input} placeholder={t('auth.usernamePlaceholder')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="username" readOnly={isSettingInitialPassword} />
+                <label htmlFor="login-username" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.loginIdentifier')}</label>
+                <input id="login-username" type="text" style={styles.input} placeholder={t('auth.loginIdentifier')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="username" readOnly={isSettingInitialPassword} />
               </div>}
               {secureChallenge ? (
                 <>
@@ -445,18 +452,66 @@ export default function LoginPage() {
                     <p style={{ color: '#c4b1ac', lineHeight: 1.5 }}>{t('auth.secureVerifyInfo')}</p>
                   )}
                   <div style={{ marginBottom: '1.2rem' }}>
-                    <label htmlFor="secure-code" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.secureCode')}</label>
+                    <label htmlFor="secure-code" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>
+                      {useRecoveryCode
+                        ? t('auth.recoveryCodeLabel')
+                        : useTelegramCode ? t('auth.telegramCodeLabel') : t('auth.secureCode')}
+                    </label>
                     <input
                       id="secure-code"
                       type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      style={{ ...styles.input, letterSpacing: '0.35em', textAlign: 'center' }}
+                      inputMode={useRecoveryCode ? 'text' : 'numeric'}
+                      autoComplete={useRecoveryCode ? 'off' : 'one-time-code'}
+                      maxLength={useRecoveryCode ? 64 : 6}
+                      style={{ ...styles.input, letterSpacing: useRecoveryCode ? '0.08em' : '0.35em', textAlign: 'center' }}
                       value={secureCode}
-                      onChange={(event) => setSecureCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={(event) => setSecureCode(useRecoveryCode
+                        ? event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 64)
+                        : event.target.value.replace(/\D/g, '').slice(0, 6))}
                     />
                   </div>
+                  {!secureChallenge.secureSetupRequired && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', margin: '-0.5rem 0 1rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => { setUseRecoveryCode(!useRecoveryCode); setUseTelegramCode(false); setSecureCode(''); }}
+                        style={{ padding: 0, background: 'none', border: 0, color: '#f0b44d', textDecoration: 'underline', cursor: 'pointer' }}
+                      >
+                        {useRecoveryCode ? t('auth.useAuthenticatorCode') : t('auth.useRecoveryCode')}
+                      </button>
+                      {!useRecoveryCode && (
+                        <button
+                          type="button"
+                          disabled={telegramCodeSending}
+                          onClick={async () => {
+                            if (useTelegramCode) {
+                              setUseTelegramCode(false);
+                              setSecureCode('');
+                              return;
+                            }
+                            setTelegramCodeSending(true);
+                            setApiError(null);
+                            try {
+                              await api.post('/api/auth/secure/telegram-send', {
+                                challengeToken: secureChallenge.challengeToken,
+                              });
+                              setUseTelegramCode(true);
+                              setSecureCode('');
+                            } catch (requestError) {
+                              setApiError({ message: requestError?.message || t('auth.secureChallengeError') });
+                            } finally {
+                              setTelegramCodeSending(false);
+                            }
+                          }}
+                          style={{ padding: 0, background: 'none', border: 0, color: '#f0b44d', textDecoration: 'underline', cursor: 'pointer' }}
+                        >
+                          {useTelegramCode
+                            ? t('auth.useAuthenticatorCode')
+                            : telegramCodeSending ? t('auth.telegramCodeSending') : t('auth.useTelegramCode')}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </>
               ) : isSettingInitialPassword ? (
                 <>
@@ -517,20 +572,20 @@ export default function LoginPage() {
             )}
           </div>
 
-          <div style={styles.qrSide}>
+          {!isPhone && <div style={styles.qrSide}>
               <h3 style={styles.title}>{t('auth.qrTitle')}</h3>
               <QRBoundary>
                 <div style={styles.qrBox}>
                   {qrStatus === 'pending' && qrUrl && !showSuccessOverlay && (
-                    <QRCodeSVG value={qrUrl} size={isDesktopApp ? 160 : 240} />
+                    <QRCodeSVG value={qrUrl} size={isDesktopApp ? 160 : 200} />
                   )}
                   {qrStatus === 'initializing' && !showSuccessOverlay && (
-                    <div style={{ width: 240, height: 240, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#241411' }}>
+                    <div style={{ width: isDesktopApp ? 160 : 200, height: isDesktopApp ? 160 : 200, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#241411' }}>
                       <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2rem' }} />
                     </div>
                   )}
                   {(qrStatus === 'error' || qrStatus === 'expired' || qrStatus === 'rejected') && !showSuccessOverlay && (
-                    <div style={{ width: 240, height: 240, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8a1200', fontSize: '0.95rem', textAlign: 'center', padding: '1rem', boxSizing: 'border-box' }}>
+                    <div style={{ width: isDesktopApp ? 160 : 200, height: isDesktopApp ? 160 : 200, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8a1200', fontSize: '0.95rem', textAlign: 'center', padding: '1rem', boxSizing: 'border-box' }}>
                       {qrStatus === 'expired'
                         ? t('auth.qrExpired')
                         : qrStatus === 'rejected' ? t('auth.qrRejected') : (qrError || t('common.error'))}
@@ -552,15 +607,29 @@ export default function LoginPage() {
                   {t('common.retry')}
                 </button>
               )}
-          </div>
+          </div>}
 
         </div>
 
         <div style={styles.footer}>
           <span>{t('auth.noAccount')}</span>
-          <Link to="/register" style={{ color: '#8a1200', fontWeight: '600', textDecoration: 'underline' }}>{t('auth.createAccount')}</Link>
+          <Link to="/register" style={{ color: '#d66b55', fontWeight: '600', textDecoration: 'underline' }}>{t('auth.createAccount')}</Link>
         </div>
       </div>
+      {recoveryCodes.length > 0 && (
+        <div role="dialog" aria-modal="true" aria-labelledby="recovery-codes-title" style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,0.72)', display: 'grid', placeItems: 'center', padding: '1rem' }}>
+          <section style={{ width: 'min(100%, 440px)', background: '#1d110e', border: '1px solid #593026', borderRadius: 10, padding: '1.5rem', color: '#f5eeee' }}>
+            <h2 id="recovery-codes-title" style={{ color: '#f0b44d', fontSize: '1.1rem' }}>{t('auth.recoveryCodesTitle')}</h2>
+            <p style={{ color: '#b9a6a2' }}>{t('auth.recoveryCodesDescription')}</p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', padding: '1rem', background: '#100b0a', borderRadius: 6 }}>
+              {recoveryCodes.map((code) => <code key={code} style={{ textAlign: 'center', color: '#f0b44d' }}>{code}</code>)}
+            </div>
+            <button type="button" onClick={() => { setRecoveryCodes([]); navigate(returnFrom, { replace: true }); }} style={{ ...styles.btnPrimary, marginTop: '1rem' }}>
+              {t('auth.recoveryCodesSaved')}
+            </button>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

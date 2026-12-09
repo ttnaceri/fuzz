@@ -37,12 +37,18 @@ async qrReject(token) {
     return api.post('/api/auth/change-password', data);
   },
 
-  // Telegram ID o'zgartirish
-  async requestTelegramChange(userId, telegramId) {
-    return api.post(`/api/users/${userId}/telegram/request`, { telegramId });
+  async changeEmail(userId, data) {
+    return api.put(`/api/users/${userId}/email`, data);
   },
-  async verifyTelegramChange(userId, code) {
-    return api.post(`/api/users/${userId}/telegram/verify`, { code });
+  async requestTelegramChange(userId, telegramId, credentials) {
+    return api.post(`/api/users/${userId}/telegram/request`, {
+      telegramId,
+      password: credentials.password,
+      authenticatorCode: credentials.authenticatorCode,
+    });
+  },
+  async verifyTelegramChange(userId, oldCode, newCode) {
+    return api.post(`/api/users/${userId}/telegram/verify`, { oldCode, newCode });
   },
   async deleteAccount(userId) {
     return api.delete(`/api/users/${userId}/danger`);

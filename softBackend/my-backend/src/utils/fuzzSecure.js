@@ -39,6 +39,18 @@ export async function ensureFuzzSecureSchema(db) {
           used_at INTEGER
         )
       `).run();
+      for (const [column, definition] of [
+        ['telegram_code_hash', 'TEXT'],
+        ['telegram_code_expires_at', 'INTEGER'],
+        ['telegram_code_used_at', 'INTEGER'],
+        ['telegram_code_sent_at', 'INTEGER'],
+      ]) {
+        try {
+          await db.prepare(`ALTER TABLE fuzz_secure_challenges ADD COLUMN ${column} ${definition}`).run();
+        } catch (error) {
+          if (!String(error?.message || error).toLowerCase().includes('duplicate column name')) throw error;
+        }
+      }
     })();
     schemaMigrations.set(db, migration);
   }

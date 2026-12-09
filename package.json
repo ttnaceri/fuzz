@@ -1,7 +1,7 @@
 {
   "name": "fuzz",
   "private": true,
-  "version": "0.3.43",
+  "version": "0.3.47",
   "author": {
     "name": "Fuzz"
   },

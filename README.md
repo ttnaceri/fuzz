@@ -5,7 +5,7 @@ Professional PC gaming platform inspired by Steam. Built with React + Vite.
 ## Account security
 
 Fuzz Secure uses six-digit TOTP codes that refresh every 30 seconds. Users enroll with the QR
-code shown at sign-in, using an authenticator app or the Fuzz phone QR scanner. Keep the backend
+code shown at sign-in, using an authenticator app. Keep the backend
 `JWT_SECRET` stable: it also encrypts enrolled Fuzz Secure secrets, so rotating it requires
 administrators to reset affected users' Fuzz Secure enrollment. Admins can apply permanent or
 time-limited bans with a reason; bans block authenticated API sessions until lifted or expired.
@@ -13,13 +13,17 @@ time-limited bans with a reason; bans block authenticated API sessions until lif
 ## Quick start
 
 ```powershell
+npm install
+npm run dev
+```
 
 ## Windows desktop client
 
 The website remains available, and the same interface can be installed as a Windows desktop client.
 The installer creates the runtime folders under `%LOCALAPPDATA%\Fuzz` and stores local account files
 under `userdata\<Telegram ID>`. Download `FuzzSetup.exe` from the website's **Download Fuzz Setup** link.
-Mobile browsers offer the installable web app instead of the Windows installer.
+Android users can download the signed `Fuzz.apk` from the website; iPhone and iPad users can install
+the web app from their browser's share/menu options.
 The website is for browsing and purchasing; Windows games are launched from the desktop client's
 `games\installed\<gameId>` shortcut.
 
@@ -32,8 +36,28 @@ go build -trimpath -ldflags "-s -w" -o release-build\bin\updater.exe .\desktop\u
 npm run desktop:dist
 ```
 
-Pushing a `v*` tag builds the installer and publishes it as a GitHub Release asset for the website's
-download link.powershell
-cd D:\webWorld\fuzz
-npm install
-npm run dev
+Pushing a `v*` tag builds the Windows installer and signed Android APK and publishes both as
+GitHub Release assets.
+
+### Android release signing
+
+The same `v*` tag workflow builds a minimal Android WebView app for `https://fuzz-tau.vercel.app/`,
+signs the release APK, verifies its signature, and publishes it as `Fuzz.apk`. Update that URL in
+`android/app/src/main/java/com/fuzz/client/MainActivity.kt` if the production website moves.
+The APK wraps the hosted website; it does not bundle the website or replace its iOS PWA install flow.
+
+Before creating a release tag, create a private Android upload keystore and add these **repository
+Actions secrets** under **Settings → Secrets and variables → Actions**:
+
+- `ANDROID_KEYSTORE_BASE64`: the keystore file encoded as a single-line Base64 string.
+- `ANDROID_KEYSTORE_PASSWORD`: the keystore password.
+- `ANDROID_KEY_ALIAS`: the signing key alias.
+- `ANDROID_KEY_PASSWORD`: the signing key password.
+
+Keep a secure backup of the keystore and passwords and reuse the same key for every release; replacing
+it prevents Android from installing future APKs as updates. Never commit the keystore or put its
+values in workflow files. Create the keystore locally with `keytool -genkeypair`. In PowerShell, run
+`[Convert]::ToBase64String([IO.File]::ReadAllBytes('.\fuzz-release-key.jks')) | Set-Clipboard`
+to copy the Base64 value directly to the clipboard without printing it. Configure all four secrets
+before pushing a semantic-version tag such as `v0.3.47`; the workflow publishes the release only
+after both the Windows installer and signed Android APK have built successfully.

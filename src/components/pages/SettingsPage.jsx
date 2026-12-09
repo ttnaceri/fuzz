@@ -12,7 +12,7 @@ import { stopNotificationSound } from '../hooks/useSound.js';
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
-  const { user, refreshUser, logout } = useAuth();
+  const { user, logout } = useAuth();
   const { success, error: toastError } = useToast();
   const { lang, setLang, t } = useLanguage();
   const navigate = useNavigate();
@@ -26,8 +26,18 @@ export default function SettingsPage() {
   );
   const [tgStep, setTgStep] = useState(1);
   const [newTgId, setNewTgId] = useState('');
-  const [tgCode, setTgCode] = useState('');
+  const [tgOldCode, setTgOldCode] = useState('');
+  const [tgNewCode, setTgNewCode] = useState('');
+  const [tgPassword, setTgPassword] = useState('');
+  const [tgAuthenticatorCode, setTgAuthenticatorCode] = useState('');
   const [tgLoading, setTgLoading] = useState(false);
+  const [emailLoading, setEmailLoading] = useState(false);
+  const [emailForm, setEmailForm] = useState({
+    email: '',
+    confirmEmail: '',
+    password: '',
+    authenticatorCode: '',
+  });
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
@@ -94,7 +104,10 @@ export default function SettingsPage() {
 
     setTgLoading(true);
     try {
-      await authService.requestTelegramChange(user.id, clean);
+      await authService.requestTelegramChange(user.id, clean, {
+        password: tgPassword,
+        authenticatorCode: tgAuthenticatorCode,
+      });
       success(t('settings.codeSent'));
       setTgStep(2);
     } catch (err) {
@@ -107,20 +120,48 @@ export default function SettingsPage() {
   const handleVerifyTelegram = async (e) => {
     e.preventDefault();
     if (!user) return;
-    if (tgCode.length !== 5) return toastError(t('common.error'));
+    if (tgOldCode.length !== 6 || tgNewCode.length !== 6) return toastError(t('common.error'));
 
     setTgLoading(true);
     try {
-      await authService.verifyTelegramChange(user.id, tgCode);
+      await authService.verifyTelegramChange(user.id, tgOldCode, tgNewCode);
       success(t('settings.codeVerified'));
-      if (refreshUser) refreshUser();
-      setTgStep(1);
-      setNewTgId('');
-      setTgCode('');
+      await logout();
+      navigate('/login', { replace: true });
     } catch (err) {
       toastError(err.message || t('common.error'));
     } finally {
       setTgLoading(false);
+    }
+  };
+
+  const handleChangeEmail = async (event) => {
+    event.preventDefault();
+    if (!user) return;
+    if (emailForm.email.trim().toLowerCase() !== emailForm.confirmEmail.trim().toLowerCase()) {
+      toastError(t('settings.emailMismatch'));
+      return;
+    }
+    if (!/^\d{6}$/.test(emailForm.authenticatorCode)) {
+      toastError(t('settings.authenticatorCodeRequired'));
+      return;
+    }
+
+    setEmailLoading(true);
+    try {
+      await authService.changeEmail(user.id, {
+        email: emailForm.email,
+        confirmEmail: emailForm.confirmEmail,
+        password: emailForm.password,
+        code: emailForm.authenticatorCode,
+      });
+      success(t('settings.emailChanged'));
+      await logout();
+      navigate('/login', { replace: true });
+    } catch (err) {
+      toastError(err.message || t('common.error'));
+    } finally {
+      setEmailLoading(false);
     }
   };
 
@@ -226,6 +267,50 @@ export default function SettingsPage() {
           </button>
         </div>
 
+        <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+          <h3 style={{ color: '#f5eeee', marginBottom: '0.5rem' }}>{t('settings.emailProfile')}</h3>
+          <p style={{ color: '#b9a6a2', fontSize: '0.9rem', marginBottom: '1rem' }}>
+            {t('settings.emailProfileDescription')} <strong>{user?.email || '—'}</strong>
+          </p>
+          <form onSubmit={handleChangeEmail} style={{ maxWidth: '520px' }}>
+            {[
+              { name: 'email', type: 'email', label: t('settings.newEmail') },
+              { name: 'confirmEmail', type: 'email', label: t('settings.confirmEmail') },
+              { name: 'password', type: 'password', label: t('security.currentPassword') },
+            ].map((field) => (
+              <div key={field.name} style={{ marginBottom: '1rem' }}>
+                <label htmlFor={`settings-${field.name}`} className="form-label">{field.label}</label>
+                <input
+                  id={`settings-${field.name}`}
+                  type={field.type}
+                  className="form-input"
+                  autoComplete={field.type === 'password' ? 'current-password' : 'email'}
+                  maxLength={field.type === 'email' ? 254 : undefined}
+                  required
+                  value={emailForm[field.name]}
+                  onChange={(event) => setEmailForm({ ...emailForm, [field.name]: event.target.value })}
+                />
+              </div>
+            ))}
+            <label htmlFor="settings-email-totp" className="form-label">{t('auth.secureCode')}</label>
+            <input
+              id="settings-email-totp"
+              type="text"
+              className="form-input"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              required
+              value={emailForm.authenticatorCode}
+              onChange={(event) => setEmailForm({ ...emailForm, authenticatorCode: event.target.value.replace(/\D/g, '').slice(0, 6) })}
+              style={{ marginBottom: '1rem' }}
+            />
+            <button type="submit" className="btn btn-primary" disabled={emailLoading}>
+              {emailLoading ? t('common.loading') : t('settings.changeEmail')}
+            </button>
+          </form>
+        </div>
+
         {/* Telegram ID */}
         <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
           <h3 style={{ color: '#f5eeee', marginBottom: '0.5rem' }}>
@@ -233,6 +318,9 @@ export default function SettingsPage() {
           </h3>
           <p style={{ color: '#b9a6a2', fontSize: '0.9rem', marginBottom: '1rem' }}>
             {t('settings.currentTelegramId')}: <strong>{user?.telegram_id || '—'}</strong>
+          </p>
+          <p style={{ color: '#b9a6a2', fontSize: '0.9rem', marginBottom: '1rem' }}>
+            {t('settings.telegramChangeWarning')} <a href="/support" style={{ color: '#f0b44d' }}>{t('settings.contactSupport')}</a>
           </p>
 
           {tgStep === 1 && (
@@ -245,6 +333,33 @@ export default function SettingsPage() {
                   value={newTgId}
                   onChange={(e) => setNewTgId(e.target.value.replace(/\D/g, '').slice(0, 15))}
                   placeholder={t('settings.newTelegramId')}
+                  required
+                />
+              </div>
+              <div style={{ marginBottom: '1rem' }}>
+                <label htmlFor="settings-telegram-password" className="form-label">{t('security.currentPassword')}</label>
+                <input
+                  id="settings-telegram-password"
+                  type="password"
+                  className="form-input"
+                  autoComplete="current-password"
+                  value={tgPassword}
+                  onChange={(event) => setTgPassword(event.target.value)}
+                  required
+                />
+              </div>
+              <div style={{ marginBottom: '1rem' }}>
+                <label htmlFor="settings-telegram-totp" className="form-label">{t('auth.secureCode')}</label>
+                <input
+                  id="settings-telegram-totp"
+                  type="text"
+                  className="form-input"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={tgAuthenticatorCode}
+                  onChange={(event) => setTgAuthenticatorCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  required
                 />
               </div>
               <button type="submit" disabled={tgLoading} className="btn btn-primary">
@@ -259,14 +374,30 @@ export default function SettingsPage() {
                 {t('settings.codeSent')} ({t('settings.codeExpires')})
               </p>
               <div style={{ marginBottom: '1rem' }}>
-                <label className="form-label">{t('settings.verifyCode')}</label>
+                <label htmlFor="settings-old-telegram-code" className="form-label">{t('settings.oldTelegramCode')}</label>
                 <input
+                  id="settings-old-telegram-code"
                   type="text"
                   className="form-input"
-                  value={tgCode}
-                  onChange={(e) => setTgCode(e.target.value.replace(/\D/g, '').slice(0, 5))}
-                  placeholder="00000"
-                  maxLength={5}
+                  value={tgOldCode}
+                  onChange={(event) => setTgOldCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  maxLength={6}
+                  required
+                  style={{ textAlign: 'center', fontSize: '1.5rem', letterSpacing: '0.5rem' }}
+                />
+              </div>
+              <div style={{ marginBottom: '1rem' }}>
+                <label htmlFor="settings-new-telegram-code" className="form-label">{t('settings.newTelegramCode')}</label>
+                <input
+                  id="settings-new-telegram-code"
+                  type="text"
+                  className="form-input"
+                  value={tgNewCode}
+                  onChange={(event) => setTgNewCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  maxLength={6}
+                  required
                   style={{ textAlign: 'center', fontSize: '1.5rem', letterSpacing: '0.5rem' }}
                 />
               </div>
@@ -275,7 +406,13 @@ export default function SettingsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => { setTgStep(1); setTgCode(''); }}
+                onClick={() => {
+                  setTgStep(1);
+                  setTgOldCode('');
+                  setTgNewCode('');
+                  setTgPassword('');
+                  setTgAuthenticatorCode('');
+                }}
                 className="btn btn-secondary"
                 style={{ marginLeft: '0.5rem' }}
               >

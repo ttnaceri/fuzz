@@ -1,205 +1,274 @@
-import { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 import useToast from '../hooks/useToast.js';
+import useAuth from '../hooks/useAuth.js';
 import { api } from '../services/api.js';
 
-export default function RegisterTelegramPage() {
-  const navigate = useNavigate();
-  const { success, error: toastError } = useToast();
+const SESSION_STORAGE_KEY = 'fuzz_registration_session';
 
-  const [step, setStep] = useState(1); // 1: tg id, 2: kod, 3: forma
+export default function RegisterTelegramPage() {
+  const { success, error: toastError } = useToast();
+  const { setSession } = useAuth();
+  const [sessionToken, setSessionToken] = useState(() => sessionStorage.getItem(SESSION_STORAGE_KEY) || '');
+  const [step, setStep] = useState(() => (sessionStorage.getItem(SESSION_STORAGE_KEY) ? 2 : 1));
   const [telegramId, setTelegramId] = useState('');
-  const [code, setCode] = useState('');
-  const [form, setForm] = useState({ username: '', email: '', confirmEmail: '', password: '', confirmPassword: '' });
+  const [startBotUrl, setStartBotUrl] = useState('');
+  const [telegramMessageSent, setTelegramMessageSent] = useState(false);
+  const [secureSecret, setSecureSecret] = useState('');
+  const [form, setForm] = useState({
+    username: '',
+    email: '',
+    confirmEmail: '',
+    password: '',
+    confirmPassword: '',
+    secureCode: '',
+  });
+  const [recoveryCodes, setRecoveryCodes] = useState([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [blockedMinutes, setBlockedMinutes] = useState(0);
 
-  // ============ 1-QADAM: Telegram ID ============
-  const handleSendCode = async (e) => {
-    e.preventDefault();
-    setErrorMsg('');
-    const clean = telegramId.replace(/\D/g, '');
-    if (!clean) return toastError('Telegram ID kiriting');
-    setLoading(true);
+  const loadSecureSetup = useCallback(async (token) => {
     try {
-      await api.post('/api/auth/register/start', { telegramId: clean });
-      success('Kod Telegramingizga yuborildi!');
-      setStep(2);
-    } catch (err) {
-      setErrorMsg(err?.message || 'Xato');
-    } finally {
-      setLoading(false);
+      const result = await api.post('/api/auth/register/secure-info', { sessionToken: token });
+      setSecureSecret(result.secret);
+    } catch (error) {
+      setErrorMsg(error?.message || 'Fuzz Secure ma’lumotini olib bo‘lmadi');
     }
-  };
+  }, []);
 
-  // ============ 2-QADAM: 2 xonali kod ============
-  const handleVerifyCode = async (e) => {
-    if (e) e.preventDefault();
-    setErrorMsg('');
-    if (code.length !== 2) return toastError('2 xonali kodni kiriting');
-    setLoading(true);
-    try {
-      await api.post('/api/auth/register/verify', { telegramId: telegramId.replace(/\D/g, ''), code });
-      success('Kod tasdiqlandi!');
-      setStep(3);
-    } catch (err) {
-      setErrorMsg(err?.message || 'Xato');
-      // Blok bo'lsa
-      if (err?.status === 429) {
-        const m = err?.message?.match(/(\d+)\s*daqiqa/);
-        if (m) setBlockedMinutes(parseInt(m[1], 10));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Avto-tasdiqlash effekti (kod 2 xonali bo'lganda)
   useEffect(() => {
-    if (step === 2 && code.length === 2 && !loading) {
-      handleVerifyCode();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, step]);
+    if (!sessionToken || step !== 2) return undefined;
+    let active = true;
+    const checkStatus = async () => {
+      try {
+        const status = await api.get('/api/auth/register/status', { params: { sessionToken } });
+        if (!active || !status.verified) return;
+        setStep(3);
+        setErrorMsg('');
+        await loadSecureSetup(sessionToken);
+      } catch (error) {
+        if (!active) return;
+        if (error?.status === 410) {
+          sessionStorage.removeItem(SESSION_STORAGE_KEY);
+          setSessionToken('');
+          setStep(1);
+          setErrorMsg('Tasdiqlash sessiyasi tugadi. Qaytadan boshlang.');
+        }
+      }
+    };
+    checkStatus();
+    const timer = window.setInterval(checkStatus, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [sessionToken, step, loadSecureSetup]);
 
-  // ============ 3-QADAM: Forma ============
-  const handleComplete = async (e) => {
-    e.preventDefault();
+  const handleSendLink = async (event) => {
+    event.preventDefault();
     setErrorMsg('');
-    if (form.email !== form.confirmEmail) return toastError('Emaillar mos kelmadi');
-    if (form.password !== form.confirmPassword) return toastError('Parollar mos kelmadi');
-    if (form.password.length < 6) return toastError('Parol kamida 6 belgi');
+    const cleanTelegramId = telegramId.replace(/\D/g, '');
+    if (!/^\d{6,15}$/.test(cleanTelegramId)) {
+      toastError('Telegram ID formati noto‘g‘ri');
+      return;
+    }
     setLoading(true);
     try {
-      await api.post('/api/auth/register/complete', {
-        telegramId: telegramId.replace(/\D/g, ''),
+      const result = await api.post('/api/auth/register/start', { telegramId: cleanTelegramId });
+      sessionStorage.setItem(SESSION_STORAGE_KEY, result.sessionToken);
+      setSessionToken(result.sessionToken);
+      setStartBotUrl(result.startBotUrl);
+      setTelegramMessageSent(result.telegramMessageSent);
+      setStep(2);
+      success('Tasdiqlash havolasi yaratildi');
+    } catch (error) {
+      setErrorMsg(error?.message || 'Tasdiqlash havolasini yaratib bo‘lmadi');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleComplete = async (event) => {
+    event.preventDefault();
+    setErrorMsg('');
+    if (form.email.trim().toLowerCase() !== form.confirmEmail.trim().toLowerCase()) {
+      toastError('Email manzillar mos kelmadi');
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      toastError('Parollar mos kelmadi');
+      return;
+    }
+    if (!/^(?=.*[a-z])(?=.*\d).{10,}$/i.test(form.password)) {
+      toastError('Parol kamida 10 belgi bo‘lib, harf va raqamni o‘z ichiga olishi kerak');
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await api.post('/api/auth/register/complete', {
+        sessionToken,
         username: form.username,
         email: form.email,
+        confirmEmail: form.confirmEmail,
         password: form.password,
+        confirmPassword: form.confirmPassword,
+        secureCode: form.secureCode,
       });
-      success('Ro\'yxatdan o\'tdingiz! Endi login qiling.');
-      navigate('/login');
-    } catch (err) {
-      setErrorMsg(err?.message || 'Xato');
+      setSession(result.user, result.token, result.mode);
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      setRecoveryCodes(result.recoveryCodes || []);
+      setStep(4);
+      success('Akkaunt yaratildi va Fuzz Secure yoqildi');
+    } catch (error) {
+      setErrorMsg(error?.message || 'Ro‘yxatdan o‘tish yakunlanmadi');
     } finally {
       setLoading(false);
     }
   };
 
   const inputStyle = {
-    width: '100%', padding: '0.8rem', backgroundColor: '#100b0a',
-    border: '1px solid #48201a', color: '#fff', borderRadius: '4px',
+    width: '100%',
+    padding: '0.8rem',
+    backgroundColor: '#100b0a',
+    border: '1px solid #48201a',
+    color: '#fff',
+    borderRadius: '4px',
     boxSizing: 'border-box',
   };
 
+  const card = { backgroundColor: '#241411', padding: '2rem', borderRadius: '8px', width: '100%', maxWidth: '480px', border: '1px solid #48201a' };
+  const button = { width: '100%', padding: '0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: loading ? 'wait' : 'pointer', fontWeight: 'bold' };
+
   return (
     <div style={{ minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#100b0a', padding: '2rem 1rem' }}>
-      <div style={{ backgroundColor: '#241411', padding: '2rem', borderRadius: '8px', width: '100%', maxWidth: '420px', border: '1px solid #48201a' }}>
-
-        <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', marginBottom: '1.5rem' }}>
-          {[1, 2, 3].map((s) => (
-            <div key={s} style={{
-              width: '32px', height: '32px', borderRadius: '50%',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontWeight: 'bold', fontSize: '0.85rem',
-              backgroundColor: step >= s ? '#8a1200' : '#100b0a',
-              color: step >= s ? '#fff' : '#6b524e',
-              border: `1px solid ${step >= s ? '#8a1200' : '#48201a'}`,
-            }}>{s}</div>
-          ))}
-        </div>
-
-        <h2 style={{ color: '#f5eeee', textAlign: 'center', marginBottom: '0.5rem' }}>
-          {step === 1 && "Telegram orqali ro'yxatdan o'tish"}
-          {step === 2 && "Tasdiqlash kodi"}
-          {step === 3 && "Akkauntni yakunlash"}
-        </h2>
-
-        <p style={{ color: '#b9a6a2', fontSize: '0.85rem', textAlign: 'center', marginBottom: '1.5rem' }}>
-          {step === 1 && "Telegram ID raqamingizni kiriting. Botga 2 xonali kod yuboriladi."}
-          {step === 2 && "Telegramingizga yuborilgan 2 xonali kodni kiriting."}
-          {step === 3 && "Username, email va parolingizni kiriting."}
-        </p>
-
-        {errorMsg && (
-          <div style={{ backgroundColor: 'rgba(237,85,85,0.1)', border: '1px solid #ed5555', padding: '0.8rem', borderRadius: '4px', color: '#ed5555', marginBottom: '1rem', fontSize: '0.85rem' }}>
-            {errorMsg}
-            {blockedMinutes > 0 && <div style={{ marginTop: '0.3rem', fontWeight: 'bold' }}>Blok: {blockedMinutes} daqiqa</div>}
-          </div>
-        )}
+      <div style={card}>
+        <h1 style={{ color: '#f0b44d', textAlign: 'center', marginBottom: '0.5rem', fontSize: '1.4rem' }}>
+          {step === 4 ? 'Fuzz Secure recovery codes' : 'Fuzz akkaunt yaratish'}
+        </h1>
+        {errorMsg && <p role="alert" style={{ background: 'rgba(237,85,85,0.1)', border: '1px solid #ed5555', color: '#ed5555', borderRadius: 4, padding: '0.75rem' }}>{errorMsg}</p>}
 
         {step === 1 && (
-          <form onSubmit={handleSendCode}>
-            <div style={{ marginBottom: '1rem' }}>
+          <>
+            <p style={{ color: '#b9a6a2', lineHeight: 1.6 }}>
+              Telegram akkauntingizni bot orqali tasdiqlang. Bot sizga 5 daqiqa amal qiladigan bir martalik havolani yuboradi.
+            </p>
+            <form onSubmit={handleSendLink}>
+              <label htmlFor="register-telegram-id" className="form-label">Telegram ID</label>
               <input
-                type="text"
-                placeholder="Telegram ID raqamingiz"
+                id="register-telegram-id"
+                inputMode="numeric"
+                autoComplete="off"
                 value={telegramId}
-                onChange={(e) => setTelegramId(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                style={{ ...inputStyle, textAlign: 'center', letterSpacing: '3px' }}
+                onChange={(event) => setTelegramId(event.target.value.replace(/\D/g, '').slice(0, 15))}
+                style={{ ...inputStyle, marginBottom: '1rem' }}
+                required
               />
-            </div>
-            <button type="submit" disabled={loading} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
-              {loading ? 'Yuborilmoqda...' : 'Kodni yuborish'}
-            </button>
-          </form>
+              <button type="submit" disabled={loading} style={button}>
+                {loading ? 'Yuborilmoqda...' : 'Telegram orqali tasdiqlash'}
+              </button>
+            </form>
+          </>
         )}
 
         {step === 2 && (
-          <form onSubmit={handleVerifyCode}>
-            <div style={{ marginBottom: '1rem' }}>
-              <input
-                type="text"
-                placeholder="00"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 2))}
-                style={{ ...inputStyle, textAlign: 'center', fontSize: '2rem', letterSpacing: '1rem' }}
-                maxLength={2}
-                autoFocus
-              />
-            </div>
-            <p style={{ color: '#6b524e', fontSize: '0.75rem', textAlign: 'center', marginBottom: '0.8rem' }}>
-              Kod kiritilishi bilan avtomatik tasdiqlanadi
+          <div style={{ textAlign: 'center' }}>
+            <p role="status" style={{ color: '#b9a6a2', lineHeight: 1.6 }}>
+              {telegramMessageSent
+                ? 'Telegram botga yuborilgan tasdiqlash havolasini oching.'
+                : 'Bot sizga yozishi uchun uni avval ishga tushiring, so‘ng tasdiqlash havolasiga bosing.'}
             </p>
-            <button type="submit" disabled={loading || code.length !== 2} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: (loading || code.length !== 2) ? 'not-allowed' : 'pointer', fontWeight: 'bold', opacity: (loading || code.length !== 2) ? 0.6 : 1 }}>
-              {loading ? 'Tekshirilmoqda...' : 'Tasdiqlash'}
+            {startBotUrl && (
+              <a href={startBotUrl} target="_blank" rel="noreferrer" className="btn btn-primary" style={{ display: 'inline-flex', margin: '0.5rem 0 1rem' }}>
+                Fuzz Telegram botni ochish
+              </a>
+            )}
+            <p style={{ color: '#6b524e', fontSize: '0.85rem' }}>Tasdiqlashni kutyapmiz…</p>
+            <button type="button" onClick={() => { sessionStorage.removeItem(SESSION_STORAGE_KEY); setSessionToken(''); setStep(1); }} className="btn btn-ghost">
+              Qaytadan boshlash
             </button>
-            <button type="button" onClick={() => { setStep(1); setCode(''); setErrorMsg(''); }} style={{ width: '100%', marginTop: '0.5rem', padding: '0.6rem', backgroundColor: 'transparent', color: '#b9a6a2', border: '1px solid #48201a', borderRadius: '4px', cursor: 'pointer' }}>
-              Kodni qayta yuborish
-            </button>
-          </form>
+          </div>
         )}
 
         {step === 3 && (
           <form onSubmit={handleComplete}>
+            <p style={{ color: '#b9a6a2', lineHeight: 1.5 }}>
+              Email aloqa ma’lumoti sifatida saqlanadi; tasdiqlash yoki parol tiklash uchun ishlatilmaydi.
+            </p>
             {[
-              { name: 'username', label: 'Username', type: 'text' },
-              { name: 'email', label: 'Email', type: 'email' },
-              { name: 'confirmEmail', label: 'Email tasdiqlash', type: 'email' },
-              { name: 'password', label: 'Parol', type: 'password' },
-              { name: 'confirmPassword', label: 'Parolni tasdiqlash', type: 'password' },
-            ].map((f) => (
-              <div key={f.name} style={{ marginBottom: '1rem' }}>
+              { name: 'username', label: 'Fuzz Nickname', type: 'text', autoComplete: 'username' },
+              { name: 'email', label: 'Email', type: 'email', autoComplete: 'email' },
+              { name: 'confirmEmail', label: 'Emailni tasdiqlang', type: 'email', autoComplete: 'email' },
+              { name: 'password', label: 'Parol', type: 'password', autoComplete: 'new-password' },
+              { name: 'confirmPassword', label: 'Parolni tasdiqlang', type: 'password', autoComplete: 'new-password' },
+            ].map((field) => (
+              <div key={field.name} style={{ marginBottom: '0.8rem' }}>
+                <label htmlFor={`register-${field.name}`} className="form-label">{field.label}</label>
                 <input
-                  type={f.type}
-                  placeholder={f.label}
-                  value={form[f.name]}
-                  onChange={(e) => setForm({ ...form, [f.name]: e.target.value })}
+                  id={`register-${field.name}`}
+                  type={field.type}
+                  autoComplete={field.autoComplete}
+                  value={form[field.name]}
+                  onChange={(event) => setForm({ ...form, [field.name]: event.target.value })}
                   style={inputStyle}
                   required
                 />
               </div>
             ))}
-            <button type="submit" disabled={loading} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
-              {loading ? 'Yaratilmoqda...' : "Ro'yxatdan o'tish"}
+
+            <section style={{ borderTop: '1px solid #48201a', marginTop: '1.25rem', paddingTop: '1.25rem' }}>
+              <h2 style={{ color: '#f0b44d', fontSize: '1rem' }}>Fuzz Secure — majburiy</h2>
+              <p style={{ color: '#b9a6a2', fontSize: '0.9rem', lineHeight: 1.5 }}>
+                Authenticator ilovasida QR kodni skanerlang va 6 xonali kodni kiriting. Akkaunt bu tasdiqsiz yaratilmaydi.
+              </p>
+              {secureSecret ? (
+                <div style={{ display: 'grid', justifyItems: 'center', gap: '0.75rem', margin: '1rem 0' }}>
+                  <div style={{ padding: '0.65rem', background: '#fff', borderRadius: 6 }}>
+                    <QRCodeSVG value={`otpauth://totp/Fuzz:Registration?secret=${secureSecret}&issuer=Fuzz&algorithm=SHA1&digits=6&period=30`} size={196} />
+                  </div>
+                  <code style={{ color: '#f0b44d', wordBreak: 'break-all', textAlign: 'center' }}>{secureSecret}</code>
+                </div>
+              ) : (
+                <button type="button" onClick={() => loadSecureSetup(sessionToken)} className="btn btn-secondary" style={{ margin: '0.5rem 0 1rem' }}>
+                  Fuzz Secure QR kodini yuklash
+                </button>
+              )}
+              <label htmlFor="register-secure-code" className="form-label">6 xonali authenticator kodi</label>
+              <input
+                id="register-secure-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={form.secureCode}
+                onChange={(event) => setForm({ ...form, secureCode: event.target.value.replace(/\D/g, '').slice(0, 6) })}
+                style={{ ...inputStyle, textAlign: 'center', letterSpacing: '0.3em' }}
+                required
+              />
+            </section>
+            <button type="submit" disabled={loading || !secureSecret} style={{ ...button, marginTop: '1rem', opacity: loading || !secureSecret ? 0.6 : 1 }}>
+              {loading ? 'Yaratilmoqda...' : 'Xavfsiz akkaunt yaratish'}
             </button>
           </form>
         )}
 
-        <div style={{ textAlign: 'center', marginTop: '1.5rem', fontSize: '0.85rem' }}>
-          <Link to="/login" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>Kirish sahifasiga qaytish</Link>
-        </div>
+        {step === 4 && (
+          <div>
+            <p style={{ color: '#b9a6a2', lineHeight: 1.6 }}>
+              Bu recovery kodlarni xavfsiz joyda saqlang. Har biri bir marta ishlaydi; sahifani yopgach qayta ko‘rsatilmaydi.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', padding: '1rem', background: '#100b0a', borderRadius: 6 }}>
+              {recoveryCodes.map((code) => <code key={code} style={{ color: '#f0b44d', textAlign: 'center' }}>{code}</code>)}
+            </div>
+            <button type="button" onClick={() => window.print()} className="btn btn-secondary" style={{ margin: '1rem 0' }}>Recovery kodlarni chop etish</button>
+            <Link to="/account" className="btn btn-primary" style={{ display: 'flex', justifyContent: 'center', textDecoration: 'none' }}>Fuzz’ga davom etish</Link>
+          </div>
+        )}
+
+        {step !== 4 && (
+          <div style={{ textAlign: 'center', marginTop: '1.5rem', fontSize: '0.85rem' }}>
+            <Link to="/login" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>Kirish sahifasiga qaytish</Link>
+          </div>
+        )}
       </div>
     </div>
   );

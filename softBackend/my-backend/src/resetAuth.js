@@ -1,157 +1,224 @@
-// softBackend/my-backend/src/resetAuth.js
 import { Hono } from 'hono';
 import { hashPassword } from './utils/password.js';
+import { createOpaqueToken, hashOpaqueToken } from './utils/oneTimeTokens.js';
+import { ensureFuzzSecureSchema } from './utils/fuzzSecure.js';
+import { ensureAuthStateSchema } from './utils/authState.js';
 
-const CODE_TTL_MS = 5 * 60 * 1000;
-const CODE_MAX_ATTEMPTS = 5;
-const RESET_TOKEN_TTL_MS = 10 * 60 * 1000;
-const MIN_PASSWORD = 6;
-
-function randomCode() {
-  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 100000;
-  return n.toString().padStart(5, '0');
-}
-
-function randomToken() {
-  const b = crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-}
+const RECOVERY_TTL_MS = 5 * 60 * 1000;
+const MIN_PASSWORD_LENGTH = 10;
+const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*\d).{10,}$/i;
+const GENERIC_RESPONSE = {
+  message: 'Agar akkaunt topilsa va Telegram bot orqali bog‘langan bo‘lsa, tiklash havolasi yuboriladi.',
+};
 
 export async function ensureResetTable(db) {
   await db.prepare(`
-    CREATE TABLE IF NOT EXISTS reset_codes (
+    CREATE TABLE IF NOT EXISTS password_recovery_tokens (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
-      username TEXT,
-      email TEXT,
-      telegram_id TEXT,
-      code TEXT NOT NULL,
-      attempts INTEGER DEFAULT 0,
-      reset_token TEXT,
-      reset_expires_at INTEGER,
+      token_hash TEXT NOT NULL UNIQUE,
       expires_at INTEGER NOT NULL,
+      used_at INTEGER,
       created_at INTEGER NOT NULL
-    );
+    )
   `).run();
-  try { await db.prepare('ALTER TABLE reset_codes ADD COLUMN reset_token TEXT').run(); } catch {}
-  try { await db.prepare('ALTER TABLE reset_codes ADD COLUMN reset_expires_at INTEGER').run(); } catch {}
+  await db.prepare(`
+    CREATE INDEX IF NOT EXISTS idx_password_recovery_user
+    ON password_recovery_tokens (user_id, created_at)
+  `).run();
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS password_recovery_requests (
+      id TEXT PRIMARY KEY,
+      request_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )
+  `).run();
+  await db.prepare(`
+    CREATE INDEX IF NOT EXISTS idx_password_recovery_requests
+    ON password_recovery_requests (request_hash, created_at)
+  `).run();
+  await ensureAuthStateSchema(db);
+  await ensureFuzzSecureSchema(db);
 }
 
-async function sendBotMessage(botToken, chatId, text) {
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' }),
-    });
-    return await res.json();
-  } catch (e) { return { ok: false, error: e.message }; }
+async function sendRecoveryLink(env, chatId, url) {
+  if (!env.BOT_TOKEN) return false;
+  const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: 'Parolni tiklash so‘rovi. Havola 5 daqiqa davomida va faqat bir marta ishlaydi. Agar bu siz bo‘lmasangiz, xabarni e’tiborsiz qoldiring.',
+      reply_markup: { inline_keyboard: [[{ text: 'Parolni tiklash', url }]] },
+    }),
+  });
+  const result = await response.json();
+  return result.ok === true;
+}
+
+function getPublicAppUrl(env) {
+  const configured = String(env.PUBLIC_APP_URL || 'https://fuzz-tau.vercel.app').trim();
+  const url = new URL(configured);
+  if (url.protocol !== 'https:' && url.hostname !== 'localhost') {
+    throw new Error('PUBLIC_APP_URL must use HTTPS');
+  }
+  return url.origin;
+}
+
+async function requestFingerprint(c, identifier) {
+  const ip = c.req.header('CF-Connecting-IP') || c.req.header('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
+  return hashOpaqueToken(`${ip}|${identifier.toLowerCase()}`);
 }
 
 const app = new Hono();
 
-// 1) Boshlash
 app.post('/auth/reset/start', async (c) => {
   try {
     await ensureResetTable(c.env.DB);
-    const { username, email, telegramId } = await c.req.json();
-    
-    const provided = [
-      { k: 'username', v: (username || '').trim() },
-      { k: 'email', v: (email || '').trim() },
-      { k: 'telegram_id', v: (telegramId || '').trim() },
-    ].filter((x) => x.v);
+    const body = await c.req.json();
+    const identifier = String(
+      body.identifier || body.username || body.telegramId || '',
+    ).trim();
+    if (!identifier || identifier.length > 254) return c.json(GENERIC_RESPONSE);
 
-    if (provided.length < 2) {
-      return c.json({ error: 'Kamida 2 ta maydon kerak (username/email/telegram_id)' }, 400);
-    }
-
-    const where = provided.map((x) => `${x.k} = ?`).join(' AND ');
-    const user = await c.env.DB.prepare(`SELECT * FROM users WHERE ${where}`)
-      .bind(...provided.map((x) => x.v)).first();
-    
-    if (!user) {
-      return c.json({ error: 'Foydalanuvchi topilmadi. Kiritilgan ma\'lumotlar bazadagi ma\'lumotlarga mos kelmadi.' }, 404);
-    }
-    if (!user.telegram_id) {
-      return c.json({ error: 'Akkauntga Telegram ulanmagan' }, 400);
-    }
-
-    const last = await c.env.DB.prepare('SELECT created_at FROM reset_codes WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').bind(user.id).first();
-    if (last && Date.now() - last.created_at < 60 * 1000) {
-      return c.json({ error: 'Kod yaqinda yuborildi. 1 daqiqadan keyin urinib ko\'ring.' }, 429);
-    }
-
-    const code = randomCode();
+    const requestHash = await requestFingerprint(c, identifier);
     const now = Date.now();
-    const expiresAt = now + CODE_TTL_MS;
+    const recent = await c.env.DB.prepare(`
+      SELECT id FROM password_recovery_requests
+      WHERE request_hash = ? AND created_at > ?
+    `).bind(requestHash, now - 60_000).first();
+    if (recent) return c.json(GENERIC_RESPONSE);
 
-    await c.env.DB.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(user.id).run();
+    await c.env.DB.prepare('DELETE FROM password_recovery_requests WHERE created_at <= ?')
+      .bind(now - 24 * 60 * 60 * 1000).run();
     await c.env.DB.prepare(`
-      INSERT INTO reset_codes (id, user_id, username, email, telegram_id, code, attempts, expires_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
-    `).bind(crypto.randomUUID(), user.id, user.username, user.email, user.telegram_id, code, expiresAt, now).run();
+      INSERT INTO password_recovery_requests (id, request_hash, created_at)
+      VALUES (?, ?, ?)
+    `).bind(crypto.randomUUID(), requestHash, now).run();
 
-    const msg = await sendBotMessage(
-      c.env.BOT_TOKEN, user.telegram_id,
-      `🔐 *Fuzz parolni tiklash kodi*\n\n\`${code}\`\n\nKod 5 daqiqa amal qiladi.`
-    );
-    if (!msg.ok) return c.json({ error: 'Kod yuborilmadi. Bot bilan bog\'lanishni tekshiring.' }, 502);
+    const user = await c.env.DB.prepare(`
+      SELECT id, telegram_id FROM users
+      WHERE username = ? COLLATE NOCASE
+        OR fuzz_id = ?
+      LIMIT 1
+    `).bind(identifier, identifier).first();
+    if (!user?.telegram_id) return c.json(GENERIC_RESPONSE);
 
-    return c.json({ message: 'Kod yuborildi', ttlMs: CODE_TTL_MS });
-  } catch (err) {
-    return c.json({ error: 'Server xatosi', detail: String(err?.message || err) }, 500);
-  }
-});
+    const token = createOpaqueToken();
+    const expiresAt = now + RECOVERY_TTL_MS;
+    await c.env.DB.prepare('DELETE FROM password_recovery_tokens WHERE user_id = ?')
+      .bind(user.id).run();
+    await c.env.DB.prepare(`
+      INSERT INTO password_recovery_tokens (id, user_id, token_hash, expires_at, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(
+      crypto.randomUUID(),
+      user.id,
+      await hashOpaqueToken(token),
+      expiresAt,
+      now,
+    ).run();
 
-// 2) Kodni tekshirish → reset_token
-app.post('/auth/reset/verify', async (c) => {
-  try {
-    const { username, code } = await c.req.json();
-    if (!username || !code) return c.json({ error: 'username va code kerak' }, 400);
-
-    const user = await c.env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
-    if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
-
-    const row = await c.env.DB.prepare('SELECT * FROM reset_codes WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').bind(user.id).first();
-    if (!row) return c.json({ error: 'Kod so\'ralmagan' }, 400);
-    if (row.expires_at < Date.now()) return c.json({ error: 'Kod muddati o\'tgan' }, 400);
-    if ((row.attempts || 0) >= CODE_MAX_ATTEMPTS) return c.json({ error: 'Urinishlar tugadi. Yangi kod so\'rang.' }, 429);
-
-    if (String(code) !== row.code) {
-      await c.env.DB.prepare('UPDATE reset_codes SET attempts = COALESCE(attempts, 0) + 1 WHERE id = ?').bind(row.id).run();
-      return c.json({ error: 'Kod xato' }, 400);
+    const resetUrl = `${getPublicAppUrl(c.env)}/reset-password/new?token=${encodeURIComponent(token)}`;
+    try {
+      await sendRecoveryLink(c.env, user.telegram_id, resetUrl);
+    } catch (error) {
+      console.error('[password-recovery] Telegram notification failed:', error?.message || error);
     }
-
-    const resetToken = randomToken();
-    const resetExp = Date.now() + RESET_TOKEN_TTL_MS;
-    await c.env.DB.prepare('UPDATE reset_codes SET reset_token = ?, reset_expires_at = ? WHERE id = ?')
-      .bind(resetToken, resetExp, row.id).run();
-
-    return c.json({ ok: true, resetToken, ttlMs: RESET_TOKEN_TTL_MS });
-  } catch (err) {
-    return c.json({ error: 'Server xatosi' }, 500);
+    return c.json(GENERIC_RESPONSE);
+  } catch (error) {
+    console.error('[password-recovery] Start failed:', error?.message || error);
+    return c.json(GENERIC_RESPONSE);
   }
 });
 
-// 3) Yangi parol
+app.post('/auth/reset/verify', (c) => c.json({ error: 'Kod orqali tiklash bekor qilingan. Telegram havolasidan foydalaning.' }, 410));
+
 app.post('/auth/reset/complete', async (c) => {
   try {
+    await ensureResetTable(c.env.DB);
     const { resetToken, newPassword } = await c.req.json();
-    if (!resetToken || !newPassword) return c.json({ error: 'resetToken va newPassword kerak' }, 400);
-    if (newPassword.length < MIN_PASSWORD) return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi` }, 400);
+    if (typeof resetToken !== 'string' || !resetToken) {
+      return c.json({ error: 'Tiklash havolasi noto‘g‘ri yoki muddati tugagan' }, 400);
+    }
+    if (typeof newPassword !== 'string' || !PASSWORD_PATTERN.test(newPassword) || newPassword.length < MIN_PASSWORD_LENGTH) {
+      return c.json({ error: 'Parol kamida 10 belgi bo‘lib, harf va raqamni o‘z ichiga olishi kerak' }, 400);
+    }
 
-    const row = await c.env.DB.prepare('SELECT * FROM reset_codes WHERE reset_token = ?').bind(resetToken).first();
-    if (!row) return c.json({ error: 'Tiklash tokeni xato' }, 400);
-    if (!row.reset_expires_at || row.reset_expires_at < Date.now()) return c.json({ error: 'Tiklash tokeni muddati o\'tgan' }, 400);
+    const now = Date.now();
+    const tokenHash = await hashOpaqueToken(resetToken);
+    const token = await c.env.DB.prepare(`
+      SELECT user_id FROM password_recovery_tokens
+      WHERE token_hash = ? AND expires_at > ? AND used_at IS NULL
+    `).bind(tokenHash, now).first();
+    if (!token) return c.json({ error: 'Tiklash havolasi noto‘g‘ri, muddati tugagan yoki ishlatilgan' }, 410);
 
-    await c.env.DB.batch([
-      c.env.DB.prepare('UPDATE users SET password = ? WHERE id = ?').bind(await hashPassword(newPassword), row.user_id),
-      c.env.DB.prepare('DELETE FROM reset_codes WHERE id = ?').bind(row.id),
+    const passwordHash = await hashPassword(newPassword);
+    const claimId = crypto.randomUUID();
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE password_recovery_tokens SET used_at = ?
+        WHERE token_hash = ? AND user_id = ? AND expires_at > ? AND used_at IS NULL
+      `).bind(claimId, tokenHash, token.user_id, now),
+      c.env.DB.prepare(`
+        UPDATE users SET password = ?, auth_version = COALESCE(auth_version, 0) + 1,
+          security_restricted_until = ?
+        WHERE id = ? AND EXISTS (
+          SELECT 1 FROM password_recovery_tokens WHERE token_hash = ? AND used_at = ?
+        )
+      `).bind(passwordHash, now + 24 * 60 * 60 * 1000, token.user_id, tokenHash, claimId),
+      c.env.DB.prepare(`
+        INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
+        SELECT ?, ?, 'password_recovered', NULL, ?
+        WHERE EXISTS (
+          SELECT 1 FROM users WHERE id = ? AND password = ?
+        ) AND EXISTS (
+          SELECT 1 FROM password_recovery_tokens WHERE token_hash = ? AND used_at = ?
+        )
+      `).bind(
+        crypto.randomUUID(),
+        token.user_id,
+        now,
+        token.user_id,
+        passwordHash,
+        tokenHash,
+        claimId,
+      ),
+      c.env.DB.prepare(`
+        DELETE FROM password_recovery_tokens WHERE user_id = ?
+          AND EXISTS (
+            SELECT 1 FROM users WHERE id = ? AND password = ?
+          )
+      `).bind(token.user_id, token.user_id, passwordHash),
     ]);
 
+    if (result?.[0]?.meta?.changes !== 1
+      || result?.[1]?.meta?.changes !== 1
+      || result?.[2]?.meta?.changes !== 1) {
+      return c.json({ error: 'Tiklash havolasi noto‘g‘ri, muddati tugagan yoki ishlatilgan' }, 410);
+    }
+
+    const user = await c.env.DB.prepare('SELECT telegram_id FROM users WHERE id = ?')
+      .bind(token.user_id).first();
+    if (user?.telegram_id && c.env.BOT_TOKEN) {
+      try {
+        const response = await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: user.telegram_id,
+            text: 'Fuzz akkauntingiz paroli tiklandi. Agar bu siz bo‘lmasangiz, Fuzz Support bilan bog‘laning.',
+          }),
+        });
+        if (!response.ok) console.error('[password-recovery] Security notification failed:', response.status);
+      } catch (error) {
+        console.error('[password-recovery] Security notification failed:', error?.message || error);
+      }
+    }
     return c.json({ ok: true });
-  } catch (err) {
-    return c.json({ error: 'Server xatosi' }, 500);
+  } catch (error) {
+    console.error('[password-recovery] Completion failed:', error?.message || error);
+    return c.json({ error: 'Parolni tiklashda server xatosi' }, 500);
   }
 });
 

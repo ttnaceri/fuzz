@@ -7,16 +7,37 @@ import { GiftTransferError, transferGame, transferGiftCard } from './utils/gifts
 import { ensureFirstPasswordTable } from './utils/firstPasswordSetup.js';
 import { resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
+import {
+  changeProfileEmail,
+  completeTelegramIdChange,
+  ensureTelegramChangeTable,
+  startTelegramIdChange,
+} from './utils/accountChanges.js';
 
 const userApp = new Hono();
 
 userApp.use('/users/:userId/*', requireSelfOrAdmin('userId'));
-userApp.use('/store/*', requireAuth);
-userApp.use('/promocodes/*', requireAuth);
+async function requireSecurityCooldown(c, next) {
+  const user = c.get('user');
+  const state = await c.env.DB.prepare('SELECT security_restricted_until FROM users WHERE id = ?')
+    .bind(user.id).first();
+  const restrictedUntil = Number(state?.security_restricted_until || 0);
+  if (restrictedUntil > Date.now()) {
+    return c.json({
+      error: 'Xavfsizlik sababli xarid va pul o‘tkazmalari vaqtincha cheklangan',
+      restrictedUntil,
+    }, 423);
+  }
+  await next();
+}
+
+userApp.use('/store/*', requireAuth, requireSecurityCooldown);
+userApp.use('/promocodes/*', requireAuth, requireSecurityCooldown);
 userApp.use('/wishlist', requireAuth);
 userApp.use('/wishlist/*', requireAuth);
 userApp.use('/games/track-time', requireAuth);
-userApp.use('/gifts/*', requireAuth);
+userApp.use('/gifts/*', requireAuth, requireSecurityCooldown);
+userApp.use('/payment-request', requireAuth, requireSecurityCooldown);
 
 const stripUrl = ({ game_url, ...rest }) => rest;
 
@@ -176,109 +197,57 @@ userApp.put('/users/:userId/username', async (c) => {
   }
 });
 
-// ==========================================
-// TELEGRAM ID NI O'ZGARTIRISH (Kod yuborish)
-// ==========================================
-userApp.post('/users/:userId/telegram/request', async (c) => {
+userApp.put('/users/:userId/email', async (c) => {
   try {
     const userId = c.req.param('userId');
-    const { telegramId } = await c.req.json();
-    const newTid = String(telegramId || '').trim();
-
-    if (!/^\d{6,15}$/.test(newTid)) {
-      return c.json({ error: 'Noto\'g\'ri Telegram ID' }, 400);
-    }
-
-    // Bu ID boshqa foydalanuvchida band emasligini tekshirish
-    const existing = await c.env.DB.prepare(
-      'SELECT id FROM users WHERE telegram_id = ? AND id != ?'
-    ).bind(newTid, userId).first();
-    if (existing) {
-      return c.json({ error: 'Bu Telegram ID allaqachon boshqa akkauntda ishlatilgan' }, 409);
-    }
-
-    // 5 xonali kod generatsiyasi
-    const n = crypto.getRandomValues(new Uint32Array(1))[0] % 100000;
-    const code = n.toString().padStart(5, '0');
-
-    // Vaqtinchalik jadvalga yozish (users jadvaliga hali yozmaymiz)
-    await c.env.DB.prepare(`
-      CREATE TABLE IF NOT EXISTS telegram_change_codes (
-        user_id TEXT PRIMARY KEY,
-        new_telegram_id TEXT NOT NULL,
-        code TEXT NOT NULL,
-        expires_at INTEGER NOT NULL,
-        created_at INTEGER DEFAULT (unixepoch())
-      )
-    `).run();
-
-    const expiresAt = Math.floor(Date.now() / 1000) + 300; // 5 daqiqa
-    await c.env.DB.prepare(`
-      INSERT INTO telegram_change_codes (user_id, new_telegram_id, code, expires_at)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        new_telegram_id = excluded.new_telegram_id,
-        code = excluded.code,
-        expires_at = excluded.expires_at,
-        created_at = unixepoch()
-    `).bind(userId, newTid, code, expiresAt).run();
-
-    // Botga kod yuborish (BOT_TOKEN mavjud bo'lsa)
-    if (c.env.BOT_TOKEN) {
-      try {
-        await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/sendMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: newTid,
-            text: `🔐 *Fuzz Telegram ID o'zgartirish kodi*\n\n\`${code}\`\n\nKod 5 daqiqa amal qiladi.`,
-            parse_mode: 'Markdown',
-          }),
-        });
-      } catch (e) {
-        console.error('Bot xabar yuborishda xato:', e);
-        return c.json({ error: 'Kod yuborilmadi. Bot bilan bog\'lanishni tekshiring.' }, 502);
-      }
-    } else {
-      return c.json({ error: 'BOT_TOKEN sozlanmagan' }, 500);
-    }
-
-    return c.json({ success: true, message: 'Kod yangi Telegram ID ga yuborildi' });
-  } catch (err) {
-    return c.json({ error: 'Xato: ' + err.message }, 500);
+    const body = await c.req.json();
+    const result = await changeProfileEmail({
+      db: c.env.DB,
+      env: c.env,
+      ...body,
+      userId,
+    });
+    return c.json(result.error ? { error: result.error } : result, result.status);
+  } catch (error) {
+    console.error('[account-email] Profile update failed:', error?.message || error);
+    return c.json({ error: 'Email profilini yangilab bo‘lmadi' }, 500);
   }
 });
 
-// ==========================================
-// TELEGRAM ID NI O'ZGARTIRISH (Kodni tekshirish)
-// ==========================================
+userApp.post('/users/:userId/telegram/request', async (c) => {
+  try {
+    const userId = c.req.param('userId');
+    const body = await c.req.json();
+    const result = await startTelegramIdChange({
+      db: c.env.DB,
+      env: c.env,
+      userId,
+      newTelegramId: body.telegramId,
+      password: body.password,
+      code: body.authenticatorCode,
+    });
+    return c.json(result.error ? { error: result.error } : result, result.status);
+  } catch (error) {
+    console.error('[account-telegram] Change request failed:', error?.message || error);
+    return c.json({ error: 'Telegram ID o‘zgartirish so‘rovini boshlab bo‘lmadi' }, 500);
+  }
+});
+
 userApp.post('/users/:userId/telegram/verify', async (c) => {
   try {
     const userId = c.req.param('userId');
-    const { code } = await c.req.json();
-
-    if (!code || String(code).length !== 5) {
-      return c.json({ error: '5 xonali kodni kiriting' }, 400);
-    }
-
-    const row = await c.env.DB.prepare(
-      'SELECT * FROM telegram_change_codes WHERE user_id = ?'
-    ).bind(userId).first();
-
-    if (!row) return c.json({ error: 'Kod so\'ralmagan' }, 400);
-    if (row.expires_at < Math.floor(Date.now() / 1000)) return c.json({ error: 'Kod muddati o\'tgan' }, 400);
-    if (row.code !== String(code)) return c.json({ error: 'Kod xato' }, 400);
-
-    // Telegram ID ni yangilash
-    await c.env.DB.prepare('UPDATE users SET telegram_id = ? WHERE id = ?')
-      .bind(row.new_telegram_id, userId).run();
-
-    // Kodni o'chirish
-    await c.env.DB.prepare('DELETE FROM telegram_change_codes WHERE user_id = ?').bind(userId).run();
-
-    return c.json({ success: true, message: 'Telegram ID yangilandi', telegram_id: row.new_telegram_id });
-  } catch (err) {
-    return c.json({ error: 'Xato: ' + err.message }, 500);
+    const body = await c.req.json();
+    const result = await completeTelegramIdChange({
+      db: c.env.DB,
+      env: c.env,
+      userId,
+      oldCode: body.oldCode,
+      newCode: body.newCode,
+    });
+    return c.json(result.error ? { error: result.error } : result, result.status);
+  } catch (error) {
+    console.error('[account-telegram] Change verification failed:', error?.message || error);
+    return c.json({ error: 'Telegram ID o‘zgartirilmadi' }, 500);
   }
 });
 
@@ -288,6 +257,7 @@ userApp.post('/users/:userId/telegram/verify', async (c) => {
 userApp.delete('/users/:userId/danger', async (c) => {
   try {
     await ensureFirstPasswordTable(c.env.DB);
+    await ensureTelegramChangeTable(c.env.DB);
     const userId = c.req.param('userId');
     const me = await getAuthUser(c);
     if (me.id !== userId && !isAdminRole(me.role)) {
@@ -304,6 +274,7 @@ userApp.delete('/users/:userId/danger', async (c) => {
       c.env.DB.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM first_password_codes WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM telegram_change_codes WHERE user_id = ?').bind(userId),
+      c.env.DB.prepare('DELETE FROM user_telegram_change_challenges WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
     ]);
 

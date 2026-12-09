@@ -162,7 +162,7 @@ describe('admin-created first-password setup', () => {
       balance: 0,
     };
     const { db, statements } = createClaimDb(row, user);
-    const requestBody = { username: 'new-user', activationCode, newPassword: 'a-strong-password' };
+    const requestBody = { username: 'new-user', activationCode, newPassword: 'a-strong-password1' };
 
     const response = await postWorker('/fuzz/api/auth/first-password', requestBody, db);
     const result = await response.json();

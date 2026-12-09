@@ -4,6 +4,8 @@ import { useLanguage } from '../context/useLanguage.js';
 export default function SetupPage() {
   const navigate = useNavigate();
   const { lang, setLang, t } = useLanguage();
+  const isAndroid = /Android/i.test(window.navigator.userAgent || '');
+  const isIos = /iPhone|iPad|iPod/i.test(window.navigator.userAgent || '');
   
   return (
     <div style={{ minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#100b0a', padding: '2rem' }}>
@@ -26,15 +28,31 @@ export default function SetupPage() {
             <option value="en">English</option>
           </select>
         </div>
-        <a
-          href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
-          className="btn btn-primary"
-          style={{ display: 'inline-block', marginBottom: '1rem' }}
-          download
-        >
-          <i className="fa-solid fa-download" style={{ marginRight: '0.5rem' }} />
-          {t('header.download')}
-        </a>
+        {isAndroid ? (
+          <a
+            href="https://github.com/ttnaceri/fuzz/releases/latest/download/Fuzz.apk"
+            className="btn btn-primary"
+            style={{ display: 'inline-block', marginBottom: '1rem' }}
+            download
+          >
+            <i className="fa-solid fa-download" style={{ marginRight: '0.5rem' }} />
+            {t('header.androidApp')}
+          </a>
+        ) : isIos ? (
+          <p style={{ color: '#b9a6a2', marginBottom: '1rem', lineHeight: 1.6 }}>
+            {t('header.iosPwaHint')}
+          </p>
+        ) : (
+          <a
+            href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
+            className="btn btn-primary"
+            style={{ display: 'inline-block', marginBottom: '1rem' }}
+            download
+          >
+            <i className="fa-solid fa-download" style={{ marginRight: '0.5rem' }} />
+            {t('header.download')}
+          </a>
+        )}
         <br />
         <button onClick={() => navigate('/library')} className="btn btn-primary">
           {t('header.setupLibrary')}

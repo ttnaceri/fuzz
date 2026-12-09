@@ -7,6 +7,7 @@ import { isMobileDevice } from '../utils/device.js';
 export default function AuthLayout() {
   const location = useLocation();
   const hideMobileScannerHeader = location.pathname === '/qr-scanner' && isMobileDevice();
+  const isLoginPage = location.pathname === '/login';
   const isDesktopLogin = Boolean(window.fuzzDesktop) && location.pathname === '/login';
 
   useEffect(() => {
@@ -20,17 +21,17 @@ export default function AuthLayout() {
   return (
     <div
       className={`layout${isDesktopLogin ? ' auth-layout--desktop-login' : ''}`}
-      style={isDesktopLogin ? { minHeight: '100vh' } : undefined}
+      style={isLoginPage ? { paddingBottom: 0, ...(isDesktopLogin ? { minHeight: '100vh' } : {}) } : undefined}
     >
-      {!hideMobileScannerHeader && !isDesktopLogin && <Header />}
+      {!hideMobileScannerHeader && !isLoginPage && !isDesktopLogin && <Header />}
       
       <main
         className="auth-page"
-        style={isDesktopLogin ? { minHeight: '100vh', padding: 0 } : undefined}
+        style={isLoginPage ? { minHeight: '100vh', padding: 0 } : undefined}
       >
         <Outlet />
       </main>
-      {!isDesktopLogin && <UserConsole />}
+      {!isLoginPage && !isDesktopLogin && <UserConsole />}
     </div>
   );
 }

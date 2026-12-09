@@ -3,10 +3,16 @@ import { cors } from 'hono/cors';
 import userApp from './userIndex.js';
 import adminApp, { getTargetUserManageError } from './adminIndex.js';
 import qrApp, { ensureQrTable, getSessionTtlSeconds, SESSION_MODES } from './qrAuth.js';
-import registerAuth, { ensureRegisterTable } from './registerAuth.js';
+import registerAuth, { ensureRegisterTable, verifyRegistrationToken } from './registerAuth.js';
 import resetAuth, { ensureResetTable } from './resetAuth.js';
-import { createToken } from './utils/jwt.js';
 import { hashPassword, verifyPassword, randomPasswordHash } from './utils/password.js';
+import { createUserSessionToken, ensureAuthStateSchema } from './utils/authState.js';
+import {
+  createRecoveryCodes,
+  ensureRecoveryCodesTable,
+  findRecoveryCode,
+  recoveryCodeStatements,
+} from './utils/recoveryCodes.js';
 import {
   ensureRoleSchema,
   getAuthUser,
@@ -21,6 +27,7 @@ import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import integrationApp from './integrationIndex.js';
 import { deleteExpiredPromoCodes } from './utils/promoCodes.js';
+import { createSixDigitCode } from './utils/oneTimeTokens.js';
 import {
   requestAdminTelegramIdChange,
   verifyAdminTelegramIdChange,
@@ -111,13 +118,30 @@ app.use('/fuzz/api/*', async (c, next) => {
   await next();
 });
 
-const MIN_PASSWORD = 6;
+const MIN_PASSWORD = 10;
+const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*\d).{10,}$/i;
+async function hashTelegramSecureCode(env, challengeId, code) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(env.JWT_SECRET),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(`${challengeId}:${code}`),
+  );
+  return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 // YANGILANDI: email qo'shildi
 const publicUser = (u) => ({
   id: u.id,
   fuzz_id: u.fuzz_id,
   username: u.username,
   email: u.email,
+  telegram_id: u.telegram_id || null,
   role: u.role,
   roleName: u.custom_role_name || u.role,
   roleId: u.role_id || null,
@@ -491,19 +515,22 @@ app.get('/fuzz/api/images/:id', async (c) => {
 // ==========================================
 app.post('/fuzz/api/auth/login', async (c) => {
   try {
-    const { username, password, mode = 'my_device', guestHours = 1 } = await c.req.json();
-    const normalizedUsername = typeof username === 'string' ? username.trim() : '';
-    if (!normalizedUsername) return c.json({ error: 'Parol yoki username xato!' }, 401);
+    const { username, identifier, password, mode = 'my_device', guestHours = 1 } = await c.req.json();
+    const normalizedIdentifier = typeof (identifier || username) === 'string'
+      ? String(identifier || username).trim()
+      : '';
+    if (!normalizedIdentifier) return c.json({ error: 'Kirish ma’lumoti yoki parol xato' }, 401);
     if (typeof password !== 'string' || !password) {
       await ensureFirstPasswordTable(c.env.DB);
       const pendingSetup = await c.env.DB.prepare(`
         SELECT first_password_codes.user_id
         FROM first_password_codes
         JOIN users ON users.id = first_password_codes.user_id
-        WHERE users.username = ? AND first_password_codes.used_at IS NULL
-      `).bind(normalizedUsername).first();
+        WHERE (users.username = ? COLLATE NOCASE OR users.fuzz_id = ?)
+          AND first_password_codes.used_at IS NULL
+      `).bind(normalizedIdentifier, normalizedIdentifier).first();
       if (pendingSetup) return c.json({ setupRequired: true });
-      return c.json({ error: 'Parol yoki username xato!' }, 401);
+      return c.json({ error: 'Kirish ma’lumoti yoki parol xato' }, 401);
     }
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     await ensureRoleSchema(c.env.DB);
@@ -513,11 +540,13 @@ app.post('/fuzz/api/auth/login', async (c) => {
       SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
       LEFT JOIN roles ON roles.id = users.role_id
-      WHERE users.username = ?
-    `).bind(normalizedUsername).first();
+      WHERE users.username = ? COLLATE NOCASE
+        OR users.fuzz_id = ?
+      LIMIT 1
+    `).bind(normalizedIdentifier, normalizedIdentifier).first();
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
-    if (!user || !ok) return c.json({ error: 'Parol yoki username xato!' }, 401);
+    if (!user || !ok) return c.json({ error: 'Kirish ma’lumoti yoki parol xato' }, 401);
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (banState?.role === 'banned') {
       return c.json({
@@ -551,6 +580,52 @@ app.post('/fuzz/api/auth/secure/setup-info', async (c) => {
   } catch (error) {
     console.error('[fuzz-secure] Setup info could not be loaded:', error?.message || error);
     return c.json({ error: 'Fuzz Secure sozlash ma’lumotini olib bo‘lmadi' }, 500);
+  }
+});
+
+app.post('/fuzz/api/auth/secure/telegram-send', async (c) => {
+  try {
+    const { challengeToken } = await c.req.json();
+    await ensureFuzzSecureSchema(c.env.DB);
+    const result = await findFuzzSecureChallenge(c.env.DB, c.env, challengeToken, 'login');
+    if (!result) return c.json({ error: 'Xavfsiz kirish so‘rovi eskirgan' }, 410);
+    const user = await c.env.DB.prepare('SELECT telegram_id FROM users WHERE id = ?')
+      .bind(result.payload.sub).first();
+    if (!user?.telegram_id) return c.json({ error: 'Akkauntga Telegram bot ulanmagan' }, 409);
+    if (!c.env.BOT_TOKEN) return c.json({ error: 'Telegram bot hozir mavjud emas' }, 503);
+
+    const now = Date.now();
+    if (Number(result.challenge.telegram_code_sent_at || 0) > now - 60_000) {
+      return c.json({ error: 'Yangi kodni bir daqiqadan so‘ng so‘rang' }, 429);
+    }
+    const code = createSixDigitCode();
+    const codeHash = await hashTelegramSecureCode(c.env, result.challenge.id, code);
+    const expiresAt = Math.min(Number(result.challenge.expires_at), now + 5 * 60_000);
+    const saved = await c.env.DB.prepare(`
+      UPDATE fuzz_secure_challenges SET telegram_code_hash = ?,
+        telegram_code_expires_at = ?, telegram_code_used_at = NULL, telegram_code_sent_at = ?
+      WHERE id = ? AND used_at IS NULL AND expires_at > ?
+        AND (telegram_code_sent_at IS NULL OR telegram_code_sent_at <= ?)
+    `).bind(codeHash, expiresAt, now, result.challenge.id, now, now - 60_000).run();
+    if (saved?.meta?.changes !== 1) return c.json({ error: 'Kodni yuborish uchun yangi login so‘rovini boshlang' }, 429);
+
+    const delivery = await sendTelegramMessage(
+      c.env.BOT_TOKEN,
+      user.telegram_id,
+      `Fuzz Secure kirish kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+    );
+    if (!delivery?.ok) {
+      await c.env.DB.prepare(`
+        UPDATE fuzz_secure_challenges SET telegram_code_hash = NULL, telegram_code_expires_at = NULL
+        WHERE id = ? AND telegram_code_hash = ?
+      `).bind(result.challenge.id, codeHash).run();
+      console.error('[fuzz-secure] Telegram login code delivery failed:', delivery?.description || delivery?.error);
+      return c.json({ error: 'Telegram kodi yuborilmadi. Bot bilan yozishmani tekshiring.' }, 502);
+    }
+    return c.json({ sent: true, expiresAt });
+  } catch (error) {
+    console.error('[fuzz-secure] Telegram login code could not be sent:', error?.message || error);
+    return c.json({ error: 'Telegram tasdiqlash kodini yuborib bo‘lmadi' }, 500);
   }
 });
 
@@ -590,29 +665,51 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
 
     const now = Date.now();
     const claimId = crypto.randomUUID();
+    await ensureAuthStateSchema(c.env.DB);
     const updates = await c.env.DB.batch([
       c.env.DB.prepare(`
         UPDATE fuzz_secure_challenges SET used_at = ?
         WHERE id = ? AND purpose = 'enroll' AND used_at IS NULL AND expires_at > ? AND attempts < 5
       `).bind(claimId, result.challenge.id, now),
       c.env.DB.prepare(`
-        UPDATE users SET secure_secret = ?, secure_enabled_at = ?
+        UPDATE users SET secure_secret = ?, secure_enabled_at = ?,
+          auth_version = COALESCE(auth_version, 0) + 1
         WHERE id = ? AND secure_secret IS NULL AND role != 'banned'
           AND EXISTS (
             SELECT 1 FROM fuzz_secure_challenges
             WHERE id = ? AND used_at = ? AND purpose = 'enroll'
           )
       `).bind(result.challenge.pending_secret, now, result.payload.sub, result.challenge.id, claimId),
+      c.env.DB.prepare(`
+          INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
+          SELECT ?, ?, 'fuzz_secure_enabled', NULL, ?
+          WHERE EXISTS (
+            SELECT 1 FROM users WHERE id = ? AND secure_secret = ?
+          )
+      `).bind(crypto.randomUUID(), user.id, now, user.id, result.challenge.pending_secret),
     ]);
-    if (updates?.[0]?.meta?.changes !== 1 || updates?.[1]?.meta?.changes !== 1) {
+    if (updates?.[0]?.meta?.changes !== 1
+      || updates?.[1]?.meta?.changes !== 1
+      || updates?.[2]?.meta?.changes !== 1) {
       return c.json({ error: 'Fuzz Secure sozlash kodi allaqachon ishlatilgan yoki eskirgan' }, 409);
     }
 
     const ttlSeconds = getSessionTtlSeconds(result.challenge.mode, result.challenge.guest_hours);
-    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
+    const token = await createUserSessionToken(c.env.DB, c.env, user.id, ttlSeconds);
+    await ensureRecoveryCodesTable(c.env.DB);
+    const recoveryCodeCount = await c.env.DB.prepare(`
+      SELECT COUNT(*) AS count FROM fuzz_recovery_codes WHERE user_id = ? AND used_at IS NULL
+    `).bind(user.id).first();
+    const recoveryCodes = Number(recoveryCodeCount?.count || 0) === 0
+      ? createRecoveryCodes()
+      : [];
+    if (recoveryCodes.length) {
+      await c.env.DB.batch(await recoveryCodeStatements(c.env.DB, user.id, recoveryCodes));
+    }
     return c.json({
       token,
       user: publicUser(user),
+      recoveryCodes,
       mode: result.challenge.mode,
       ttlSeconds,
     });
@@ -625,8 +722,9 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
 app.post('/fuzz/api/auth/secure/verify', async (c) => {
   try {
     const { challengeToken, code } = await c.req.json();
-    if (!/^\d{6}$/.test(String(code || ''))) {
-      return c.json({ error: 'Xavfsizlik kodi 6 xonali bo‘lishi kerak' }, 400);
+    const submittedCode = typeof code === 'string' ? code.trim() : '';
+    if (!submittedCode || submittedCode.length > 64) {
+      return c.json({ error: 'Authenticator yoki recovery kodini kiriting' }, 400);
     }
     const result = await findFuzzSecureChallenge(c.env.DB, c.env, challengeToken, 'login');
     if (!result) return c.json({ error: 'Xavfsizlik kodi muddati tugagan. Qaytadan login qiling.' }, 410);
@@ -648,19 +746,72 @@ app.post('/fuzz/api/auth/secure/verify', async (c) => {
     if (!user.secure_secret) return c.json({ error: 'Fuzz Secure hali sozlanmagan' }, 409);
 
     const secret = await decryptFuzzSecureSecret(user.secure_secret, c.env);
-    if (!(await verifyFuzzSecureCode(secret, String(code)))) {
+    const validTotp = await verifyFuzzSecureCode(secret, submittedCode);
+    const recoveryCode = validTotp ? null : await findRecoveryCode(c.env.DB, user.id, submittedCode);
+    const telegramCodeHash = /^\d{6}$/.test(submittedCode)
+      ? await hashTelegramSecureCode(c.env, result.challenge.id, submittedCode)
+      : null;
+    const telegramCodeValid = !validTotp
+      && !recoveryCode
+      && telegramCodeHash
+      && result.challenge.telegram_code_hash === telegramCodeHash
+      && !result.challenge.telegram_code_used_at
+      && Number(result.challenge.telegram_code_expires_at) > Date.now();
+    if (!validTotp && !recoveryCode && !telegramCodeValid) {
       const recorded = await recordFuzzSecureAttempt(c.env.DB, result.challenge.id);
       return c.json(
         { error: recorded ? 'Xavfsizlik kodi noto‘g‘ri' : 'Urinishlar tugadi. Qaytadan login qiling.' },
         recorded ? 401 : 429,
       );
     }
-    if (!(await consumeFuzzSecureChallenge(c.env.DB, result.challenge.id))) {
+    if (recoveryCode) {
+      const claimId = crypto.randomUUID();
+      const now = Date.now();
+      await ensureAuthStateSchema(c.env.DB);
+      const results = await c.env.DB.batch([
+        c.env.DB.prepare(`
+          UPDATE fuzz_secure_challenges SET used_at = ?
+          WHERE id = ? AND used_at IS NULL AND expires_at > ? AND attempts < 5
+        `).bind(claimId, result.challenge.id, now),
+        c.env.DB.prepare(`
+          UPDATE fuzz_recovery_codes SET used_at = ?
+          WHERE id = ? AND user_id = ? AND used_at IS NULL
+            AND EXISTS (
+              SELECT 1 FROM fuzz_secure_challenges WHERE id = ? AND used_at = ?
+            )
+        `).bind(now, recoveryCode.id, user.id, result.challenge.id, claimId),
+      ]);
+      if (results?.[0]?.meta?.changes !== 1 || results?.[1]?.meta?.changes !== 1) {
+        return c.json({ error: 'Recovery kodi ishlatilgan yoki xavfsizlik so‘rovi eskirgan' }, 410);
+      }
+    } else if (telegramCodeValid) {
+      const now = Date.now();
+      const used = await c.env.DB.prepare(`
+        UPDATE fuzz_secure_challenges SET used_at = ?, telegram_code_used_at = ?
+        WHERE id = ? AND used_at IS NULL AND expires_at > ? AND attempts < 5
+          AND telegram_code_hash = ? AND telegram_code_used_at IS NULL
+          AND telegram_code_expires_at > ?
+      `).bind(now, now, result.challenge.id, now, telegramCodeHash, now).run();
+      if (used?.meta?.changes !== 1) {
+        return c.json({ error: 'Telegram kodi ishlatilgan yoki eskirgan' }, 410);
+      }
+    } else if (!(await consumeFuzzSecureChallenge(c.env.DB, result.challenge.id))) {
       return c.json({ error: 'Xavfsizlik kodi allaqachon ishlatilgan yoki eskirgan' }, 410);
     }
 
     const ttlSeconds = getSessionTtlSeconds(result.challenge.mode, result.challenge.guest_hours);
-    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
+    const token = await createUserSessionToken(c.env.DB, c.env, user.id, ttlSeconds);
+    await c.env.DB.prepare(`
+      INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
+      VALUES (?, ?, ?, NULL, ?)
+    `).bind(
+      crypto.randomUUID(),
+      user.id,
+      recoveryCode
+        ? 'login_recovery_code'
+        : telegramCodeValid ? 'login_telegram' : 'login_authenticator',
+      Date.now(),
+    ).run();
     return c.json({
       token,
       user: publicUser(user),
@@ -691,6 +842,37 @@ app.get('/fuzz/api/auth/secure/code', requireAuth, async (c) => {
   }
 });
 
+app.post('/fuzz/api/auth/secure/recovery-codes', requireAuth, async (c) => {
+  try {
+    const user = c.get('user');
+    const { code } = await c.req.json();
+    if (!/^\d{6}$/.test(String(code || ''))) {
+      return c.json({ error: 'Authenticator’dan 6 xonali kod kiriting' }, 400);
+    }
+    const row = await c.env.DB.prepare('SELECT secure_secret FROM users WHERE id = ?')
+      .bind(user.id).first();
+    if (!row?.secure_secret) return c.json({ error: 'Fuzz Secure hali sozlanmagan' }, 409);
+    const secret = await decryptFuzzSecureSecret(row.secure_secret, c.env);
+    if (!(await verifyFuzzSecureCode(secret, String(code)))) {
+      return c.json({ error: 'Authenticator kodi noto‘g‘ri' }, 401);
+    }
+
+    const recoveryCodes = createRecoveryCodes();
+    const now = Date.now();
+    await c.env.DB.batch([
+      ...(await recoveryCodeStatements(c.env.DB, user.id, recoveryCodes, now)),
+      c.env.DB.prepare(`
+        INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
+        VALUES (?, ?, 'recovery_codes_regenerated', NULL, ?)
+      `).bind(crypto.randomUUID(), user.id, now),
+    ]);
+    return c.json({ recoveryCodes });
+  } catch (error) {
+    console.error('[fuzz-secure] Recovery codes could not be regenerated:', error?.message || error);
+    return c.json({ error: 'Recovery kodlarini yaratib bo‘lmadi' }, 500);
+  }
+});
+
 app.post('/fuzz/api/auth/first-password', async (c) => {
   try {
     const { username, activationCode, newPassword, mode = 'my_device', guestHours = 1 } = await c.req.json();
@@ -699,8 +881,8 @@ app.post('/fuzz/api/auth/first-password', async (c) => {
       return c.json({ error: 'Username, kod va yangi parol kerak' }, 400);
     }
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
-    if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD) {
-      return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi bo'lishi kerak` }, 400);
+    if (typeof newPassword !== 'string' || !PASSWORD_PATTERN.test(newPassword)) {
+      return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi bo‘lib, harf va raqamni o‘z ichiga olishi kerak` }, 400);
     }
 
     await ensureFirstPasswordTable(c.env.DB);
@@ -776,6 +958,59 @@ app.get('/fuzz/api/auth/me', requireAuth, async (c) => {
   return c.json({ user: publicUser(user) });
 });
 
+app.get('/fuzz/api/auth/security-events', requireAuth, async (c) => {
+  try {
+    await ensureAuthStateSchema(c.env.DB);
+    const user = c.get('user');
+    const events = await c.env.DB.prepare(`
+      SELECT id, event_type, created_at FROM auth_security_events
+      WHERE user_id = ? ORDER BY created_at DESC LIMIT 50
+    `).bind(user.id).all();
+    return c.json({ events: events.results || [] });
+  } catch (error) {
+    console.error('[auth] Could not load security history:', error?.message || error);
+    return c.json({ error: 'Xavfsizlik tarixini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+app.post('/fuzz/api/auth/sessions/revoke-all', requireAuth, async (c) => {
+  try {
+    const user = c.get('user');
+    const { password, code } = await c.req.json();
+    if (typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+      return c.json({ error: '6 xonali Fuzz Secure kodini kiriting' }, 400);
+    }
+    const row = await c.env.DB.prepare('SELECT password, secure_secret FROM users WHERE id = ?')
+      .bind(user.id).first();
+    if (!row?.secure_secret || !(await verifyPassword(password || '', row.password)).ok) {
+      return c.json({ error: 'Parol yoki Fuzz Secure kodi noto‘g‘ri' }, 401);
+    }
+    const secret = await decryptFuzzSecureSecret(row.secure_secret, c.env);
+    if (!(await verifyFuzzSecureCode(secret, code))) {
+      return c.json({ error: 'Parol yoki Fuzz Secure kodi noto‘g‘ri' }, 401);
+    }
+
+    await ensureAuthStateSchema(c.env.DB);
+    const now = Date.now();
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET auth_version = COALESCE(auth_version, 0) + 1 WHERE id = ?
+      `).bind(user.id),
+      c.env.DB.prepare(`
+        INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
+        VALUES (?, ?, 'sessions_revoked', NULL, ?)
+      `).bind(crypto.randomUUID(), user.id, now),
+    ]);
+    if (result?.[0]?.meta?.changes !== 1 || result?.[1]?.meta?.changes !== 1) {
+      throw new Error('All-session revocation did not complete');
+    }
+    return c.json({ revoked: true });
+  } catch (error) {
+    console.error('[auth] Could not revoke all sessions:', error?.message || error);
+    return c.json({ error: 'Sessiyalarni tugatib bo‘lmadi' }, 500);
+  }
+});
+
 app.post('/fuzz/api/auth/presence', requireAuth, async (c) => {
   const user = c.get('user');
   await c.env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?')
@@ -790,11 +1025,39 @@ app.post('/fuzz/api/auth/change-password', requireAuth, async (c) => {
   try {
     const me = await getAuthUser(c);
     const { oldPassword, newPassword } = await c.req.json();
-    if (!newPassword || newPassword.length < MIN_PASSWORD) return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi bo'lishi kerak` }, 400);
+    if (typeof newPassword !== 'string' || !PASSWORD_PATTERN.test(newPassword)) {
+      return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi bo‘lib, harf va raqamni o‘z ichiga olishi kerak` }, 400);
+    }
     const row = await c.env.DB.prepare('SELECT password FROM users WHERE id = ?').bind(me.id).first();
     const { ok } = await verifyPassword(oldPassword || '', row?.password);
     if (!ok) return c.json({ error: 'Eski parol xato' }, 400);
-    await c.env.DB.prepare('UPDATE users SET password = ? WHERE id = ?').bind(await hashPassword(newPassword), me.id).run();
+    await ensureAuthStateSchema(c.env.DB);
+    const now = Date.now();
+    await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET password = ?, auth_version = COALESCE(auth_version, 0) + 1,
+          security_restricted_until = ?
+        WHERE id = ?
+      `).bind(await hashPassword(newPassword), now + 24 * 60 * 60 * 1000, me.id),
+      c.env.DB.prepare(`
+        INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
+        VALUES (?, ?, 'password_changed', NULL, ?)
+      `).bind(crypto.randomUUID(), me.id, now),
+    ]);
+    await c.env.DB.prepare('DELETE FROM fuzz_secure_challenges WHERE user_id = ?')
+      .bind(me.id).run();
+    if (me.telegram_id && c.env.BOT_TOKEN) {
+      try {
+        const notice = await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: me.telegram_id, text: 'Fuzz akkauntingiz paroli o‘zgartirildi.' }),
+        });
+        if (!notice.ok) console.error('[auth] Password-change notification failed:', notice.status);
+      } catch (error) {
+        console.error('[auth] Password-change notification failed:', error?.message || error);
+      }
+    }
     return c.json({ message: 'Parol yangilandi!' });
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
@@ -803,29 +1066,7 @@ app.post('/fuzz/api/auth/change-password', requireAuth, async (c) => {
 // YANGI: ADMIN TOMONIDAN USER QO'SHISH UCHUN REGISTER
 // ==========================================
 app.post('/fuzz/api/auth/register', async (c) => {
-  try {
-    const { username, email, password, telegramId } = await c.req.json();
-    if (!username || !password || !email) return c.json({ error: 'Barcha maydonlarni to\'ldiring!' }, 400);
-    if (password.length < MIN_PASSWORD) return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi bo'lishi kerak` }, 400);
-
-    const existing = await c.env.DB.prepare('SELECT * FROM users WHERE username = ? OR email = ?').bind(username, email).first();
-    if (existing) return c.json({ error: 'Bu username yoki email band!' }, 409);
-
-    const id = crypto.randomUUID();
-    const fuzzId = await generateUniqueFuzzId(c.env.DB);
-    await c.env.DB.prepare('INSERT INTO users (id, fuzz_id, username, email, password, role, telegram_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, fuzzId, username, email, await hashPassword(password), 'user', telegramId || null).run();
-
-    await ensureFuzzSecureSchema(c.env.DB);
-    const secureChallenge = await createSecureLoginChallenges(
-      c.env.DB,
-      c.env,
-      { id, secure_secret: null },
-      'my_device',
-      1,
-    );
-    return c.json(secureChallenge, 201);
-  } catch (err) { return c.json({ error: 'Server xatosi: ' + err.message }, 500); }
+  return c.json({ error: 'Bu ro‘yxatdan o‘tish usuli qo‘llab-quvvatlanmaydi' }, 410);
 });
 
 // ==========================================
@@ -1162,15 +1403,9 @@ app.post('/fuzz/telegram/webhook', async (c) => {
             await sendTelegramMessage(BOT_TOKEN, chatId, "❌ Noto'g'ri registratsiya havolasi");
             return c.json({ ok: true });
           }
-          const sess = await c.env.DB.prepare(
-            "SELECT * FROM reg_sessions WHERE token = ? AND status = 'pending' AND expires_at > ?"
-          ).bind(token, Date.now()).first();
-          if (!sess) {
+          const verified = await verifyRegistrationToken(c.env.DB, token, chatId);
+          if (!verified) {
             await sendTelegramMessage(BOT_TOKEN, chatId, "❌ Havola eskirgan yoki ishlatilgan. Saytda qaytadan boshlang.");
-            return c.json({ ok: true });
-          }
-          if (sess.telegram_id !== chatId.toString()) {
-            await sendTelegramMessage(BOT_TOKEN, chatId, "❌ Bu havola boshqa Telegram akkaunt uchun");
             return c.json({ ok: true });
           }
           const webAppUrl = `https://fuzz-tau.vercel.app/register/confirm?token=${token}`;

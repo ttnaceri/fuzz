@@ -8,6 +8,7 @@
 import { verifyToken } from '../utils/jwt.js';
 import { ensureFuzzIdSchema } from '../utils/fuzzId.js';
 import { ensureFuzzSecureSchema, restoreExpiredUserBan } from '../utils/fuzzSecure.js';
+import { ensureAuthStateSchema } from '../utils/authState.js';
 
 export const ROLE_PERMISSION_KEYS = [
   'view_dashboard',
@@ -107,6 +108,7 @@ export function getAdminPermission(path, method) {
     ['/fuzz/api/admin/telegram', 'manage_telegram'],
     ['/fuzz/api/admin/console', 'manage_console'],
     ['/fuzz/api/admin/logs', 'manage_logs'],
+    ['/fuzz/api/admin/security-events', 'manage_logs'],
     ['/fuzz/api/admin/user-logs', 'manage_logs'],
     ['/fuzz/api/admin/platform', 'manage_platform'],
     ['/fuzz/api/admin/orders', 'manage_payments'],
@@ -145,9 +147,12 @@ export async function getAuthUser(c) {
     await ensureRoleSchema(c.env.DB);
     await ensureFuzzIdSchema(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
+    await ensureAuthStateSchema(c.env.DB);
     let user = await c.env.DB.prepare(`
       SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
         users.balance, users.telegram_id, users.language, users.created_at,
+        users.auth_version,
+        CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,
         users.ban_reason, users.ban_expires_at, users.ban_previous_role,
         roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
@@ -155,20 +160,22 @@ export async function getAuthUser(c) {
       WHERE users.id = ?
     `).bind(payload.sub).first();
 
-    if (!user) return null;
+    if (!user || !user.secure_enabled || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (!banState || banState.role === 'banned') return null;
     if (banState.role !== user.role || banState.role_id !== user.role_id) {
       user = await c.env.DB.prepare(`
         SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
           users.balance, users.telegram_id, users.language, users.created_at,
+          users.auth_version,
+          CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,
           users.ban_reason, users.ban_expires_at, users.ban_previous_role,
           roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
         FROM users
         LEFT JOIN roles ON roles.id = users.role_id
         WHERE users.id = ?
       `).bind(payload.sub).first();
-      if (!user) return null;
+      if (!user || !user.secure_enabled || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
     }
 
     return {

@@ -16,6 +16,8 @@ import {
   normalizePromoCode,
 } from './utils/promoCodes.js';
 import { randomPasswordHash } from './utils/password.js';
+import { ensureAuthStateSchema } from './utils/authState.js';
+import { ensureRecoveryCodesTable } from './utils/recoveryCodes.js';
 import {
   ACTIVATION_CODE_TTL_MS,
   ensureFirstPasswordTable,
@@ -39,6 +41,25 @@ const normalizePermissions = (permissions) => (
   Array.isArray(permissions) ? [...new Set(permissions)] : []
 );
 const permissionsAreValid = (permissions) => permissions.every((permission) => ROLE_PERMISSION_KEYS.includes(permission));
+
+adminApp.get('/admin/security-events', async (c) => {
+  try {
+    await ensureAuthStateSchema(c.env.DB);
+    const rawLimit = Number(c.req.query('limit') || 50);
+    const limit = Math.min(100, Math.max(1, Number.isInteger(rawLimit) ? rawLimit : 50));
+    const events = await c.env.DB.prepare(`
+      SELECT events.id, events.user_id, users.username, events.event_type, events.details, events.created_at
+      FROM auth_security_events AS events
+      LEFT JOIN users ON users.id = events.user_id
+      ORDER BY events.created_at DESC
+      LIMIT ?
+    `).bind(limit).all();
+    return c.json({ events: events.results || [] });
+  } catch (error) {
+    console.error('[admin-security-events] Could not load events:', error?.message || error);
+    return c.json({ error: 'Xavfsizlik tarixini yuklab bo‘lmadi' }, 500);
+  }
+});
 
 export async function getTargetUserManageError(db, actor, target) {
   if (actor.id === target.id) return 'O‘zingizga bu amalni qo‘llay olmaysiz';
@@ -154,10 +175,12 @@ adminApp.post('/admin/users/:id/unban', async (c) => {
 
 adminApp.post('/admin/users/:id/fuzz-secure/reset', async (c) => {
   try {
+    await ensureAuthStateSchema(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
+    await ensureRecoveryCodesTable(c.env.DB);
     const userId = c.req.param('id');
     const target = await c.env.DB.prepare(`
-      SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
+      SELECT id, role, role_id, ban_previous_role, ban_previous_role_id, auth_version
       FROM users WHERE id = ?
     `)
       .bind(userId).first();
@@ -166,14 +189,29 @@ adminApp.post('/admin/users/:id/fuzz-secure/reset', async (c) => {
     if (permissionError) return c.json({ error: permissionError }, 403);
 
     const now = Date.now();
-    await c.env.DB.batch([
-      c.env.DB.prepare('UPDATE users SET secure_secret = NULL, secure_enabled_at = NULL WHERE id = ?')
-        .bind(userId),
+    const nextAuthVersion = Number(target.auth_version || 0) + 1;
+    const result = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET secure_secret = NULL, secure_enabled_at = NULL,
+          auth_version = ?, security_restricted_until = ?
+        WHERE id = ?
+      `).bind(nextAuthVersion, now + 24 * 60 * 60 * 1000, userId),
       c.env.DB.prepare(`
         UPDATE fuzz_secure_challenges SET used_at = ?
         WHERE user_id = ? AND used_at IS NULL
       `).bind(now, userId),
+      c.env.DB.prepare('DELETE FROM fuzz_recovery_codes WHERE user_id = ?').bind(userId),
+      c.env.DB.prepare(`
+        INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
+        SELECT ?, ?, 'fuzz_secure_reset', NULL, ?
+        WHERE EXISTS (
+          SELECT 1 FROM users WHERE id = ? AND secure_secret IS NULL AND auth_version = ?
+        )
+      `).bind(crypto.randomUUID(), userId, now, userId, nextAuthVersion),
     ]);
+    if (result?.[0]?.meta?.changes !== 1 || result?.[3]?.meta?.changes !== 1) {
+      throw new Error('Fuzz Secure reset did not complete');
+    }
     return c.json({ success: true });
   } catch (error) {
     console.error('[admin/users] Fuzz Secure reset qilinmadi:', error?.message || error);

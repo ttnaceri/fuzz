@@ -1,6 +1,7 @@
 // softBackend/my-backend/src/qrAuth.js
 import { Hono } from 'hono';
 import { createToken, verifyToken } from './utils/jwt.js';
+import { createUserSessionToken } from './utils/authState.js';
 import { hashPassword, verifyPassword } from './utils/password.js';
 import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
 import { ensureFuzzIdSchema } from './utils/fuzzId.js';
@@ -245,7 +246,7 @@ qrApp.get('/auth/qr/status', async (c) => {
       if (!user || user.role === 'banned' || !user.secure_secret) return c.json({ status: 'expired' });
 
       const ttl = getSessionTtlSeconds(consumed.mode, consumed.guest_hours);
-      const jwt = await createToken({ sub: user.id }, c.env, ttl);
+      const jwt = await createUserSessionToken(c.env.DB, c.env, user.id, ttl);
       return c.json({
         status: 'approved',
         user: publicUser(user),

@@ -1,4 +1,4 @@
-name: Build Windows installer
+name: Build release assets
 
 on:
   push:
@@ -6,10 +6,10 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     steps:
       - name: Check out source
@@ -41,15 +41,105 @@ jobs:
       - name: Build Windows installer
         run: npm run desktop:dist
 
+      - name: Upload Windows release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: release/**
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/fuzz-release-key.jks
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Validate signing configuration
+        shell: bash
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              printf 'Missing required GitHub Actions secret: %s\n' "$name" >&2
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+
+      - name: Build signed Android APK
+        working-directory: android
+        shell: bash
+        run: |
+          VERSION_NAME="${GITHUB_REF_NAME#v}"
+          gradle --no-daemon \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$GITHUB_RUN_NUMBER" \
+            assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../Fuzz.apk
+
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Fuzz.apk
+
+      - name: Upload signed Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: Fuzz.apk
+          if-no-files-found: error
+
+      - name: Remove signing keystore
+        if: always()
+        run: rm -f android/app/fuzz-release-key.jks
+
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows release files
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: windows-release
+
+      - name: Download signed Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release
+          path: android-release
+
       - name: Publish GitHub release assets
-        shell: pwsh
+        run: |
+          assets=(windows-release/FuzzSetup.exe windows-release/latest.yml android-release/Fuzz.apk)
+          if [[ -f windows-release/FuzzSetup.exe.blockmap ]]; then
+            assets+=(windows-release/FuzzSetup.exe.blockmap)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+            --title "Fuzz $GITHUB_REF_NAME" \
+            --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $assets = @("release\FuzzSetup.exe", "release\latest.yml")
-          if (Test-Path "release\FuzzSetup.exe.blockmap") {
-            $assets += "release\FuzzSetup.exe.blockmap"
-          }
-          gh release create $env:GITHUB_REF_NAME @assets `
-            --title "Fuzz $env:GITHUB_REF_NAME" `
-            --generate-notes

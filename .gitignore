@@ -14,6 +14,12 @@ release/
 release-build/
 .vite/
 
+# Android build output and local signing material
+android/.gradle/
+android/local.properties
+android/app/build/
+android/app/fuzz-release-key.jks
+
 # Wrangler
 .wrangler/
 .vercel/

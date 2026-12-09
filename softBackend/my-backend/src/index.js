@@ -847,24 +847,30 @@ app.post('/fuzz/api/admin/console', async (c) => {
       if (!target) {
         response = "Xato: foydalanuvchi nomini kiriting.";
       } else if (target === 'all') {
+        if (!isAdminRole(c.get('user').role)) {
+          return c.json({ error: 'Barcha foydalanuvchilarni faqat admin o‘chira oladi' }, 403);
+        }
+        const deletableUsers = `SELECT id FROM users
+          WHERE role NOT IN ('admin', 'super_admin')
+            AND NOT (role = 'banned' AND ban_previous_role IN ('admin', 'super_admin'))`;
         await c.env.DB.batch([
-          c.env.DB.prepare('DELETE FROM fuzz_secure_challenges WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM user_library WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM game_stats WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM payment_requests WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM payments WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM reset_codes WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM first_password_codes WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
-          c.env.DB.prepare('DELETE FROM users WHERE role != "admin"'),
+          c.env.DB.prepare(`DELETE FROM fuzz_secure_challenges WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM user_library WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM user_wishlist WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM game_stats WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM payment_requests WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM payments WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM reset_codes WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM first_password_codes WHERE user_id IN (${deletableUsers})`),
+          c.env.DB.prepare(`DELETE FROM users WHERE id IN (${deletableUsers})`),
         ]);
         response = "Barcha oddiy foydalanuvchilar va ularning ma'lumotlari o'chirildi.";
       } else {
-        const user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(target).first();
+        let user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(target).first();
         if (user) {
-          if (user.role === 'admin' || user.role === 'super_admin') {
-            return c.json({ error: 'Adminni o\'chirib bo\'lmaydi!' }, 403);
-          }
+          user = await restoreExpiredUserBan(c.env.DB, user);
+          const permissionError = await getTargetUserManageError(c.env.DB, c.get('user'), user);
+          if (permissionError) return c.json({ error: permissionError }, 403);
           // Avval unga tegishli barcha ma'lumotlarni o'chiramiz
           await c.env.DB.batch([
             c.env.DB.prepare('DELETE FROM fuzz_secure_challenges WHERE user_id = ?').bind(user.id),

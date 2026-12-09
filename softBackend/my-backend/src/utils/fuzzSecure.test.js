@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getTargetUserManageError } from '../adminIndex.js';
 import {
   banUser,
   decryptFuzzSecureSecret,
@@ -83,5 +84,41 @@ describe('Fuzz Secure', () => {
 
     expect(await banUser(db, 'target', { reason: 'Policy violation', expiresAt: null })).toBe(true);
     expect(updates[0].values).toEqual(['user', 'custom-role', 'Policy violation', null, 'target']);
+  });
+
+  it('does not let admins manage a banned account whose previous role was super admin', async () => {
+    const error = await getTargetUserManageError(
+      {},
+      { id: 'admin', role: 'admin', permissions: [] },
+      { id: 'target', role: 'banned', ban_previous_role: 'super_admin' },
+    );
+
+    expect(error).toContain('super admin');
+  });
+
+  it('checks a banned user’s previous custom-role permissions', async () => {
+    const db = {
+      prepare() {
+        return {
+          bind() {
+            return {
+              first: async () => ({ permissions: '["manage_users","manage_roles"]' }),
+            };
+          },
+        };
+      },
+    };
+    const error = await getTargetUserManageError(
+      db,
+      { id: 'operator', role: 'user', permissions: ['manage_users'] },
+      {
+        id: 'target',
+        role: 'banned',
+        ban_previous_role: 'user',
+        ban_previous_role_id: 'privileged-role',
+      },
+    );
+
+    expect(error).toContain('Ruxsatlari');
   });
 });

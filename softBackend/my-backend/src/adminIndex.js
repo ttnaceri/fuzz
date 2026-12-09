@@ -381,19 +381,8 @@ adminApp.delete('/admin/users/:id', async (c) => {
     const user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
     if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
     const actor = c.get('user');
-    if (user.role === 'super_admin' && actor.role !== 'super_admin') {
-      return c.json({ error: 'Super adminni o‘chirish mumkin emas' }, 403);
-    }
-    if (user.role === 'admin' && !isAdminRole(actor.role)) {
-      return c.json({ error: 'Adminni o‘chirish uchun admin huquqi kerak' }, 403);
-    }
-    if (user.role_id && !isAdminRole(actor.role)) {
-      const assignedRole = await c.env.DB.prepare('SELECT permissions FROM roles WHERE id = ?').bind(user.role_id).first();
-      const targetPermissions = parseRolePermissions(assignedRole?.permissions);
-      if (!targetPermissions.every((permission) => actor.permissions.includes(permission))) {
-        return c.json({ error: 'Ruxsatlari siznikidan yuqori foydalanuvchini o‘chira olmaysiz' }, 403);
-      }
-    }
+    const permissionError = await getTargetUserManageError(c.env.DB, actor, user);
+    if (permissionError) return c.json({ error: permissionError }, 403);
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM user_library WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id = ?').bind(userId),

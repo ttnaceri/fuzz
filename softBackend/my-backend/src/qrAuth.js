@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { createToken } from './utils/jwt.js';
 import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
 import { ensureFuzzIdSchema } from './utils/fuzzId.js';
+import { ensureFuzzSecureSchema } from './utils/fuzzSecure.js';
 
 const QR_TTL_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -132,12 +133,13 @@ qrApp.get('/auth/qr/status', async (c) => {
     if (consumed?.user_id) {
       await ensureRoleSchema(c.env.DB);
       await ensureFuzzIdSchema(c.env.DB);
+      await ensureFuzzSecureSchema(c.env.DB);
       const user = await c.env.DB.prepare(`
         SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
         FROM users LEFT JOIN roles ON roles.id = users.role_id
         WHERE users.id = ?
       `).bind(consumed.user_id).first();
-      if (!user || user.role === 'banned') return c.json({ status: 'expired' });
+      if (!user || user.role === 'banned' || !user.secure_secret) return c.json({ status: 'expired' });
 
       const ttl = getSessionTtlSeconds(consumed.mode, consumed.guest_hours);
       const jwt = await createToken({ sub: user.id }, c.env, ttl);

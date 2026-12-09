@@ -81,6 +81,7 @@ export default function LoginPage() {
   const returnFrom = location.state?.from || '/account';
 
   const [form, setForm] = useState({ username: '', password: '' });
+  const [rememberMe, setRememberMe] = useState(true);
   const [isSettingInitialPassword, setIsSettingInitialPassword] = useState(false);
   const [initialPasswordForm, setInitialPasswordForm] = useState({
     activationCode: '',
@@ -254,7 +255,7 @@ export default function LoginPage() {
           activationCode: initialPasswordForm.activationCode,
           newPassword: initialPasswordForm.newPassword,
         });
-        setSession(result.user, result.token, result.mode || 'my_device');
+        setSession(result.user, result.token, rememberMe ? 'my_device' : 'fuzz_client');
         success(t('common.success'));
         navigate(returnFrom, { replace: true });
         return;
@@ -271,7 +272,7 @@ export default function LoginPage() {
         return;
       }
 
-      await login(form);
+      await login({ ...form, mode: rememberMe ? 'my_device' : 'fuzz_client' });
       success(t('common.success'));
       navigate(returnFrom, { replace: true });
     } catch (err) {
@@ -386,6 +387,10 @@ export default function LoginPage() {
                 <div style={{ marginBottom: '1.2rem' }}>
                   <label htmlFor="login-password" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.passwordPlaceholder')}</label>
                   <input id="login-password" type="password" style={styles.input} placeholder={t('auth.passwordPlaceholder')} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="current-password" />
+                  <label htmlFor="remember-me" style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', marginTop: '0.8rem', color: '#c4b1ac', fontSize: '0.9rem', cursor: 'pointer' }}>
+                    <input id="remember-me" type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} />
+                    {t('auth.rememberMe')}
+                  </label>
                 </div>
               )}
               <button type="submit" style={styles.btnPrimary} disabled={loading}>

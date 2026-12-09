@@ -56,6 +56,13 @@ let fuzzVisionMode = false;
 let fuzzVisionShortcutActive = false;
 let fuzzVisionRestoreState = null;
 let applicationQuitting = false;
+let runtimeAutoUpdater = null;
+let updateCheckInterval = null;
+let updateCheckInProgress = false;
+let updateReadyForInstall = false;
+let updatePromptVisible = false;
+let lastUpdateCheckAt = 0;
+const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
 app.setPath('userData', path.join(runtimeRoot, 'config', 'electron'));
@@ -108,6 +115,7 @@ async function startApplication() {
     }
     const updateInstalled = await checkForStartupUpdates();
     if (updateInstalled) return;
+    startUpdateMonitor();
   }
 
   const gameId = pendingOpenGameId || getOpenGameId(process.argv);
@@ -223,6 +231,7 @@ function registerIpcHandlers() {
     gamePlayerActive = Boolean(active);
     if (!gamePlayerActive) {
       unregisterGameShortcut();
+      if (updateReadyForInstall) void showUpdateReadyPrompt();
       return true;
     }
 
@@ -268,14 +277,15 @@ function registerFuzzProtocol() {
 }
 
 function createStartupSplash() {
-  return new BrowserWindow({
-    width: 720,
-    height: 260,
+  const window = new BrowserWindow({
+    width: 560,
+    height: 320,
     resizable: false,
     maximizable: false,
     center: true,
     show: true,
-    backgroundColor: '#160c0a',
+    autoHideMenuBar: true,
+    backgroundColor: '#100b0a',
     title: 'Fuzz - Yangilanish',
     icon: path.join(rendererRoot, 'image', 'logo.png'),
     webPreferences: {
@@ -285,6 +295,8 @@ function createStartupSplash() {
       devTools: false,
     },
   });
+  window.setMenuBarVisibility(false);
+  return window;
 }
 
 async function setSplashStatus(message, progress = null) {
@@ -303,6 +315,7 @@ async function checkForStartupUpdates() {
       await setSplashStatus('Yangilanishlar tekshirilmoqda...');
       const result = await autoUpdater.checkForUpdates();
       if (!result?.isUpdateAvailable) {
+        lastUpdateCheckAt = Date.now();
         await setSplashStatus('Yangilanish topilmadi. Fuzz ochilmoqda...');
         return false;
       }
@@ -340,6 +353,77 @@ async function checkForStartupUpdates() {
   }
 }
 
+function startUpdateMonitor() {
+  if (runtimeAutoUpdater || !isPackaged) return;
+
+  try {
+    runtimeAutoUpdater = loadAutoUpdater();
+    runtimeAutoUpdater.autoDownload = true;
+    runtimeAutoUpdater.autoInstallOnAppQuit = true;
+    runtimeAutoUpdater.on('update-downloaded', () => {
+      updateReadyForInstall = true;
+      void showUpdateReadyPrompt();
+    });
+
+    updateCheckInterval = setInterval(() => {
+      void checkForRuntimeUpdates(true);
+    }, UPDATE_CHECK_INTERVAL_MS);
+  } catch (error) {
+    console.error('[updater] Could not start background update checks:', error);
+  }
+}
+
+function checkForUpdatesWhenFocused(window) {
+  if (!runtimeAutoUpdater) return;
+  window.on('focus', () => {
+    void checkForRuntimeUpdates();
+  });
+}
+
+async function checkForRuntimeUpdates(force = false) {
+  if (!runtimeAutoUpdater || updateCheckInProgress || updateReadyForInstall || applicationQuitting) return;
+  if (!force && Date.now() - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) return;
+
+  updateCheckInProgress = true;
+  lastUpdateCheckAt = Date.now();
+  try {
+    await runtimeAutoUpdater.checkForUpdates();
+  } catch (error) {
+    console.error('[updater] Background update check failed:', error);
+  } finally {
+    updateCheckInProgress = false;
+  }
+}
+
+async function showUpdateReadyPrompt() {
+  if (!updateReadyForInstall || updatePromptVisible || gamePlayerActive || applicationQuitting) return;
+
+  updatePromptVisible = true;
+  try {
+    const options = {
+      type: 'info',
+      title: 'Fuzz yangilanishi',
+      message: 'Fuzz yangilanishi yuklab olindi.',
+      detail: 'Yangilanishni hozir o‘rnatish uchun Fuzz qayta ishga tushadi.',
+      buttons: ['Hozir qayta ishga tushirish', 'Keyinroq'],
+      defaultId: 0,
+      cancelId: 1,
+    };
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const result = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    if (result.response === 0) {
+      applicationQuitting = true;
+      runtimeAutoUpdater.quitAndInstall(false, true);
+    }
+  } catch (error) {
+    console.error('[updater] Could not show update-ready prompt:', error);
+  } finally {
+    updatePromptVisible = false;
+  }
+}
+
 function createMainWindow(initialMode = 'login') {
   const initialBounds = initialMode === 'login'
     ? { width: 800, height: 620, minWidth: 720, minHeight: 540 }
@@ -359,6 +443,7 @@ function createMainWindow(initialMode = 'login') {
       devTools: false,
     },
   });
+  checkForUpdatesWhenFocused(window);
 
   window.once('ready-to-show', () => {
     window.show();
@@ -429,6 +514,7 @@ async function openGamePlayerWindow(gameId) {
     },
   });
   gameWindow = window;
+  checkForUpdatesWhenFocused(window);
 
   window.once('ready-to-show', () => {
     window.show();
@@ -455,6 +541,7 @@ async function openGamePlayerWindow(gameId) {
     gameWindowGameId = null;
     gamePlayerActive = false;
     unregisterGameShortcut();
+    if (updateReadyForInstall) void showUpdateReadyPrompt();
   });
   configureExternalNavigation(window);
 
@@ -699,6 +786,7 @@ async function checkForUpdates(exitWhenIdle = false) {
 
 app.on('before-quit', () => {
   applicationQuitting = true;
+  if (updateCheckInterval) clearInterval(updateCheckInterval);
 });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => {

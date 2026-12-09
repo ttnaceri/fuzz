@@ -4,24 +4,28 @@ function createSplashHtml(logo) {
 <html lang="uz">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#f7f7f7;color:#202124;font:14px "Segoe UI",sans-serif}
-header{height:56px;display:flex;align-items:center;gap:10px;padding:0 22px;border-bottom:1px solid #e6e6e6;background:#fff}
-header img{width:30px;height:30px;object-fit:contain}header strong{font-size:17px;font-weight:600}
-main{padding:24px 28px 20px}h1{font-size:19px;font-weight:500;margin:0 0 16px}
-.status{display:flex;justify-content:space-between;align-items:center;min-height:22px;margin:0 0 12px;color:#444}
-.track{height:16px;border:1px solid #bcbcbc;background:#e8e8e8;overflow:hidden}
-#progress{height:100%;width:0;background:#b42318;transition:width .18s ease}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 50% 0%,rgba(138,18,0,.24),transparent 58%),#100b0a;color:#f5eeee;font:14px "Segoe UI",sans-serif}
+.card{width:100%;padding:28px 32px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:26px}
+header img{width:42px;height:42px;object-fit:contain}header strong{font-size:20px;font-weight:700;letter-spacing:.03em}
+header span{display:block;margin-top:3px;color:#b9a6a2;font-size:11px;letter-spacing:.16em}
+h1{font-size:21px;font-weight:650;margin:0 0 8px}
+.description{margin:0 0 22px;color:#c4b1ac;line-height:1.5}
+.status{display:flex;justify-content:space-between;align-items:center;min-height:22px;margin:0 0 10px;color:#d2c2bd}
+.track{height:10px;border:1px solid #48201a;background:#261613;overflow:hidden;border-radius:20px}
+#progress{height:100%;width:0;background:linear-gradient(90deg,#f0b44d,#9e1b06);transition:width .18s ease;border-radius:20px}
 #progress.indeterminate{width:24%;animation:slide 1.15s ease-in-out infinite alternate}
-.footer{margin-top:16px;color:#555;min-height:20px}
+.footer{margin-top:18px;color:#92746d;min-height:20px;font-size:12px}
 @keyframes slide{from{transform:translateX(-110%)}to{transform:translateX(410%)}}
 </style></head>
 <body>
-<header><img src="${logoDataUrl}" alt="Fuzz logo"><strong>Fuzz</strong></header>
-<main>
+<main class="card">
+  <header><img src="${logoDataUrl}" alt="Fuzz logo"><div><strong>Fuzz</strong><span>GAMING PLATFORM</span></div></header>
   <h1>Fuzz yangilanmoqda...</h1>
+  <p class="description">Yangilanishlar tekshirilmoqda va o‘rnatishga tayyorlanmoqda.</p>
   <div class="status"><span id="status">Yangilanishlar tekshirilmoqda...</span><span id="percent"></span></div>
   <div class="track" role="progressbar" aria-label="Fuzz yangilanishi"><div id="progress" class="indeterminate"></div></div>
-  <p class="footer">Fuzz yangilanishni tekshiryapti. Iltimos, kuting.</p>
+  <p class="footer">Iltimos, kuting. Fuzz tez orada ishga tushadi.</p>
 </main>
 <script>
 window.setUpdateStatus = (message, percent) => {

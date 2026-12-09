@@ -4,7 +4,7 @@ const migrationPromises = new WeakMap();
 const GAME_ID_PATTERN = /^\d{9}$/;
 const LEGACY_GAME_ID_TABLE = 'legacy_game_ids';
 const MAX_MIGRATION_ATTEMPTS = 5;
-const MAX_IDS_PER_INSERT = 300;
+const MAX_IDS_PER_INSERT = 50;
 
 function quoteIdentifier(identifier) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier)) {

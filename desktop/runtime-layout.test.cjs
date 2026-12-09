@@ -9,6 +9,7 @@ const {
 } = require('./game-shortcuts.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
+const { createMp4Response, resolveByteRange } = require('./media-response.cjs');
 const {
   ensureAccountData,
   ensureRuntimeLayout,
@@ -91,6 +92,33 @@ test('shows Fuzz-branded update status and bounded download progress', () => {
   assert.match(html, /window\.setUpdateStatus = \(message, percent\)/);
   assert.match(html, /Math\.max\(0, Math\.min\(100, percent\)\)/);
   assert.match(html, /id="progress"/);
+});
+
+test('serves MP4 byte ranges with the correct media type', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-video-'));
+  const videoPath = path.join(root, 'intro.mp4');
+  const content = Buffer.from('0123456789');
+  try {
+    await fs.writeFile(videoPath, content);
+    const response = await createMp4Response(
+      new Request('https://fuzz.invalid/image/intro.mp4', { headers: { Range: 'bytes=2-5' } }),
+      videoPath,
+    );
+
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-type'), 'video/mp4');
+    assert.equal(response.headers.get('accept-ranges'), 'bytes');
+    assert.equal(response.headers.get('content-range'), 'bytes 2-5/10');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from('2345'));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects invalid MP4 ranges and accepts open-ended and suffix ranges', () => {
+  assert.equal(resolveByteRange('bytes=10-11', 10), false);
+  assert.deepEqual(resolveByteRange('bytes=5-', 10), { start: 5, end: 9 });
+  assert.deepEqual(resolveByteRange('bytes=-3', 10), { start: 7, end: 9 });
 });
 
 test('creates the documented Fuzz runtime folders and default config', async () => {

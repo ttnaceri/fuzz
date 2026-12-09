@@ -61,7 +61,6 @@ export default function Navigation() {
           <NavLink to="/library">{t('nav.library')}</NavLink>
           <NavLink to="/gifts">{t('gifts.title')}</NavLink>
           <NavLink to="/downloads">{t('common.downloads')}</NavLink>
-          <NavLink to="/purchases">{t('common.purchases')}</NavLink>
         </div>
       </div>
 
@@ -86,7 +85,7 @@ export default function Navigation() {
         {isWalletOpen && (
           <div className="nav-dropdown-content" style={{ display: 'flex', flexDirection: 'column' }}>
             <NavLink to="/wallet/topup" onClick={() => setIsWalletOpen(false)}>{t('wallet.topUp')}</NavLink>
-            <NavLink to="/wallet/history" onClick={() => setIsWalletOpen(false)}>{t('wallet.history')}</NavLink>
+            <NavLink to="/purchases" onClick={() => setIsWalletOpen(false)}>{t('common.purchases')}</NavLink>
             <NavLink to="/wallet/refund" onClick={() => setIsWalletOpen(false)}>{t('wallet.refund')}</NavLink>
           </div>
         )}

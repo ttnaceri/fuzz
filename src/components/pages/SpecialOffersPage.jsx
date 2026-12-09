@@ -17,7 +17,7 @@ export default function SpecialOffersPage() {
           <GameGrid games={games} onAddToCart={addItem} />
         ) : (
           <p className="text-muted" style={{ marginTop: '2rem' }}>
-            Hozircha chegirmadagi o'yinlar yo'q.
+            {t('home.noSpecialOffers')}
           </p>
         )
       )}

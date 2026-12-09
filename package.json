@@ -46,6 +46,7 @@
     },
     "files": [
       "desktop/main.cjs",
+      "desktop/media-response.cjs",
       "desktop/preload.cjs",
       "desktop/runtime-layout.cjs",
       "desktop/updater-loader.cjs",

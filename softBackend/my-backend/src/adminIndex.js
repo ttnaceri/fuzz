@@ -308,6 +308,24 @@ adminApp.put('/admin/companies/:id', async (c) => {
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
 
+adminApp.delete('/admin/companies/:id', async (c) => {
+  try {
+    const companyId = c.req.param('id');
+    const company = await c.env.DB.prepare('SELECT id FROM companies WHERE id = ?')
+      .bind(companyId).first();
+    if (!company) return c.json({ error: 'Kompaniya topilmadi' }, 404);
+
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE games SET company_id = NULL WHERE company_id = ?').bind(companyId),
+      c.env.DB.prepare('DELETE FROM companies WHERE id = ?').bind(companyId),
+    ]);
+    return c.json({ success: true, message: 'Kompaniya o‘chirildi' });
+  } catch (err) {
+    console.error('[admin/companies] Kompaniya o‘chirilmadi:', err?.message || err);
+    return c.json({ error: 'Kompaniyani o‘chirib bo‘lmadi' }, 500);
+  }
+});
+
 // ==========================================
 // GAMES
 // ==========================================

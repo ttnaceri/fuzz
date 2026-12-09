@@ -127,7 +127,7 @@ userApp.post('/gifts/game', async (c) => {
     const { recipient, gameId } = await c.req.json();
     const result = await transferGame(c.env.DB, sender.id, recipient, gameId);
     return c.json({
-      message: `${result.gameTitle} тоглоом ${result.recipientUsername} хэрэглэгчид шилжлээ.`,
+      message: `${result.gameTitle} o‘yini ${result.recipientUsername} foydalanuvchisiga yuborildi.`,
       ...result,
     });
   } catch (error) {
@@ -141,7 +141,7 @@ userApp.post('/gifts/card', async (c) => {
     const { recipient, amount } = await c.req.json();
     const result = await transferGiftCard(c.env.DB, sender.id, recipient, amount);
     return c.json({
-      message: `$${result.amount} ${result.recipientUsername} хэрэглэгч рүү амжилттай шилжлээ.`,
+      message: `$${result.amount} ${result.recipientUsername} foydalanuvchisiga muvaffaqiyatli yuborildi.`,
       ...result,
     });
   } catch (error) {

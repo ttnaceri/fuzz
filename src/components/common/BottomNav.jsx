@@ -46,7 +46,7 @@ export default function BottomNav() {
     { name: t('gifts.title'), icon: 'fa-gift', path: '/gifts' },
     // Hamyon o'rniga 3 ta yangi tugma:
     { name: t('wallet.topUp'), icon: 'fa-plus-circle', path: '/wallet/topup' },
-    { name: t('wallet.history'), icon: 'fa-list', path: '/wallet/history' },
+    { name: t('common.purchases'), icon: 'fa-receipt', path: '/purchases' },
     { name: t('wallet.refund'), icon: 'fa-rotate-left', path: '/wallet/refund' },
     
     { name: t('wishlist.title'), icon: 'fa-heart', path: '/wishlist' },

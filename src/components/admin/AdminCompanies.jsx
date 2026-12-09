@@ -6,7 +6,8 @@ import useToast from '../hooks/useToast.js';
 export default function AdminCompanies() {
   const [companies, setCompanies] = useState([]);
   const [search, setSearch] = useState('');
-  const { error: toastError } = useToast();
+  const [deletingCompanyId, setDeletingCompanyId] = useState(null);
+  const { success, error: toastError } = useToast();
 
   const loadCompanies = () => {
     api.get('/api/admin/companies').then(data => setCompanies(data.companies || [])).catch(() => toastError("Yuklashda xato"));
@@ -17,6 +18,24 @@ export default function AdminCompanies() {
   const filtered = companies.filter(c => 
     c.name.toLowerCase().includes(search.toLowerCase())
   );
+
+  const deleteCompany = async (company) => {
+    const confirmed = window.confirm(
+      `"${company.name}" kompaniyasini o‘chirmoqchimisiz? Unga tegishli o‘yinlar saqlanadi, lekin kompaniyaga bog‘lanishi olib tashlanadi.`,
+    );
+    if (!confirmed) return;
+
+    setDeletingCompanyId(company.id);
+    try {
+      await api.delete(`/api/admin/companies/${encodeURIComponent(company.id)}`);
+      setCompanies(current => current.filter(item => item.id !== company.id));
+      success('Kompaniya o‘chirildi.');
+    } catch (err) {
+      toastError(err.message || 'Kompaniyani o‘chirib bo‘lmadi.');
+    } finally {
+      setDeletingCompanyId(null);
+    }
+  };
 
   return (
     <div>
@@ -47,6 +66,22 @@ export default function AdminCompanies() {
             )}
             <h3 style={{ color: '#f5eeee', margin: '0 0 0.5rem 0' }}>{c.name}</h3>
             <p style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>{c.description || 'Tavsif yo\'q'}</p>
+            <button
+              type="button"
+              onClick={() => deleteCompany(c)}
+              disabled={deletingCompanyId === c.id}
+              style={{
+                marginTop: '0.75rem',
+                padding: '0.55rem 0.9rem',
+                border: '1px solid #b42318',
+                borderRadius: '6px',
+                color: '#fff',
+                background: deletingCompanyId === c.id ? '#542017' : '#8a1200',
+                cursor: deletingCompanyId === c.id ? 'wait' : 'pointer',
+              }}
+            >
+              {deletingCompanyId === c.id ? 'O‘chirilmoqda...' : 'Kompaniyani o‘chirish'}
+            </button>
           </div>
         ))}
       </div>

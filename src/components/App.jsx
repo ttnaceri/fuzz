@@ -60,6 +60,27 @@ function DisableContextMenu() {
   return null;
 }
 
+function DisablePageSelectAll() {
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement
+        && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, []);
+
+  return null;
+}
+
 export default function App() {
   const deviceClass = isMobileDevice() ? 'app-shell--mobile' : 'app-shell--desktop';
   const [isFuzzVisionMode, setIsFuzzVisionMode] = useState(false);
@@ -188,6 +209,7 @@ export default function App() {
                 />
                 <RouterProvider router={router} />
                 <DisableContextMenu />
+                <DisablePageSelectAll />
                 <GlobalToastHost />
                 <OfflineBanner />
                 <div
@@ -210,7 +232,6 @@ export default function App() {
                 >
                   <video
                     ref={visionVideoRef}
-                    src="image/fuzzVision.mp4"
                     aria-label="Fuzz Vision intro"
                     autoPlay={false}
                     controls={false}
@@ -240,7 +261,9 @@ export default function App() {
                     }}
                     onError={() => setVisionPlaybackError('Fuzz Vision video could not be loaded.')}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
+                  >
+                    <source src="/image/fuzzVision.mp4" type="video/mp4" />
+                  </video>
                   {visionPlaybackError && (
                     <div role="alert" style={{
                       position: 'absolute',

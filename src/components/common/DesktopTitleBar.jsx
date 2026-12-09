@@ -54,6 +54,15 @@ export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzV
         {visionError && <span className="desktop-titlebar__error" role="alert">{visionError}</span>}
         <button
           type="button"
+          className="desktop-titlebar__button desktop-titlebar__button--vision"
+          aria-label="Enter Fuzz Vision"
+          title="Fuzz Vision"
+          onClick={enterFuzzVision}
+        >
+          <i className="fa-solid fa-expand" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
           className="desktop-titlebar__button"
           aria-label="Minimize"
           title="Minimize"
@@ -78,15 +87,6 @@ export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzV
           onClick={() => controlWindow('close')}
         >
           <i className="fa-solid fa-xmark" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className="desktop-titlebar__button desktop-titlebar__button--vision"
-          aria-label="Enter Fuzz Vision"
-          title="Fuzz Vision"
-          onClick={enterFuzzVision}
-        >
-          <i className="fa-solid fa-expand" aria-hidden="true" />
         </button>
       </div>
     </header>

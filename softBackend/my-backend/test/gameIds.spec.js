@@ -67,6 +67,9 @@ function createDb({ games = [], references = {} } = {}) {
     async batch(statements) {
       for (const statement of statements) {
         if (statement.sql.includes('INSERT OR IGNORE INTO legacy_game_ids')) {
+          if (statement.args.length > 100) {
+            throw new Error('D1 supports at most 100 bound parameters per statement');
+          }
           for (let index = 0; index < statement.args.length; index += 2) {
             const legacyId = statement.args[index];
             const gameId = statement.args[index + 1];
@@ -135,5 +138,17 @@ describe('numeric game IDs', () => {
     expect(gameId).toMatch(/^\d{9}$/);
     expect(gameId).not.toBe('123456789');
     await expect(resolveGameId(db, 'unknown-game')).resolves.toBe('unknown-game');
+  });
+
+  it('batches large ID migrations within D1 bound-parameter limits', async () => {
+    const games = Array.from({ length: 105 }, (_, index) => ({
+      id: `legacy-game-${index}`,
+    }));
+    const { db, tables } = createDb({ games });
+
+    await expect(ensureNumericGameIds(db)).resolves.toBeUndefined();
+    expect(tables.games).toHaveLength(105);
+    expect(tables.games.every(({ id }) => /^\d{9}$/.test(id))).toBe(true);
+    expect(new Set(tables.games.map(({ id }) => id)).size).toBe(105);
   });
 });

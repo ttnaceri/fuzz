@@ -47,7 +47,7 @@ const OPENABLE_PAGES = {
   downloads: '/downloads',
   wishlist: '/wishlist',
   cart: '/cart',
-  'wallet/history': '/wallet/history',
+  'wallet/history': '/purchases',
   'wallet/topup': '/wallet/topup',
   'wallet/refund': '/wallet/refund',
   promocodes: '/promocodes',
@@ -216,6 +216,7 @@ export default function UserConsole() {
       }
       if (isEditableTarget(event.target)) return;
       event.preventDefault();
+      setIsOpen(true);
     };
 
     window.addEventListener('keydown', handleKeyDown);

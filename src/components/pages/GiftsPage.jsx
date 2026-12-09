@@ -61,7 +61,12 @@ export default function GiftsPage() {
         recipient: gameRecipient.trim(),
         gameId: selectedGameId,
       });
-      success(result.message || t('common.success'));
+      const gameTitle = result.gameTitle
+        || games.find((game) => String(game.id) === selectedGameId)?.title
+        || '';
+      success(t('gifts.gameGiftSuccess')
+        .replace('{game}', gameTitle)
+        .replace('{recipient}', result.recipientUsername || gameRecipient.trim()));
       setGames((current) => current.filter((game) => String(game.id) !== selectedGameId));
       setSelectedGameId('');
       setGameRecipient('');
@@ -82,7 +87,9 @@ export default function GiftsPage() {
         recipient: cardRecipient.trim(),
         amount: Number(amount),
       });
-      success(result.message || t('common.success'));
+      success(t('gifts.cardGiftSuccess')
+        .replace('{amount}', String(result.amount ?? amount))
+        .replace('{recipient}', result.recipientUsername || cardRecipient.trim()));
       setCardRecipient('');
       await refreshUser();
     } catch (error) {

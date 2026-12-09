@@ -1,4 +1,4 @@
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, Navigate } from 'react-router-dom';
 import UserConsole from './common/UserConsole.jsx';
 import MainLayout from './layouts/MainLayout.jsx';
 import AdminLayout from './layouts/AdminLayout.jsx';
@@ -41,7 +41,6 @@ import NotFoundPage from './pages/NotFoundPage.jsx';
 import BundleDetailsPage from './pages/BundleDetailsPage.jsx';
 
 // --- WALLET PAGES ---
-import WalletHistoryPage from './pages/WalletHistoryPage.jsx';
 import WalletTopUpPage from './pages/WalletTopUpPage.jsx';
 import WalletRefundPage from './pages/WalletRefundPage.jsx';
 
@@ -160,7 +159,7 @@ export const router = createBrowserRouter([
       
       { path: 'qr-scan', element: <ProtectedRoute><QrScanPage /></ProtectedRoute> },
       { path: 'qr-auth', element: <QrAuthPage /> },
-      { path: 'wallet/history', element: <ProtectedRoute><WalletHistoryPage /></ProtectedRoute> },
+      { path: 'wallet/history', element: <ProtectedRoute><Navigate to="/purchases" replace /></ProtectedRoute> },
       { path: 'wallet/topup', element: <ProtectedRoute><WalletTopUpPage /></ProtectedRoute> },
       { path: 'wallet/refund', element: <ProtectedRoute><WalletRefundPage /></ProtectedRoute> },
 

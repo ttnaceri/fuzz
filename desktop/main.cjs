@@ -12,6 +12,7 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { createMp4Response } = require('./media-response.cjs');
 const {
   ensureAccountData,
   ensureRuntimeLayout,
@@ -258,6 +259,9 @@ function registerFuzzProtocol() {
     } catch {
       if (path.extname(requestPath)) return new Response('Not Found', { status: 404 });
       target = path.join(rendererRoot, 'index.html');
+    }
+    if (path.extname(target).toLowerCase() === '.mp4') {
+      return createMp4Response(request, target);
     }
     return net.fetch(pathToFileURL(target).toString());
   });

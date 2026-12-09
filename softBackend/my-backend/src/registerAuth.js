@@ -3,7 +3,6 @@
 // 2 xato urinish → 1 soat blok
 
 import { Hono } from 'hono';
-import { createToken } from './utils/jwt.js';
 import { hashPassword } from './utils/password.js';
 import { generateUniqueFuzzId } from './utils/fuzzId.js';
 
@@ -166,8 +165,7 @@ app.post('/auth/register/complete', async (c) => {
       c.env.DB.prepare('DELETE FROM reg_sessions WHERE telegram_id = ?').bind(tid),
     ]);
 
-    const jwt = await createToken({ sub: id }, c.env);
-    return c.json({ ok: true, token: jwt, user: { id, fuzz_id: fuzzId, username, role: 'user', balance: 0 } }, 201);
+    return c.json({ ok: true }, 201);
   } catch (err) {
     return c.json({ error: 'Server xatosi', detail: String(err?.message || err) }, 500);
   }

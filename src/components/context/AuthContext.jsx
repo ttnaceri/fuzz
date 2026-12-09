@@ -206,13 +206,8 @@ export function AuthProvider({ children }) {
   }, [user?.id, user?.telegram_id, user?.username, user?.email, user?.role, user?.balance]);
 
   const login = useCallback(async (credentials) => {
-    const res = await authService.login(credentials);
-    if (!res || !res.user || !res.token) throw new Error(res?.error || 'Token olinmadi');
-    const normalized = normalizeUser(res.user);
-    setUser(normalized);
-    setSession(normalized, res.token, credentials.mode || 'my_device');
-    return normalized;
-  }, [setSession]);
+    return authService.login(credentials);
+  }, []);
 
   // Faqat joriy sessiyani tozalaydi (logout tugmasi uchun emas — signOut ishlatiladi)
   const logout = useCallback(async () => {

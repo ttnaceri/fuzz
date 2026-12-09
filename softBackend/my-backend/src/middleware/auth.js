@@ -7,6 +7,7 @@
 
 import { verifyToken } from '../utils/jwt.js';
 import { ensureFuzzIdSchema } from '../utils/fuzzId.js';
+import { ensureFuzzSecureSchema, restoreExpiredUserBan } from '../utils/fuzzSecure.js';
 
 export const ROLE_PERMISSION_KEYS = [
   'view_dashboard',
@@ -143,9 +144,11 @@ export async function getAuthUser(c) {
 
     await ensureRoleSchema(c.env.DB);
     await ensureFuzzIdSchema(c.env.DB);
-    const user = await c.env.DB.prepare(`
+    await ensureFuzzSecureSchema(c.env.DB);
+    let user = await c.env.DB.prepare(`
       SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
         users.balance, users.telegram_id, users.language, users.created_at,
+        users.ban_reason, users.ban_expires_at, users.ban_previous_role,
         roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
       LEFT JOIN roles ON roles.id = users.role_id
@@ -153,7 +156,20 @@ export async function getAuthUser(c) {
     `).bind(payload.sub).first();
 
     if (!user) return null;
-    if (user.role === 'banned') return null;
+    const banState = await restoreExpiredUserBan(c.env.DB, user);
+    if (!banState || banState.role === 'banned') return null;
+    if (banState.role !== user.role || banState.role_id !== user.role_id) {
+      user = await c.env.DB.prepare(`
+        SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
+          users.balance, users.telegram_id, users.language, users.created_at,
+          users.ban_reason, users.ban_expires_at, users.ban_previous_role,
+          roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+        FROM users
+        LEFT JOIN roles ON roles.id = users.role_id
+        WHERE users.id = ?
+      `).bind(payload.sub).first();
+      if (!user) return null;
+    }
 
     return {
       ...user,

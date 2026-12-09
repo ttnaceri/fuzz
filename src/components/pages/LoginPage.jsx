@@ -90,6 +90,9 @@ export default function LoginPage() {
   });
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState(null);
+  const [secureChallenge, setSecureChallenge] = useState(null);
+  const [secureSetupInfo, setSecureSetupInfo] = useState(null);
+  const [secureCode, setSecureCode] = useState('');
   const isDesktopApp = Boolean(window.fuzzDesktop);
   const [isMobile, setIsMobile] = useState(!isDesktopApp && typeof window !== 'undefined' && window.innerWidth <= 1024);
   const isPhone = isMobileDevice();
@@ -228,9 +231,55 @@ export default function LoginPage() {
     });
   };
 
+  const beginSecureChallenge = async (result) => {
+    if (!result?.secureRequired || !result.challengeToken) {
+      throw new Error(t('auth.secureChallengeError'));
+    }
+    let setupInfo = null;
+    if (result.secureSetupRequired) {
+      setupInfo = await api.post('/api/auth/secure/setup-info', { setupToken: result.setupToken });
+    }
+    setSecureChallenge(result);
+    setSecureSetupInfo(setupInfo);
+    setSecureCode('');
+    setApiError(null);
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setApiError(null);
+    if (secureChallenge) {
+      if (!/^\d{6}$/.test(secureCode)) {
+        setApiError({ message: t('auth.secureCodeLength') });
+        return;
+      }
+      setLoading(true);
+      try {
+        const result = secureChallenge.secureSetupRequired
+          ? await api.post('/api/auth/secure/enroll', {
+            setupToken: secureChallenge.setupToken,
+            code: secureCode,
+          })
+          : await api.post('/api/auth/secure/verify', {
+            challengeToken: secureChallenge.challengeToken,
+            code: secureCode,
+          });
+        if (!result?.token || !result?.user) throw new Error(t('auth.secureChallengeError'));
+        setSession(result.user, result.token, result.mode || 'my_device');
+        success(t('common.success'));
+        navigate(returnFrom, { replace: true });
+      } catch (err) {
+        setApiError({ message: err?.message || t('common.error') });
+        if (err?.status === 410 || err?.status === 429) {
+          setSecureChallenge(null);
+          setSecureSetupInfo(null);
+          setSecureCode('');
+        }
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     if (!form.username) {
       setApiError({ message: t('auth.fillAll') });
       return;
@@ -254,10 +303,9 @@ export default function LoginPage() {
           username: form.username,
           activationCode: initialPasswordForm.activationCode,
           newPassword: initialPasswordForm.newPassword,
+          mode: rememberMe ? 'my_device' : 'fuzz_client',
         });
-        setSession(result.user, result.token, rememberMe ? 'my_device' : 'fuzz_client');
-        success(t('common.success'));
-        navigate(returnFrom, { replace: true });
+        await beginSecureChallenge(result);
         return;
       }
 
@@ -272,9 +320,16 @@ export default function LoginPage() {
         return;
       }
 
-      await login({ ...form, mode: rememberMe ? 'my_device' : 'fuzz_client' });
-      success(t('common.success'));
-      navigate(returnFrom, { replace: true });
+      const result = await login({ ...form, mode: rememberMe ? 'my_device' : 'fuzz_client' });
+      if (result?.secureRequired) {
+        await beginSecureChallenge(result);
+      } else if (result?.token && result?.user) {
+        setSession(result.user, result.token, result.mode || (rememberMe ? 'my_device' : 'fuzz_client'));
+        success(t('common.success'));
+        navigate(returnFrom, { replace: true });
+      } else {
+        throw new Error(t('auth.secureChallengeError'));
+      }
     } catch (err) {
       setApiError({ code: err?.code, message: err?.message || t('common.error') });
       if (err?.code !== 'NETWORK_ERROR' && err?.code !== 'TIMEOUT') {
@@ -360,15 +415,50 @@ export default function LoginPage() {
 
           <div style={styles.formSide}>
             {!isDesktopApp && <div style={{ color: '#b9a6a2', fontSize: '0.95rem', marginBottom: '0.6rem', letterSpacing: '0.08em', textTransform: 'uppercase' }}>FUZZ</div>}
-            <h3 style={styles.title}>{isSettingInitialPassword ? t('auth.setupPasswordTitle') : t('auth.loginTitle')}</h3>
+            <h3 style={styles.title}>
+              {secureChallenge
+                ? (secureChallenge.secureSetupRequired ? t('auth.secureSetupTitle') : t('auth.secureVerifyTitle'))
+                : isSettingInitialPassword ? t('auth.setupPasswordTitle') : t('auth.loginTitle')}
+            </h3>
             {apiErrorMessage && <div style={styles.errorBox}>{apiErrorMessage}</div>}
 
             <form onSubmit={handleLogin}>
-              <div style={{ marginBottom: '1.2rem' }}>
+              {!secureChallenge && <div style={{ marginBottom: '1.2rem' }}>
                 <label htmlFor="login-username" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.usernamePlaceholder')}</label>
                 <input id="login-username" type="text" style={styles.input} placeholder={t('auth.usernamePlaceholder')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="username" readOnly={isSettingInitialPassword} />
-              </div>
-              {isSettingInitialPassword ? (
+              </div>}
+              {secureChallenge ? (
+                <>
+                  {secureChallenge.secureSetupRequired ? (
+                    <>
+                      <p style={{ color: '#c4b1ac', lineHeight: 1.5 }}>{t('auth.secureSetupInfo')}</p>
+                      {secureSetupInfo && (
+                        <div style={{ display: 'grid', justifyItems: 'center', gap: '0.75rem', margin: '1rem 0' }}>
+                          <div style={{ padding: '0.75rem', background: '#fff', borderRadius: 8 }}>
+                            <QRCodeSVG value={`otpauth://totp/Fuzz:${encodeURIComponent(secureSetupInfo.username)}?secret=${secureSetupInfo.secret}&issuer=Fuzz&algorithm=SHA1&digits=6&period=30`} size={180} />
+                          </div>
+                          <code style={{ color: '#f0b44d', wordBreak: 'break-all', textAlign: 'center' }}>{secureSetupInfo.secret}</code>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p style={{ color: '#c4b1ac', lineHeight: 1.5 }}>{t('auth.secureVerifyInfo')}</p>
+                  )}
+                  <div style={{ marginBottom: '1.2rem' }}>
+                    <label htmlFor="secure-code" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.secureCode')}</label>
+                    <input
+                      id="secure-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      style={{ ...styles.input, letterSpacing: '0.35em', textAlign: 'center' }}
+                      value={secureCode}
+                      onChange={(event) => setSecureCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    />
+                  </div>
+                </>
+              ) : isSettingInitialPassword ? (
                 <>
                   <div style={{ marginBottom: '1.2rem' }}>
                     <label htmlFor="activation-code" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.activationCode')}</label>
@@ -394,11 +484,26 @@ export default function LoginPage() {
                 </div>
               )}
               <button type="submit" style={styles.btnPrimary} disabled={loading}>
-                {loading ? t('auth.signingIn') : (isSettingInitialPassword ? t('auth.setupPassword') : t('auth.signIn'))}
+                {loading
+                  ? t('auth.signingIn')
+                  : secureChallenge
+                    ? (secureChallenge.secureSetupRequired ? t('auth.secureEnable') : t('auth.secureVerify'))
+                    : isSettingInitialPassword ? t('auth.setupPassword') : t('auth.signIn')}
               </button>
             </form>
 
-            {isSettingInitialPassword ? (
+            {secureChallenge ? (
+              <>
+                {isPhone && (
+                  <Link to="/qr-scanner" style={{ display: 'block', marginTop: '1rem', color: '#f0b44d', textDecoration: 'underline', fontSize: '0.95rem' }}>
+                    {t('auth.securePhoneScanner')}
+                  </Link>
+                )}
+                <button type="button" onClick={() => { setSecureChallenge(null); setSecureSetupInfo(null); setSecureCode(''); }} style={{ marginTop: '1rem', padding: 0, background: 'none', border: 0, color: '#b9a6a2', textDecoration: 'underline', cursor: 'pointer' }}>
+                  {t('auth.backToLogin')}
+                </button>
+              </>
+            ) : isSettingInitialPassword ? (
               <button type="button" onClick={() => { setIsSettingInitialPassword(false); setInitialPasswordForm({ activationCode: '', newPassword: '', confirmPassword: '' }); setApiError(null); }} style={{ marginTop: '1rem', padding: 0, background: 'none', border: 0, color: '#b9a6a2', textDecoration: 'underline', cursor: 'pointer' }}>
                 {t('auth.backToLogin')}
               </button>

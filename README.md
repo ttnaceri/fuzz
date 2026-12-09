@@ -2,6 +2,14 @@
 
 Professional PC gaming platform inspired by Steam. Built with React + Vite.
 
+## Account security
+
+Fuzz Secure uses six-digit TOTP codes that refresh every 30 seconds. Users enroll with the QR
+code shown at sign-in, using an authenticator app or the Fuzz phone QR scanner. Keep the backend
+`JWT_SECRET` stable: it also encrypts enrolled Fuzz Secure secrets, so rotating it requires
+administrators to reset affected users' Fuzz Secure enrollment. Admins can apply permanent or
+time-limited bans with a reason; bans block authenticated API sessions until lifted or expired.
+
 ## Quick start
 
 ```powershell

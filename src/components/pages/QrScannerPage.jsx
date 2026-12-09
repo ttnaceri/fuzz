@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import jsQR from 'jsqr';
 import useToast from '../hooks/useToast.js';
+import useAuth from '../hooks/useAuth.js';
+import { api } from '../services/api.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { isMobileDevice } from '../utils/device.js';
 
@@ -15,6 +17,12 @@ function parseFuzzQrPayload(raw) {
   if (typeof raw !== 'string' || raw.length > 2048) return null;
   let url;
   try { url = new URL(raw); } catch { return null; }
+  if (url.protocol === 'otpauth:' && url.hostname === 'totp') {
+    const secret = (url.searchParams.get('secret') || '').replace(/\s/g, '').toUpperCase();
+    const issuer = url.searchParams.get('issuer') || url.pathname.slice(1).split(':')[0] || '';
+    if (issuer.toLowerCase() !== 'fuzz' || !/^[A-Z2-7]{16,64}$/.test(secret)) return null;
+    return { type: 'secure', secret, account: url.pathname.slice(1).split(':').pop() || '' };
+  }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   if (!ALLOWED_ORIGINS.has(url.hostname)) return null;
   // Production'da faqat https
@@ -22,7 +30,42 @@ function parseFuzzQrPayload(raw) {
   if (url.pathname !== '/qr-auth') return null;
   const token = url.searchParams.get('token') || '';
   if (!TOKEN_RE.test(token)) return null;
-  return token;
+  return { type: 'login', token };
+}
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function decodeBase32(secret) {
+  const bytes = [];
+  let bits = 0;
+  let value = 0;
+  for (const character of secret) {
+    value = (value << 5) | BASE32.indexOf(character);
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+async function generateSecureCode(secret, timestamp) {
+  const counter = BigInt(Math.floor(timestamp / 30000));
+  const message = new Uint8Array(8);
+  let remaining = counter;
+  for (let index = 7; index >= 0; index -= 1) {
+    message[index] = Number(remaining & 255n);
+    remaining >>= 8n;
+  }
+  const key = await crypto.subtle.importKey('raw', decodeBase32(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, message));
+  const offset = digest[digest.length - 1] & 15;
+  const value = ((digest[offset] & 127) << 24)
+    | (digest[offset + 1] << 16)
+    | (digest[offset + 2] << 8)
+    | digest[offset + 3];
+  return String(value % 1000000).padStart(6, '0');
 }
 
 export default function QrScannerPage() {
@@ -36,7 +79,13 @@ export default function QrScannerPage() {
   const navigate = useNavigate();
   const { error: toastError } = useToast();
   const { t } = useLanguage();
+  const { user } = useAuth();
   const isPhone = isMobileDevice();
+  const [secureSeed, setSecureSeed] = useState(null);
+  const [localSecureCode, setLocalSecureCode] = useState('');
+  const [accountSecureCode, setAccountSecureCode] = useState(null);
+  const [accountSecureError, setAccountSecureError] = useState('');
+  const [showAccountCode, setShowAccountCode] = useState(false);
 
   useEffect(() => {
     if (!isPhone) return undefined;
@@ -53,8 +102,8 @@ export default function QrScannerPage() {
     };
 
     const handleDecoded = (raw) => {
-      const token = parseFuzzQrPayload(raw);
-      if (!token) {
+      const payload = parseFuzzQrPayload(raw);
+      if (!payload) {
         // Fuzz QR emas — skanerlash davom etadi
         toastError("Bu Fuzz saytiga tegishli QR kod emas!");
         return false; // continue scanning
@@ -62,7 +111,11 @@ export default function QrScannerPage() {
       // Muvaffaqiyat — skanni to'xtatamiz
       scanningRef.current = false;
       cleanup();
-      navigate(`/qr-auth?token=${token}`, { replace: false });
+      if (payload.type === 'secure') {
+        setSecureSeed(payload);
+      } else {
+        navigate(`/qr-auth?token=${payload.token}`, { replace: false });
+      }
       return true;
     };
 
@@ -137,6 +190,43 @@ export default function QrScannerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigate]);
 
+  useEffect(() => {
+    if (!secureSeed) return undefined;
+    let active = true;
+    const updateCode = async () => {
+      try {
+        const code = await generateSecureCode(secureSeed.secret, Date.now());
+        if (active) setLocalSecureCode(code);
+      } catch (codeError) {
+        if (active) setError(codeError?.message || 'Fuzz Secure kodini yaratib bo‘lmadi.');
+      }
+    };
+    updateCode();
+    const interval = setInterval(updateCode, 1000);
+    return () => { active = false; clearInterval(interval); };
+  }, [secureSeed]);
+
+  useEffect(() => {
+    if (!showAccountCode || !user?.id) return undefined;
+    let active = true;
+    let timer;
+    const refresh = async () => {
+      try {
+        const result = await api.get('/api/auth/secure/code');
+        if (!active) return;
+        setAccountSecureCode(result);
+        setAccountSecureError('');
+        timer = setTimeout(refresh, Math.max(1000, result.expiresAt - Date.now() + 100));
+      } catch (codeError) {
+        if (!active) return;
+        setAccountSecureError(codeError?.message || t('auth.secureCodeUnavailable'));
+        timer = setTimeout(refresh, 5000);
+      }
+    };
+    refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [showAccountCode, user?.id, t]);
+
   if (!isPhone) {
     return (
       <div style={{ minHeight: '70vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '1rem', padding: '2rem', color: '#f5eeee', textAlign: 'center' }}>
@@ -176,6 +266,33 @@ export default function QrScannerPage() {
             </div>
           )}
           <div style={{ position: 'absolute', inset: '15%', border: '2px solid #8a1200', borderRadius: '8px', pointerEvents: 'none' }}></div>
+        </div>
+      )}
+
+      {secureSeed && (
+        <div style={{ width: '100%', maxWidth: '400px', marginTop: '1rem', padding: '1.25rem', border: '1px solid #43b581', borderRadius: '12px', background: '#1d110e', textAlign: 'center', color: '#f5eeee' }}>
+          <strong>{t('auth.secureSetupTitle')}: {secureSeed.account}</strong>
+          <div aria-live="polite" style={{ fontSize: '2.5rem', letterSpacing: '0.35em', color: '#f0b44d', margin: '0.8rem 0', fontVariantNumeric: 'tabular-nums' }}>{localSecureCode || '------'}</div>
+          <p style={{ color: '#b9a6a2', margin: 0 }}>{t('auth.secureCodePhoneHint')}</p>
+        </div>
+      )}
+
+      {!secureSeed && (
+        <div style={{ width: '100%', maxWidth: '400px', marginTop: '1rem', padding: '1rem', border: '1px solid #48201a', borderRadius: '12px', background: '#1d110e', color: '#f5eeee' }}>
+          <button type="button" onClick={() => setShowAccountCode((shown) => !shown)} style={{ width: '100%', padding: '0.8rem', background: '#48201a', border: 0, borderRadius: 6, color: '#f5eeee', fontWeight: 700, cursor: 'pointer' }}>
+            {showAccountCode ? t('auth.secureHideCode') : t('auth.secureShowCode')}
+          </button>
+          {showAccountCode && (
+            <div aria-live="polite" style={{ textAlign: 'center', marginTop: '0.8rem' }}>
+              {!user ? <p style={{ color: '#b9a6a2' }}>{t('auth.secureCodeLoginRequired')}</p> : accountSecureError ? (
+                <p style={{ color: '#ed5555' }}>{accountSecureError}</p>
+              ) : (
+                <div style={{ fontSize: '2rem', letterSpacing: '0.3em', color: '#f0b44d', fontVariantNumeric: 'tabular-nums' }}>
+                  {accountSecureCode?.code || '------'}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

@@ -38,6 +38,13 @@ function buildUrl(path, params) {
   return url;
 }
 
+function redactRequestBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return '';
+  return Object.fromEntries(Object.entries(body).map(([key, value]) => (
+    /password|code|token|secret/i.test(key) ? [key, '[REDACTED]'] : [key, value]
+  )));
+}
+
 async function request(method, path, {
   params,
   body,
@@ -60,7 +67,7 @@ async function request(method, path, {
   }
 
   try {
-    console.log(`[API] ${method} ${url}`, body ? body : '');
+    console.log(`[API] ${method} ${url.split('?')[0]}`, redactRequestBody(body));
 
     let res;
     for (let attempt = 0; ; attempt += 1) {

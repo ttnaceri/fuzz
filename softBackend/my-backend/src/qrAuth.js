@@ -165,6 +165,11 @@ qrApp.post('/auth/qr/approve', async (c) => {
   try {
     const user = await getAuthUser(c);
     if (!user) return c.json({ error: 'Tizimga kiring', code: 'AUTH_REQUIRED' }, 401);
+    const secureState = await c.env.DB.prepare('SELECT secure_secret FROM users WHERE id = ?')
+      .bind(user.id).first();
+    if (!secureState?.secure_secret) {
+      return c.json({ error: 'Avval parol bilan kirib, Fuzz Secure sozlamasini yakunlang', code: 'FUZZ_SECURE_REQUIRED' }, 403);
+    }
 
     const body = await c.req.json().catch(() => ({}));
     const { token, mode, guestHours } = body;

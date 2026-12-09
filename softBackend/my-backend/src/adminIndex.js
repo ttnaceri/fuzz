@@ -25,6 +25,13 @@ import {
 import { canUpdateFuzzId, generateUniqueFuzzId } from './utils/fuzzId.js';
 import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
+import {
+  banUser,
+  ensureFuzzSecureSchema,
+  restoreExpiredUserBan,
+  restoreExpiredUserBans,
+  unbanUser,
+} from './utils/fuzzSecure.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -32,6 +39,24 @@ const normalizePermissions = (permissions) => (
   Array.isArray(permissions) ? [...new Set(permissions)] : []
 );
 const permissionsAreValid = (permissions) => permissions.every((permission) => ROLE_PERMISSION_KEYS.includes(permission));
+
+export async function getTargetUserManageError(db, actor, target) {
+  if (actor.id === target.id) return 'O‘zingizga bu amalni qo‘llay olmaysiz';
+  const targetRole = target.role === 'banned' ? target.ban_previous_role : target.role;
+  if (['admin', 'super_admin'].includes(targetRole) && actor.role !== 'super_admin') {
+    return 'Admin akkauntini faqat super admin boshqara oladi';
+  }
+  const targetRoleId = target.role === 'banned' ? target.ban_previous_role_id : target.role_id;
+  if (targetRoleId && !isAdminRole(actor.role)) {
+    const assignedRole = await db.prepare('SELECT permissions FROM roles WHERE id = ?')
+      .bind(targetRoleId).first();
+    const permissions = parseRolePermissions(assignedRole?.permissions);
+    if (!permissions.every((permission) => actor.permissions.includes(permission))) {
+      return 'Ruxsatlari siznikidan yuqori foydalanuvchini boshqara olmaysiz';
+    }
+  }
+  return null;
+}
 
 // ==========================================
 // STATS
@@ -73,6 +98,89 @@ adminApp.get('/admin/payments', async (c) => {
 // ==========================================
 // USERS
 // ==========================================
+adminApp.post('/admin/users/:id/ban', async (c) => {
+  try {
+    await ensureFuzzSecureSchema(c.env.DB);
+    const userId = c.req.param('id');
+    const body = await c.req.json().catch(() => ({}));
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const hasExpiry = body.expiresAt !== undefined && body.expiresAt !== null && body.expiresAt !== '';
+    const expiresAt = hasExpiry ? Number(body.expiresAt) : null;
+    if (!reason || reason.length > 500) return c.json({ error: 'Ban sababi 1–500 belgi bo‘lishi kerak' }, 400);
+    if (hasExpiry && (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())) {
+      return c.json({ error: 'Ban muddati kelajakdagi vaqt bo‘lishi kerak' }, 400);
+    }
+
+    let target = await c.env.DB.prepare(`
+      SELECT id, role, role_id, ban_reason, ban_expires_at, ban_previous_role, ban_previous_role_id
+      FROM users WHERE id = ?
+    `).bind(userId).first();
+    if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    target = await restoreExpiredUserBan(c.env.DB, target);
+    const actor = c.get('user');
+    const permissionError = await getTargetUserManageError(c.env.DB, actor, target);
+    if (permissionError) return c.json({ error: permissionError }, 403);
+
+    if (!(await banUser(c.env.DB, userId, { reason, expiresAt }))) {
+      return c.json({ error: 'Foydalanuvchini bloklab bo‘lmadi' }, 409);
+    }
+    return c.json({ success: true, expiresAt, reason });
+  } catch (error) {
+    console.error('[admin/users] Ban qo‘yilmadi:', error?.message || error);
+    return c.json({ error: 'Foydalanuvchini bloklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/users/:id/unban', async (c) => {
+  try {
+    await ensureFuzzSecureSchema(c.env.DB);
+    const userId = c.req.param('id');
+    let target = await c.env.DB.prepare(`
+      SELECT id, role, role_id, ban_expires_at, ban_previous_role, ban_previous_role_id
+      FROM users WHERE id = ?
+    `).bind(userId).first();
+    if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    target = await restoreExpiredUserBan(c.env.DB, target);
+    const permissionError = await getTargetUserManageError(c.env.DB, c.get('user'), target);
+    if (permissionError) return c.json({ error: permissionError }, 403);
+    if (target.role !== 'banned') return c.json({ error: 'Foydalanuvchi bloklanmagan' }, 409);
+    if (!(await unbanUser(c.env.DB, userId))) return c.json({ error: 'Blokni olib tashlab bo‘lmadi' }, 409);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/users] Ban olib tashlanmadi:', error?.message || error);
+    return c.json({ error: 'Blokni olib tashlab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/users/:id/fuzz-secure/reset', async (c) => {
+  try {
+    await ensureFuzzSecureSchema(c.env.DB);
+    const userId = c.req.param('id');
+    const target = await c.env.DB.prepare(`
+      SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
+      FROM users WHERE id = ?
+    `)
+      .bind(userId).first();
+    if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    const permissionError = await getTargetUserManageError(c.env.DB, c.get('user'), target);
+    if (permissionError) return c.json({ error: permissionError }, 403);
+
+    const now = Date.now();
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET secure_secret = NULL, secure_enabled_at = NULL WHERE id = ?')
+        .bind(userId),
+      c.env.DB.prepare(`
+        UPDATE fuzz_secure_challenges SET used_at = ?
+        WHERE user_id = ? AND used_at IS NULL
+      `).bind(now, userId),
+    ]);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/users] Fuzz Secure reset qilinmadi:', error?.message || error);
+    return c.json({ error: 'Fuzz Secure reset qilinmadi' }, 500);
+  }
+});
+
 adminApp.post('/admin/users', async (c) => {
   try {
     const { username, email, telegramId, telegram_id, balance = 0 } = await c.req.json();
@@ -160,9 +268,12 @@ adminApp.post('/admin/users/:id/activation-code', async (c) => {
 adminApp.get('/admin/users', async (c) => {
   try {
     await ensureFirstPasswordTable(c.env.DB);
+    await ensureFuzzSecureSchema(c.env.DB);
+    await restoreExpiredUserBans(c.env.DB);
     const users = await c.env.DB.prepare(`
       SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
         roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at,
+        users.ban_reason, users.ban_expires_at, users.secure_enabled_at,
         CASE WHEN first_password_codes.user_id IS NOT NULL AND first_password_codes.used_at IS NULL
           THEN 1 ELSE 0 END AS needs_activation
       FROM users
@@ -189,14 +300,25 @@ adminApp.get('/admin/users/search', async (c) => {
 
 adminApp.put('/admin/users/:id', async (c) => {
   try {
+    await ensureFuzzSecureSchema(c.env.DB);
     const { username, email, balance, role = 'user', role_id = null, telegram_id, fuzz_id } = await c.req.json();
     const actor = c.get('user');
     if (role_id !== null && role_id !== '' && typeof role_id !== 'string') {
       return c.json({ error: 'Role ID noto‘g‘ri' }, 400);
     }
-    const targetUser = await c.env.DB.prepare('SELECT role, role_id, fuzz_id FROM users WHERE id = ?')
+    let targetUser = await c.env.DB.prepare(`
+      SELECT id, role, role_id, fuzz_id, ban_previous_role, ban_previous_role_id, ban_expires_at
+      FROM users WHERE id = ?
+    `)
       .bind(c.req.param('id')).first();
     if (!targetUser) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    targetUser = await restoreExpiredUserBan(c.env.DB, targetUser);
+    const targetRole = targetUser.role === 'banned'
+      ? (targetUser.ban_previous_role || 'user')
+      : targetUser.role;
+    const targetRoleId = targetUser.role === 'banned'
+      ? targetUser.ban_previous_role_id
+      : targetUser.role_id;
     if (!canUpdateFuzzId(actor.role, targetUser.fuzz_id, fuzz_id)) {
       return c.json({ error: 'Fuzz ID ni faqat super admin o‘zgartira oladi' }, 403);
     }
@@ -206,11 +328,11 @@ adminApp.put('/admin/users/:id', async (c) => {
       .bind(updatedFuzzId, c.req.param('id')).first();
     if (duplicateFuzzId) return c.json({ error: 'Bu Fuzz ID boshqa foydalanuvchida mavjud' }, 409);
     if (!isAdminRole(actor.role)) {
-      if (targetUser.role !== 'user') return c.json({ error: 'Bu foydalanuvchi role ini faqat admin tahrirlay oladi' }, 403);
-      if (targetUser.role_id) {
-        const targetRole = await c.env.DB.prepare('SELECT permissions FROM roles WHERE id = ?')
-          .bind(targetUser.role_id).first();
-        const targetPermissions = parseRolePermissions(targetRole?.permissions);
+      if (targetRole !== 'user') return c.json({ error: 'Bu foydalanuvchi role ini faqat admin tahrirlay oladi' }, 403);
+      if (targetRoleId) {
+        const assignedRole = await c.env.DB.prepare('SELECT permissions FROM roles WHERE id = ?')
+          .bind(targetRoleId).first();
+        const targetPermissions = parseRolePermissions(assignedRole?.permissions);
         if (!targetPermissions.every((permission) => actor.permissions.includes(permission))) {
           return c.json({ error: 'Ruxsatlari siznikidan yuqori foydalanuvchini tahrirlay olmaysiz' }, 403);
         }
@@ -231,6 +353,16 @@ adminApp.put('/admin/users/:id', async (c) => {
         return c.json({ error: 'Sizda bu role ruxsatlarini berish huquqi yo‘q' }, 403);
       }
     }
+    if (role === 'banned') {
+      const permissionError = await getTargetUserManageError(c.env.DB, actor, targetUser);
+      if (permissionError) return c.json({ error: permissionError }, 403);
+      if (!(await banUser(c.env.DB, c.req.param('id'), {
+        reason: 'Admin tomonidan bloklandi',
+        expiresAt: null,
+      }))) return c.json({ error: 'Foydalanuvchini bloklab bo‘lmadi' }, 409);
+    } else if (targetUser.role === 'banned') {
+      await unbanUser(c.env.DB, c.req.param('id'));
+    }
     if (email) {
       const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(email, c.req.param('id')).first();
       if (existing) return c.json({ error: 'Bu email band!' }, 409);
@@ -244,6 +376,7 @@ adminApp.put('/admin/users/:id', async (c) => {
 adminApp.delete('/admin/users/:id', async (c) => {
   try {
     await ensureFirstPasswordTable(c.env.DB);
+    await ensureFuzzSecureSchema(c.env.DB);
     const userId = c.req.param('id');
     const user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
     if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
@@ -264,6 +397,7 @@ adminApp.delete('/admin/users/:id', async (c) => {
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM user_library WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id = ?').bind(userId),
+      c.env.DB.prepare('DELETE FROM fuzz_secure_challenges WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM game_stats WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM payment_requests WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM payments WHERE user_id = ?').bind(userId),

@@ -168,8 +168,9 @@ describe('admin-created first-password setup', () => {
     const result = await response.json();
 
     expect(response.status).toBe(200);
-    expect(result).toMatchObject({ user: { username: 'new-user', fuzz_id: '123456789' }, mode: 'my_device' });
-    expect(result.token).toBeTruthy();
+    expect(result).toMatchObject({ secureRequired: true, secureSetupRequired: true });
+    expect(result.setupToken).toBeTruthy();
+    expect(result.token).toBeUndefined();
     expect(statements.some(({ sql }) => sql.includes('SET used_at = ?') && sql.includes('used_at IS NULL'))).toBe(true);
 
     const replay = await postWorker('/fuzz/api/auth/first-password', requestBody, db);

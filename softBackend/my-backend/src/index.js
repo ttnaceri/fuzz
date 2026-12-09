@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import userApp from './userIndex.js';
-import adminApp from './adminIndex.js';
+import adminApp, { getTargetUserManageError } from './adminIndex.js';
 import qrApp, { ensureQrTable, getSessionTtlSeconds, SESSION_MODES } from './qrAuth.js';
 import registerAuth, { ensureRegisterTable } from './registerAuth.js';
 import resetAuth, { ensureResetTable } from './resetAuth.js';
@@ -35,6 +35,19 @@ import { ensureFuzzIdSchema, generateUniqueFuzzId } from './utils/fuzzId.js';
 import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
 import { deleteGame } from './utils/deleteGame.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
+import {
+  consumeFuzzSecureChallenge,
+  createFuzzSecureChallenge,
+  decryptFuzzSecureSecret,
+  encryptFuzzSecureSecret,
+  ensureFuzzSecureSchema,
+  findFuzzSecureChallenge,
+  generateFuzzSecureCode,
+  generateFuzzSecureSecret,
+  recordFuzzSecureAttempt,
+  restoreExpiredUserBan,
+  verifyFuzzSecureCode,
+} from './utils/fuzzSecure.js';
 
 const app = new Hono();
 
@@ -119,6 +132,41 @@ const isNameValid = (name) => {
 };
 
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
+
+async function createSecureLoginChallenges(db, env, user, mode, guestHours) {
+  const loginChallenge = await createFuzzSecureChallenge({
+    db,
+    env,
+    userId: user.id,
+    purpose: 'login',
+    mode,
+    guestHours,
+  });
+  if (user.secure_secret) {
+    return {
+      secureRequired: true,
+      challengeToken: loginChallenge.token,
+      expiresAt: loginChallenge.expiresAt,
+    };
+  }
+
+  const enrollment = await createFuzzSecureChallenge({
+    db,
+    env,
+    userId: user.id,
+    purpose: 'enroll',
+    mode,
+    guestHours,
+    secret: generateFuzzSecureSecret(),
+  });
+  return {
+    secureRequired: true,
+    secureSetupRequired: true,
+    challengeToken: loginChallenge.token,
+    setupToken: enrollment.token,
+    setupExpiresAt: enrollment.expiresAt,
+  };
+}
 
 // ==========================================
 // TELEGRAM HELPERLARI
@@ -325,6 +373,7 @@ app.get('/fuzz/api/init-db', async (c) => {
       );
     `).run();
     await ensureRoleSchema(c.env.DB);
+    await ensureFuzzSecureSchema(c.env.DB);
 
     await c.env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS rates (
@@ -459,6 +508,7 @@ app.post('/fuzz/api/auth/login', async (c) => {
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     await ensureRoleSchema(c.env.DB);
     await ensureFuzzIdSchema(c.env.DB);
+    await ensureFuzzSecureSchema(c.env.DB);
     const user = await c.env.DB.prepare(`
       SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
@@ -468,25 +518,187 @@ app.post('/fuzz/api/auth/login', async (c) => {
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
     if (!user || !ok) return c.json({ error: 'Parol yoki username xato!' }, 401);
-    if (user.role === 'banned') return c.json({ error: 'Akkaunt bloklangan' }, 403);
+    const banState = await restoreExpiredUserBan(c.env.DB, user);
+    if (banState?.role === 'banned') {
+      return c.json({
+        error: 'Akkaunt bloklangan',
+        reason: banState.ban_reason || null,
+        expiresAt: banState.ban_expires_at || null,
+      }, 403);
+    }
 
     if (needsRehash) {
       await c.env.DB.prepare('UPDATE users SET password = ? WHERE id = ?').bind(await hashPassword(password), user.id).run();
     }
 
-    const ttlSeconds = getSessionTtlSeconds(mode, guestHours);
-    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
-    return c.json({ token, user: publicUser(user), mode, ttlSeconds });
+    const secureChallenge = await createSecureLoginChallenges(c.env.DB, c.env, user, mode, guestHours);
+    return c.json(secureChallenge);
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
+});
+
+app.post('/fuzz/api/auth/secure/setup-info', async (c) => {
+  try {
+    const { setupToken } = await c.req.json();
+    const result = await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'enroll');
+    if (!result) return c.json({ error: 'Fuzz Secure sozlash muddati tugagan' }, 410);
+
+    const secret = await decryptFuzzSecureSecret(result.challenge.pending_secret, c.env);
+    return c.json({
+      username: await c.env.DB.prepare('SELECT username FROM users WHERE id = ?')
+        .bind(result.payload.sub).first().then((user) => user?.username || ''),
+      secret,
+    });
+  } catch (error) {
+    console.error('[fuzz-secure] Setup info could not be loaded:', error?.message || error);
+    return c.json({ error: 'Fuzz Secure sozlash ma’lumotini olib bo‘lmadi' }, 500);
+  }
+});
+
+app.post('/fuzz/api/auth/secure/enroll', async (c) => {
+  try {
+    const { setupToken, code } = await c.req.json();
+    if (!/^\d{6}$/.test(String(code || ''))) {
+      return c.json({ error: 'Xavfsizlik kodi 6 xonali bo‘lishi kerak' }, 400);
+    }
+    const result = await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'enroll');
+    if (!result) return c.json({ error: 'Fuzz Secure sozlash muddati tugagan' }, 410);
+
+    let user = await c.env.DB.prepare(`
+      SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+      FROM users LEFT JOIN roles ON roles.id = users.role_id WHERE users.id = ?
+    `).bind(result.payload.sub).first();
+    if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    const banState = await restoreExpiredUserBan(c.env.DB, user);
+    if (banState?.role === 'banned') return c.json({ error: 'Akkaunt bloklangan' }, 403);
+    if (banState?.role !== user.role || banState?.role_id !== user.role_id) {
+      user = await c.env.DB.prepare(`
+        SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+        FROM users LEFT JOIN roles ON roles.id = users.role_id WHERE users.id = ?
+      `).bind(user.id).first();
+      if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    }
+    if (user.secure_secret) return c.json({ error: 'Fuzz Secure allaqachon sozlangan' }, 409);
+
+    const secret = await decryptFuzzSecureSecret(result.challenge.pending_secret, c.env);
+    if (!(await verifyFuzzSecureCode(secret, String(code)))) {
+      const recorded = await recordFuzzSecureAttempt(c.env.DB, result.challenge.id);
+      return c.json(
+        { error: recorded ? 'Xavfsizlik kodi noto‘g‘ri' : 'Urinishlar tugadi. Qaytadan login qiling.' },
+        recorded ? 401 : 429,
+      );
+    }
+
+    const now = Date.now();
+    const claimId = crypto.randomUUID();
+    const updates = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE fuzz_secure_challenges SET used_at = ?
+        WHERE id = ? AND purpose = 'enroll' AND used_at IS NULL AND expires_at > ? AND attempts < 5
+      `).bind(claimId, result.challenge.id, now),
+      c.env.DB.prepare(`
+        UPDATE users SET secure_secret = ?, secure_enabled_at = ?
+        WHERE id = ? AND secure_secret IS NULL AND role != 'banned'
+          AND EXISTS (
+            SELECT 1 FROM fuzz_secure_challenges
+            WHERE id = ? AND used_at = ? AND purpose = 'enroll'
+          )
+      `).bind(result.challenge.pending_secret, now, result.payload.sub, result.challenge.id, claimId),
+    ]);
+    if (updates?.[0]?.meta?.changes !== 1 || updates?.[1]?.meta?.changes !== 1) {
+      return c.json({ error: 'Fuzz Secure sozlash kodi allaqachon ishlatilgan yoki eskirgan' }, 409);
+    }
+
+    const ttlSeconds = getSessionTtlSeconds(result.challenge.mode, result.challenge.guest_hours);
+    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
+    return c.json({
+      token,
+      user: publicUser(user),
+      mode: result.challenge.mode,
+      ttlSeconds,
+    });
+  } catch (error) {
+    console.error('[fuzz-secure] Enrollment failed:', error?.message || error);
+    return c.json({ error: 'Fuzz Secure sozlanmadi' }, 500);
+  }
+});
+
+app.post('/fuzz/api/auth/secure/verify', async (c) => {
+  try {
+    const { challengeToken, code } = await c.req.json();
+    if (!/^\d{6}$/.test(String(code || ''))) {
+      return c.json({ error: 'Xavfsizlik kodi 6 xonali bo‘lishi kerak' }, 400);
+    }
+    const result = await findFuzzSecureChallenge(c.env.DB, c.env, challengeToken, 'login');
+    if (!result) return c.json({ error: 'Xavfsizlik kodi muddati tugagan. Qaytadan login qiling.' }, 410);
+
+    let user = await c.env.DB.prepare(`
+      SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+      FROM users LEFT JOIN roles ON roles.id = users.role_id WHERE users.id = ?
+    `).bind(result.payload.sub).first();
+    if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    const banState = await restoreExpiredUserBan(c.env.DB, user);
+    if (banState?.role === 'banned') return c.json({ error: 'Akkaunt bloklangan' }, 403);
+    if (banState?.role !== user.role || banState?.role_id !== user.role_id) {
+      user = await c.env.DB.prepare(`
+        SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
+        FROM users LEFT JOIN roles ON roles.id = users.role_id WHERE users.id = ?
+      `).bind(user.id).first();
+      if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    }
+    if (!user.secure_secret) return c.json({ error: 'Fuzz Secure hali sozlanmagan' }, 409);
+
+    const secret = await decryptFuzzSecureSecret(user.secure_secret, c.env);
+    if (!(await verifyFuzzSecureCode(secret, String(code)))) {
+      const recorded = await recordFuzzSecureAttempt(c.env.DB, result.challenge.id);
+      return c.json(
+        { error: recorded ? 'Xavfsizlik kodi noto‘g‘ri' : 'Urinishlar tugadi. Qaytadan login qiling.' },
+        recorded ? 401 : 429,
+      );
+    }
+    if (!(await consumeFuzzSecureChallenge(c.env.DB, result.challenge.id))) {
+      return c.json({ error: 'Xavfsizlik kodi allaqachon ishlatilgan yoki eskirgan' }, 410);
+    }
+
+    const ttlSeconds = getSessionTtlSeconds(result.challenge.mode, result.challenge.guest_hours);
+    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
+    return c.json({
+      token,
+      user: publicUser(user),
+      mode: result.challenge.mode,
+      ttlSeconds,
+    });
+  } catch (error) {
+    console.error('[fuzz-secure] Login verification failed:', error?.message || error);
+    return c.json({ error: 'Xavfsizlik kodi tekshirilmadi' }, 500);
+  }
+});
+
+app.get('/fuzz/api/auth/secure/code', requireAuth, async (c) => {
+  try {
+    const user = c.get('user');
+    const row = await c.env.DB.prepare('SELECT secure_secret FROM users WHERE id = ?')
+      .bind(user.id).first();
+    if (!row?.secure_secret) return c.json({ error: 'Fuzz Secure hali sozlanmagan' }, 409);
+
+    const secret = await decryptFuzzSecureSecret(row.secure_secret, c.env);
+    const now = Date.now();
+    const expiresAt = (Math.floor(now / 30_000) + 1) * 30_000;
+    const code = await generateFuzzSecureCode(secret, now);
+    return c.json({ code, expiresAt, serverTime: now });
+  } catch (error) {
+    console.error('[fuzz-secure] Code could not be generated:', error?.message || error);
+    return c.json({ error: 'Fuzz Secure kodini olib bo‘lmadi' }, 500);
+  }
 });
 
 app.post('/fuzz/api/auth/first-password', async (c) => {
   try {
-    const { username, activationCode, newPassword } = await c.req.json();
+    const { username, activationCode, newPassword, mode = 'my_device', guestHours = 1 } = await c.req.json();
     const normalizedUsername = typeof username === 'string' ? username.trim() : '';
     if (!normalizedUsername || !activationCode || !newPassword) {
       return c.json({ error: 'Username, kod va yangi parol kerak' }, 400);
     }
+    if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD) {
       return c.json({ error: `Parol kamida ${MIN_PASSWORD} belgi bo'lishi kerak` }, 400);
     }
@@ -541,17 +753,18 @@ app.post('/fuzz/api/auth/first-password', async (c) => {
     }
 
     await ensureRoleSchema(c.env.DB);
+    await ensureFuzzSecureSchema(c.env.DB);
     const user = await c.env.DB.prepare(`
       SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
       LEFT JOIN roles ON roles.id = users.role_id
       WHERE users.id = ?
     `).bind(row.user_id).first();
-    if (!user || user.role === 'banned') return c.json({ error: 'Akkaunt bloklangan' }, 403);
+    if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+    const banState = await restoreExpiredUserBan(c.env.DB, user);
+    if (banState?.role === 'banned') return c.json({ error: 'Akkaunt bloklangan' }, 403);
 
-    const ttlSeconds = getSessionTtlSeconds('my_device');
-    const token = await createToken({ sub: user.id }, c.env, ttlSeconds);
-    return c.json({ token, user: publicUser(user), mode: 'my_device', ttlSeconds });
+    return c.json(await createSecureLoginChallenges(c.env.DB, c.env, user, mode, guestHours));
   } catch (err) {
     console.error('[auth] Birinchi parol o‘rnatilmadi:', err?.message || err);
     return c.json({ error: 'Parolni o‘rnatishda server xatosi' }, 500);
@@ -603,8 +816,15 @@ app.post('/fuzz/api/auth/register', async (c) => {
     await c.env.DB.prepare('INSERT INTO users (id, fuzz_id, username, email, password, role, telegram_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, fuzzId, username, email, await hashPassword(password), 'user', telegramId || null).run();
 
-    const token = await createToken({ sub: id }, c.env);
-    return c.json({ token, user: { id, fuzz_id: fuzzId, username, role: 'user', balance: 0 } }, 201);
+    await ensureFuzzSecureSchema(c.env.DB);
+    const secureChallenge = await createSecureLoginChallenges(
+      c.env.DB,
+      c.env,
+      { id, secure_secret: null },
+      'my_device',
+      1,
+    );
+    return c.json(secureChallenge, 201);
   } catch (err) { return c.json({ error: 'Server xatosi: ' + err.message }, 500); }
 });
 
@@ -622,11 +842,13 @@ app.post('/fuzz/api/admin/console', async (c) => {
 
     if (action === 'kill') {
       await ensureFirstPasswordTable(c.env.DB);
+      await ensureFuzzSecureSchema(c.env.DB);
       const target = parts[1];
       if (!target) {
         response = "Xato: foydalanuvchi nomini kiriting.";
       } else if (target === 'all') {
         await c.env.DB.batch([
+          c.env.DB.prepare('DELETE FROM fuzz_secure_challenges WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
           c.env.DB.prepare('DELETE FROM user_library WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
           c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
           c.env.DB.prepare('DELETE FROM game_stats WHERE user_id IN (SELECT id FROM users WHERE role != "admin")'),
@@ -645,6 +867,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
           }
           // Avval unga tegishli barcha ma'lumotlarni o'chiramiz
           await c.env.DB.batch([
+            c.env.DB.prepare('DELETE FROM fuzz_secure_challenges WHERE user_id = ?').bind(user.id),
             c.env.DB.prepare('DELETE FROM user_library WHERE user_id = ?').bind(user.id),
             c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id = ?').bind(user.id),
             c.env.DB.prepare('DELETE FROM game_stats WHERE user_id = ?').bind(user.id),
@@ -751,15 +974,62 @@ app.post('/fuzz/api/admin/console', async (c) => {
     } else if (action === 'newupd') {
       const username = parts[1];
       const newRole = parts[2];
-      await c.env.DB.prepare('UPDATE users SET role = ? WHERE username = ?').bind(newRole, username).run();
+      if (!['user', 'admin', 'super_admin', 'banned'].includes(newRole)) {
+        return c.json({ error: 'Role noto‘g‘ri' }, 400);
+      }
+      await ensureFuzzSecureSchema(c.env.DB);
+      let target = await c.env.DB.prepare(`
+        SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
+        FROM users WHERE username = ?
+      `).bind(username).first();
+      if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+      target = await restoreExpiredUserBan(c.env.DB, target);
+      const permissionError = await getTargetUserManageError(c.env.DB, c.get('user'), target);
+      if (permissionError) return c.json({ error: permissionError }, 403);
+      if (newRole === 'banned') {
+        if (!(await banUser(c.env.DB, target.id, {
+          reason: 'Admin konsoli orqali bloklandi',
+          expiresAt: null,
+        }))) return c.json({ error: 'Foydalanuvchini bloklab bo‘lmadi' }, 409);
+      } else {
+        if (['admin', 'super_admin'].includes(newRole) && c.get('user').role !== 'super_admin') {
+          return c.json({ error: 'Bu role faqat super admin tomonidan beriladi' }, 403);
+        }
+        if (target.role === 'banned') await unbanUser(c.env.DB, target.id);
+        await c.env.DB.prepare('UPDATE users SET role = ?, role_id = NULL WHERE id = ?')
+          .bind(newRole, target.id).run();
+      }
       response = `${username} ning roli ${newRole} ga o'zgartirildi.`;
     } else if (action === 'ban') {
       const username = parts[1];
-      await c.env.DB.prepare('UPDATE users SET role = "banned" WHERE username = ?').bind(username).run();
+      await ensureFuzzSecureSchema(c.env.DB);
+      let target = await c.env.DB.prepare(`
+        SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
+        FROM users WHERE username = ?
+      `).bind(username).first();
+      if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+      target = await restoreExpiredUserBan(c.env.DB, target);
+      const permissionError = await getTargetUserManageError(c.env.DB, c.get('user'), target);
+      if (permissionError) return c.json({ error: permissionError }, 403);
+      if (!(await banUser(c.env.DB, target.id, {
+        reason: 'Admin konsoli orqali bloklandi',
+        expiresAt: null,
+      }))) return c.json({ error: 'Foydalanuvchini bloklab bo‘lmadi' }, 409);
       response = `${username} bloklandi.`;
     } else if (action === 'unban') {
       const username = parts[1];
-      await c.env.DB.prepare('UPDATE users SET role = "user" WHERE username = ?').bind(username).run();
+      await ensureFuzzSecureSchema(c.env.DB);
+      let target = await c.env.DB.prepare(`
+        SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
+        FROM users WHERE username = ?
+      `).bind(username).first();
+      if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
+      target = await restoreExpiredUserBan(c.env.DB, target);
+      const permissionError = await getTargetUserManageError(c.env.DB, c.get('user'), target);
+      if (permissionError) return c.json({ error: permissionError }, 403);
+      if (target.role !== 'banned' || !(await unbanUser(c.env.DB, target.id))) {
+        return c.json({ error: 'Foydalanuvchi bloklanmagan yoki blokni olib bo‘lmadi' }, 409);
+      }
       response = `${username} blokdan chiqarildi.`;
     } else if (action === 'help') {
       response = 'kill, give, take, discount, newName, newUpd, ban, unBan, edittgid <eski_id> <yangi_id>, edittgid verify <eski_id> <3_xonali_kod>, open, darkmode, clear, cls, exit';

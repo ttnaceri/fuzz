@@ -69,7 +69,7 @@ export default function SettingsPage() {
         exportedAt: new Date().toISOString(),
         account: user ? {
           id: user.id,
-          fuzzId: user.fuzz_id,
+          fuzzLogin: user.fuzz_login,
           username: user.username,
           email: user.email,
           role: user.role,

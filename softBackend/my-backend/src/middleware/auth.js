@@ -6,7 +6,7 @@
 // MUHIM: verifyToken(c.env) — env uzatiladi, c emas.
 
 import { verifyToken } from '../utils/jwt.js';
-import { ensureFuzzIdSchema } from '../utils/fuzzId.js';
+import { ensureFuzzLoginSchema } from '../utils/fuzzLogin.js';
 import { ensureFuzzSecureSchema, restoreExpiredUserBan } from '../utils/fuzzSecure.js';
 import { ensureAuthStateSchema } from '../utils/authState.js';
 
@@ -145,11 +145,11 @@ export async function getAuthUser(c) {
     if (!payload?.sub || payload.purpose) return null;
 
     await ensureRoleSchema(c.env.DB);
-    await ensureFuzzIdSchema(c.env.DB);
+    await ensureFuzzLoginSchema(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
     await ensureAuthStateSchema(c.env.DB);
     let user = await c.env.DB.prepare(`
-      SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
+      SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         users.balance, users.telegram_id, users.language, users.created_at,
         users.auth_version,
         CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,
@@ -165,7 +165,7 @@ export async function getAuthUser(c) {
     if (!banState || banState.role === 'banned') return null;
     if (banState.role !== user.role || banState.role_id !== user.role_id) {
       user = await c.env.DB.prepare(`
-        SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
+        SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
           users.balance, users.telegram_id, users.language, users.created_at,
           users.auth_version,
           CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,

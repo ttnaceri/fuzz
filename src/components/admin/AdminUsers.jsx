@@ -101,7 +101,7 @@ export default function AdminUsers() {
             <thead style={{ backgroundColor: '#19100e', color: '#b9a6a2' }}>
               <tr>
                 <th style={{ padding: '1rem' }}>Username</th>
-                <th style={{ padding: '1rem' }}>{t('admin.fuzzId')}</th>
+                <th style={{ padding: '1rem' }}>{t('admin.fuzzLogin')}</th>
                 <th style={{ padding: '1rem' }}>Email</th>
                 <th style={{ padding: '1rem' }}>Telegram ID</th>
                 <th style={{ padding: '1rem' }}>Role</th>
@@ -114,7 +114,7 @@ export default function AdminUsers() {
               {users.map(u => (
                 <tr key={u.id} style={{ borderTop: '1px solid #48201a', color: '#f5eeee' }}>
                   <td style={{ padding: '1rem' }}>{u.username}</td>
-                  <td style={{ padding: '1rem', fontVariantNumeric: 'tabular-nums' }}>{u.fuzz_id || '—'}</td>
+                  <td style={{ padding: '1rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
                   <td style={{ padding: '1rem' }}>{u.email}</td>
                   <td style={{ padding: '1rem' }}>{u.telegram_id || '—'}</td>
                   <td style={{ padding: '1rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>

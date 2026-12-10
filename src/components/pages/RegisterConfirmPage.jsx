@@ -13,7 +13,7 @@ export default function RegisterConfirmPage() {
   useEffect(() => {
     let active = true;
     if (!token) {
-      setErrorMessage('Tasdiqlash havolasi noto‘g‘ri');
+      setErrorMessage(t('auth.registerConfirmInvalid'));
       setPhase('error');
       return () => { active = false; };
     }
@@ -24,12 +24,12 @@ export default function RegisterConfirmPage() {
       })
       .catch((error) => {
         if (!active) return;
-        setErrorMessage(error?.message || 'Havola eskirgan yoki ishlatilgan');
+        setErrorMessage(error?.message || t('auth.registerConfirmFailed'));
         setPhase('error');
       });
 
     return () => { active = false; };
-  }, [token]);
+  }, [token, t]);
 
   const message = phase === 'confirming'
     ? t('common.loading')

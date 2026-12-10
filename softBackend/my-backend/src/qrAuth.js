@@ -4,8 +4,8 @@ import { createToken, verifyToken } from './utils/jwt.js';
 import { createUserSessionToken } from './utils/authState.js';
 import { hashPassword, verifyPassword } from './utils/password.js';
 import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
-import { ensureFuzzIdSchema } from './utils/fuzzId.js';
 import { ensureFuzzSecureSchema, restoreExpiredUserBan } from './utils/fuzzSecure.js';
+import { ensureFuzzLoginSchema } from './utils/fuzzLogin.js';
 
 const QR_TTL_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -13,7 +13,7 @@ const TOKEN_RE = /^[a-f0-9]{64}$/;
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
 const publicUser = (u) => ({
   id: u.id,
-  fuzz_id: u.fuzz_id,
+  fuzz_login: u.fuzz_login || null,
   username: u.username,
   email: u.email,
   role: u.role,
@@ -50,6 +50,7 @@ export function getSessionTtlSeconds(mode, guestHours) {
 }
 
 export async function ensureQrTable(db) {
+  await ensureFuzzLoginSchema(db);
   await db.prepare(`
     CREATE TABLE IF NOT EXISTS qr_sessions (
       token TEXT PRIMARY KEY,
@@ -128,10 +129,10 @@ qrApp.post('/auth/qr/create', async (c) => {
 
 qrApp.post('/auth/qr/password-approve', async (c) => {
   try {
-    const { token, username, password } = await c.req.json();
-    const normalizedUsername = typeof username === 'string' ? username.trim() : '';
-    if (!TOKEN_RE.test(token || '') || !normalizedUsername || typeof password !== 'string' || !password) {
-      return c.json({ error: 'QR kodi, username va parolni kiriting' }, 400);
+    const { token, fuzzLogin, password } = await c.req.json();
+    const normalizedFuzzLogin = typeof fuzzLogin === 'string' ? fuzzLogin.trim() : '';
+    if (!TOKEN_RE.test(token || '') || !normalizedFuzzLogin || typeof password !== 'string' || !password) {
+      return c.json({ error: 'QR kodi, Fuzz Login va parolni kiriting' }, 400);
     }
 
     const challenge = await c.env.DB.prepare(`
@@ -145,8 +146,8 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
     }
 
     await ensureFuzzSecureSchema(c.env.DB);
-    const user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?')
-      .bind(normalizedUsername).first();
+    const user = await c.env.DB.prepare('SELECT * FROM users WHERE fuzz_login = ? COLLATE NOCASE')
+      .bind(normalizedFuzzLogin).first();
     const { ok, needsRehash } = user
       ? await verifyPassword(password, user.password)
       : { ok: false, needsRehash: false };
@@ -158,7 +159,7 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
       if (attempt?.meta?.changes !== 1) {
         return c.json({ error: 'Urinishlar tugadi. Yangi QR kod yarating.', code: 'QR_ATTEMPTS_EXHAUSTED' }, 429);
       }
-      return c.json({ error: 'Parol yoki username xato' }, 401);
+      return c.json({ error: 'Fuzz Login yoki parol xato' }, 401);
     }
 
     const banState = await restoreExpiredUserBan(c.env.DB, user);
@@ -236,7 +237,6 @@ qrApp.get('/auth/qr/status', async (c) => {
 
     if (consumed?.user_id) {
       await ensureRoleSchema(c.env.DB);
-      await ensureFuzzIdSchema(c.env.DB);
       await ensureFuzzSecureSchema(c.env.DB);
       const user = await c.env.DB.prepare(`
         SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions

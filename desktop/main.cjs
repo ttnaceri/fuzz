@@ -6,6 +6,7 @@ const {
   ipcMain,
   net,
   protocol,
+  screen,
   shell,
 } = require('electron');
 const { execFile } = require('node:child_process');
@@ -25,6 +26,7 @@ const { createSplashHtml } = require('./splash.cjs');
 const {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
+  shouldBlockReloadOrFullscreenShortcut,
 } = require('./game-shortcuts.cjs');
 
 protocol.registerSchemesAsPrivileged([
@@ -426,7 +428,7 @@ async function showUpdateReadyPrompt() {
 
 function createMainWindow(initialMode = 'login') {
   const initialBounds = initialMode === 'login'
-    ? { width: 800, height: 620, minWidth: 720, minHeight: 540 }
+    ? getLoginWindowBounds()
     : { width: 1440, height: 900, minWidth: 900, minHeight: 600 };
   mainWindowMode = initialMode;
   const window = new BrowserWindow({
@@ -463,7 +465,10 @@ function createMainWindow(initialMode = 'login') {
     }
   });
   window.webContents.on('before-input-event', (event, input) => {
-    if (shouldBlockDeveloperToolsShortcut(input)) {
+    if (
+      shouldBlockDeveloperToolsShortcut(input)
+      || shouldBlockReloadOrFullscreenShortcut(input)
+    ) {
       event.preventDefault();
     }
   });
@@ -530,6 +535,7 @@ async function openGamePlayerWindow(gameId) {
   window.webContents.on('before-input-event', (event, input) => {
     if (
       shouldBlockDeveloperToolsShortcut(input)
+      || shouldBlockReloadOrFullscreenShortcut(input)
       || shouldBlockGameRestartShortcut(input, gamePlayerActive)
     ) {
       event.preventDefault();
@@ -567,6 +573,18 @@ function configureExternalNavigation(window) {
   });
 }
 
+function getLoginWindowBounds() {
+  const { width: availableWidth, height: availableHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(705, Math.max(560, availableWidth - 24));
+  const height = Math.min(485, Math.max(400, availableHeight - 24));
+  return {
+    width,
+    height,
+    minWidth: Math.min(560, width),
+    minHeight: Math.min(400, height),
+  };
+}
+
 function setMainWindowMode(mode) {
   if (mode !== 'login' && mode !== 'main') {
     throw new Error('Invalid desktop window mode.');
@@ -577,7 +595,7 @@ function setMainWindowMode(mode) {
   if (!mainWindow || mainWindow.isDestroyed() || fuzzVisionMode) return true;
 
   const bounds = mode === 'login'
-    ? { width: 800, height: 620, minWidth: 720, minHeight: 540 }
+    ? getLoginWindowBounds()
     : { width: 1440, height: 900, minWidth: 900, minHeight: 600 };
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
   mainWindow.setMinimumSize(bounds.minWidth, bounds.minHeight);

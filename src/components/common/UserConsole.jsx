@@ -7,7 +7,7 @@ import { api } from '../services/api.js';
 
 const HELP = {
   status: 'Shows your account status and the next scheduled payment (if any).',
-  whoami: 'Shows your username, Fuzz ID, role, Telegram ID, and email.',
+  whoami: 'Shows your username, Fuzz Login, role, Telegram ID, and email.',
   profile: 'Shows your local account profile summary.',
   balance: 'Shows your current Fuzz wallet balance.',
   library: 'Lists games in your library.',
@@ -22,8 +22,8 @@ const HELP = {
   notifications: 'Reports whether notification history is available.',
   'download status': 'Shows whether Fuzz is currently tracking downloads.',
   downloads: 'Shows whether Fuzz is currently tracking downloads.',
-  'gift game': 'Transfer a game you own: gift game <username or 9-digit Fuzz ID> "<game title>".',
-  'gift card': 'Send $5, $10, $20, $30, $50, $70, $80, or $100: gift card <username or 9-digit Fuzz ID> <amount>.',
+  'gift game': 'Transfer a game you own: gift game <Fuzz Login> "<game title>".',
+  'gift card': 'Send $5, $10, $20, $30, $50, $70, $80, or $100: gift card <Fuzz Login> <amount>.',
   refill: 'Use "refill stars <amount>" for a Telegram Stars invoice, or "refill card" to see cards and request a card top-up.',
   cancel: 'Cancels your latest pending card top-up request.',
   clear: 'Clears the console output.',
@@ -369,7 +369,7 @@ export default function UserConsole() {
     if (normalized === 'profile') {
       appendOutput([
         `Username: ${user?.username || '—'}`,
-        `Fuzz ID: ${user?.fuzz_id || '—'}`,
+        `Fuzz Login: ${user?.fuzz_login || '—'}`,
         `Role: ${user?.role || '—'}`,
         `Email: ${user?.email || '—'}`,
       ].join('\n'));

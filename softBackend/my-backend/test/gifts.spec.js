@@ -6,7 +6,7 @@ import {
 } from '../src/utils/gifts.js';
 
 function createDb({
-  recipient = { id: 'recipient-id', username: 'friend', fuzz_id: '123456789', role: 'user' },
+  recipient = { id: 'recipient-id', username: 'friend', fuzz_login: 'friend_login', role: 'user' },
   senderBalance = 25,
   ownedGame = { id: 'game-id', title: 'Example Game' },
   recipientOwnsGame = false,
@@ -25,7 +25,9 @@ function createDb({
         },
         async first() {
           statements.push({ sql, args: this.args });
-          if (sql.includes('SELECT id, username, fuzz_id, role')) return recipient;
+          if (sql.includes('SELECT id, username, fuzz_login, role')) {
+            return this.args[0].toLowerCase() === 'friend_login' ? recipient : null;
+          }
           if (sql.includes('SELECT balance FROM users')) return { balance: senderBalance };
           if (sql.includes('SELECT games.id, games.title')) return ownedGame;
           if (sql.includes('SELECT id FROM user_library')) {
@@ -54,20 +56,21 @@ function createDb({
 }
 
 describe('user gifts', () => {
-  it('resolves an exact 9-digit recipient as a Fuzz ID', async () => {
+  it('resolves a recipient by exact Fuzz Login, including numeric logins', async () => {
     const { db, statements } = createDb();
 
-    await transferGiftCard(db, 'sender-id', '123456789', 5);
+    await transferGiftCard(db, 'sender-id', 'friend_login', 5);
 
-    expect(statements.some(({ sql }) => sql.includes('WHERE fuzz_id = ?'))).toBe(true);
+    expect(statements.some(({ sql }) => sql.includes('WHERE fuzz_login = ? COLLATE NOCASE'))).toBe(true);
   });
 
-  it('resolves other numeric lengths as usernames', async () => {
+  it('does not use repeatable display usernames to resolve gift recipients', async () => {
     const { db, statements } = createDb();
 
-    await transferGiftCard(db, 'sender-id', '12345678', 5);
+    await expect(transferGiftCard(db, 'sender-id', 'friend', 5))
+      .rejects.toMatchObject({ status: 404 });
 
-    expect(statements.some(({ sql }) => sql.includes('WHERE username = ?'))).toBe(true);
+    expect(statements.some(({ sql }) => sql.includes('WHERE fuzz_login = ? COLLATE NOCASE'))).toBe(true);
   });
 
   it('rejects gift-card amounts outside the fixed choices', async () => {
@@ -81,7 +84,7 @@ describe('user gifts', () => {
   it('does not debit a sender with insufficient balance', async () => {
     const { db, statements } = createDb({ senderBalance: 4 });
 
-    await expect(transferGiftCard(db, 'sender-id', 'friend', 5))
+    await expect(transferGiftCard(db, 'sender-id', 'friend_login', 5))
       .rejects.toMatchObject({ status: 400 });
     expect(statements.some(({ sql }) => sql.startsWith('UPDATE users'))).toBe(false);
   });
@@ -89,7 +92,7 @@ describe('user gifts', () => {
   it('updates both balances in one conditional statement for an allowed amount', async () => {
     const { db, statements } = createDb();
 
-    await expect(transferGiftCard(db, 'sender-id', 'friend', 20))
+    await expect(transferGiftCard(db, 'sender-id', 'friend_login', 20))
       .resolves.toMatchObject({ amount: 20, recipientUsername: 'friend' });
     const update = statements.find(({ sql }) => sql.includes('UPDATE users'));
     expect(update.sql).toContain('CASE');
@@ -99,7 +102,7 @@ describe('user gifts', () => {
   it('moves an owned game to the recipient and avoids sending duplicates', async () => {
     const { db, statements } = createDb();
 
-    await expect(transferGame(db, 'sender-id', 'friend', 'game-id'))
+    await expect(transferGame(db, 'sender-id', 'friend_login', 'game-id'))
       .resolves.toMatchObject({ gameTitle: 'Example Game', recipientUsername: 'friend' });
     expect(statements.some(({ sql }) => sql.includes('INSERT INTO user_library'))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('DELETE FROM user_library'))).toBe(true);

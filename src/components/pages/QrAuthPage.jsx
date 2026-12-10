@@ -63,7 +63,7 @@ export default function QrAuthPage() {
       const res = await fetch(`${config.apiBaseUrl}/api/auth/qr/password-approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, username: loginUsername, password: loginPassword }),
+        body: JSON.stringify({ token, fuzzLogin: loginUsername, password: loginPassword }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

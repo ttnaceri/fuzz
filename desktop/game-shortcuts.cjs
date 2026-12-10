@@ -20,7 +20,16 @@ function shouldBlockDeveloperToolsShortcut(input) {
   return Boolean((windowsShortcut || macShortcut) && ['i', 'j', 'c'].includes(key));
 }
 
+function shouldBlockReloadOrFullscreenShortcut(input) {
+  if (input?.type !== 'keyDown') return false;
+  if (input.key === 'F11') return true;
+
+  const key = String(input.key || '').toLowerCase();
+  return Boolean((input.control || input.meta) && key === 'r' && !input.alt);
+}
+
 module.exports = {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
+  shouldBlockReloadOrFullscreenShortcut,
 };

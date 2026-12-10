@@ -51,9 +51,9 @@ import QrScanPage from './pages/QrScanPage.jsx';
 import QrAuthPage from './pages/QrAuthPage.jsx';
 import RegisterTelegramPage from './pages/RegisterTelegramPage.jsx';
 import RegisterConfirmPage from './pages/RegisterConfirmPage.jsx';
-import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
-import UsernameRecoveryPage from './pages/UsernameRecoveryPage.jsx';
 import ChangePasswordPage from './pages/ChangePasswordPage.jsx';
+import ChooseFuzzLoginPage from './pages/ChooseFuzzLoginPage.jsx';
+import LoginHelpPage from './pages/LoginHelpPage.jsx';
 
 // --- COMPANY PAGES ---
 import CompaniesPage from './pages/CompaniesPage.jsx';
@@ -98,6 +98,7 @@ import AdminNewCompany from './admin/AdminNewCompany.jsx';
 import AdminStarsRate from './admin/AdminStarsRate.jsx';
 import AdminPayments from './admin/AdminPayments.jsx';
 import AdminPaymentRequests from './admin/AdminPaymentRequests.jsx';
+import AdminRecoveryReports from './admin/AdminRecoveryReports.jsx';
 
 // --- FOOTER PAGES ---
 import FooterAboutPage from '../footer/AboutPage.jsx';
@@ -117,12 +118,14 @@ export const router = createBrowserRouter([
     element: <AuthLayout />,
     children: [
       { path: '/login', element: <LoginPage /> },
+      { path: '/login-help', element: <LoginHelpPage /> },
+      { path: '/choose-fuzz-login', element: <ProtectedRoute><ChooseFuzzLoginPage /></ProtectedRoute> },
       { path: '/qr-scanner', element: <QrScannerPage /> },
       { path: '/register', element: <RegisterTelegramPage /> },
       { path: '/register/form', element: <Navigate to="/register" replace /> },
       { path: '/register/confirm', element: <RegisterConfirmPage /> },
-      { path: '/reset-password', element: <ResetPasswordPage /> },
-      { path: '/recover-username', element: <UsernameRecoveryPage /> },
+      { path: '/reset-password', element: <Navigate to="/login-help" replace /> },
+      { path: '/recover-username', element: <Navigate to="/login-help" replace /> },
       { path: '/reset-password/verify', element: <Navigate to="/reset-password" replace /> },
       { path: '/reset-password/new', element: <ChangePasswordPage /> },
     ],
@@ -242,6 +245,7 @@ export const router = createBrowserRouter([
       { path: 'stars-rate', element: <AdminStarsRate /> },
       { path: 'payments', element: <AdminPayments /> },
       { path: 'payment-requests', element: <AdminPaymentRequests /> },
+      { path: 'account-help', element: <AdminRecoveryReports /> },
     ],
   },
 ]);

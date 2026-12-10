@@ -24,14 +24,13 @@ function createDb({ existingUser = null } = {}) {
           return { meta: { changes: 1 } };
         },
         async first() {
-          if (sql.includes('SELECT id FROM users WHERE username')) return existingUser;
+          if (sql.includes('SELECT id FROM users WHERE email')) return existingUser;
           return null;
         },
         async all() {
           if (sql.includes('PRAGMA table_info(users)')) {
-            return { results: [{ name: 'id' }, { name: 'fuzz_id' }] };
+            return { results: [{ name: 'id' }, { name: 'username' }] };
           }
-          if (sql.includes('SELECT id, fuzz_id FROM users')) return { results: [] };
           return { results: [] };
         },
       };
@@ -65,6 +64,17 @@ function createClaimDb(row, user) {
           if (sql.includes('SELECT users.*')) return user;
           return null;
         },
+        async all() {
+          if (sql.includes('PRAGMA table_info(users)')) {
+            return { results: [
+              { name: 'id' }, { name: 'username' }, { name: 'fuzz_login' },
+              { name: 'role' }, { name: 'role_id' }, { name: 'secure_secret' },
+              { name: 'secure_enabled_at' }, { name: 'auth_version' },
+              { name: 'security_restricted_until' },
+            ] };
+          }
+          return { results: [] };
+        },
       };
       return statement;
     },
@@ -78,7 +88,7 @@ function createClaimDb(row, user) {
         && row.expires_at > claim.args[3]
         && row.attempts < claim.args[4];
       if (claimed) row.used_at = claimId;
-      const passwordUpdated = claimed && updatePassword.args[3] === row.used_at;
+      const passwordUpdated = claimed && updatePassword.args[4] === row.used_at;
       if (passwordUpdated) row = null;
       return [
         { meta: { changes: claimed ? 1 : 0 } },
@@ -118,18 +128,30 @@ describe('admin-created first-password setup', () => {
 
     const userInsert = statements.find(({ sql }) => sql.includes('INSERT INTO users'));
     const codeInsert = statements.find(({ sql }) => sql.includes('INSERT INTO first_password_codes'));
-    expect(userInsert.args[1]).toMatch(/^\d{9}$/);
-    expect(userInsert.args[4]).toMatch(/^pbkdf2\$/);
+    expect(userInsert.args[1]).toBe('new-user');
+    expect(userInsert.args[3]).toMatch(/^pbkdf2\$/);
     expect(codeInsert.args[1]).not.toBe(result.activationCode);
     expect(codeInsert.args[1]).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('rejects duplicate usernames or emails without writing a user', async () => {
+  it('allows duplicate display usernames', async () => {
+    const { db, statements } = createDb();
+    const response = await adminApp.request('/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'same-name', email: 'new@example.com' }),
+    }, { DB: db });
+
+    expect(response.status).toBe(201);
+    expect(statements.some(({ sql }) => sql.includes('INSERT INTO users'))).toBe(true);
+  });
+
+  it('rejects duplicate emails without writing a user', async () => {
     const { db, statements } = createDb({ existingUser: { id: 'existing-id' } });
     const response = await adminApp.request('/admin/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'taken', email: 'taken@example.com' }),
+      body: JSON.stringify({ username: 'same-name', email: 'taken@example.com' }),
     }, { DB: db });
 
     expect(response.status).toBe(409);
@@ -155,14 +177,14 @@ describe('admin-created first-password setup', () => {
     };
     const user = {
       id: 'internal-id',
-      fuzz_id: '123456789',
+      fuzz_login: null,
       username: 'new-user',
       email: 'new@example.com',
       role: 'user',
       balance: 0,
     };
     const { db, statements } = createClaimDb(row, user);
-    const requestBody = { username: 'new-user', activationCode, newPassword: 'a-strong-password1' };
+    const requestBody = { fuzzLogin: 'new_login', activationCode, newPassword: 'a-strong-password1' };
 
     const response = await postWorker('/fuzz/api/auth/first-password', requestBody, db);
     const result = await response.json();
@@ -178,15 +200,22 @@ describe('admin-created first-password setup', () => {
   });
 
   it('opens initial password setup for an existing username without a password', async () => {
+    let lookup = null;
     const db = {
       prepare(sql) {
         return {
-          bind() { return this; },
+          bind(...args) { this.args = args; return this; },
           async run() { return { meta: { changes: 1 } }; },
+          async all() {
+            if (sql.includes('PRAGMA table_info(users)')) {
+              return { results: [{ name: 'id' }, { name: 'username' }] };
+            }
+            return { results: [] };
+          },
           async first() {
-            return sql.includes('SELECT first_password_codes.user_id')
-              ? { user_id: 'internal-id' }
-              : null;
+            if (!sql.includes('SELECT first_password_codes.user_id')) return null;
+            lookup = { sql, args: this.args };
+            return this.args[0] === 'new-user' ? { user_id: 'internal-id' } : null;
           },
         };
       },
@@ -196,5 +225,70 @@ describe('admin-created first-password setup', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ setupRequired: true });
+    expect(lookup.sql).toContain('users.username = ? COLLATE NOCASE');
+    expect(lookup.sql).not.toContain('fuzz_id');
+    expect(lookup.args).toEqual(['new-user', 'new-user']);
+  });
+
+  it('does not accept an unrelated numeric identifier as a login', async () => {
+    const db = {
+      prepare(sql) {
+        return {
+          args: [],
+          bind(...args) { this.args = args; return this; },
+          async run() { return { meta: { changes: 1 } }; },
+          async all() {
+            if (sql.includes('PRAGMA table_info(users)')) {
+              return { results: [{ name: 'id' }, { name: 'username' }] };
+            }
+            return { results: [] };
+          },
+          async first() {
+            if (!sql.includes('SELECT first_password_codes.user_id')) return null;
+            return this.args[0] === 'new-user' ? { user_id: 'internal-id' } : null;
+          },
+        };
+      },
+    };
+
+    const response = await postWorker('/fuzz/api/auth/login', { fuzzLogin: '123456789' }, db);
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({ error: 'Fuzz Login yoki parol xato' });
+  });
+
+  it('looks up password logins by Fuzz Login with only a null-login legacy fallback', async () => {
+    let userLookup = null;
+    const db = {
+      prepare(sql) {
+        return {
+          args: [],
+          bind(...args) { this.args = args; return this; },
+          async run() { return { meta: { changes: 1 } }; },
+          async all() {
+            if (sql.includes('PRAGMA table_info(users)')) {
+              return { results: [{ name: 'id' }, { name: 'username' }] };
+            }
+            return { results: [] };
+          },
+          async first() {
+            if (sql.includes('SELECT users.*, roles.name AS custom_role_name')) {
+              userLookup = { sql, args: this.args };
+            }
+            return null;
+          },
+        };
+      },
+    };
+
+    const response = await postWorker('/fuzz/api/auth/login', {
+      fuzzLogin: '123456789',
+      password: 'some-password',
+    }, db);
+
+    expect(response.status).toBe(401);
+    expect(userLookup.sql).toContain('WHERE users.fuzz_login = ? COLLATE NOCASE');
+    expect(userLookup.sql).toContain('users.fuzz_login IS NULL AND users.username = ? COLLATE NOCASE');
+    expect(userLookup.args).toEqual(['123456789', '123456789', '123456789']);
   });
 });

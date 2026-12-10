@@ -37,9 +37,9 @@ export default function AccountPage() {
               </p>
             </div>
             <div>
-              <p style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.2rem' }}>{t('account.fuzzId')}</p>
-              <p style={{ color: '#f5eeee', fontSize: '1rem', fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', margin: 0 }}>
-                {user?.fuzz_id || '—'}
+              <p style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.2rem' }}>{t('account.fuzzLogin')}</p>
+              <p style={{ color: '#f5eeee', fontSize: '1rem', fontWeight: 'bold', margin: 0 }}>
+                {user?.fuzz_login || '—'}
               </p>
             </div>
           </div>

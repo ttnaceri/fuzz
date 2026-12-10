@@ -124,9 +124,9 @@ export default function ProfilePage() {
 
           <div>
             <label style={{ display: 'block', color: '#b9a6a2', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
-              {t('profile.fuzzId')}
+              {t('profile.fuzzLogin')}
             </label>
-            <strong style={{ color: '#f5eeee', fontVariantNumeric: 'tabular-nums' }}>{user?.fuzz_id || '—'}</strong>
+            <strong style={{ color: '#f5eeee' }}>{user?.fuzz_login || '—'}</strong>
           </div>
 
           <div>

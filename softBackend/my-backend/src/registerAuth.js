@@ -3,7 +3,7 @@ import { hashPassword } from './utils/password.js';
 import { createOpaqueToken, hashOpaqueToken } from './utils/oneTimeTokens.js';
 import { createRecoveryCodes, recoveryCodeStatements } from './utils/recoveryCodes.js';
 import { createUserSessionToken } from './utils/authState.js';
-import { generateUniqueFuzzId } from './utils/fuzzId.js';
+import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import {
   encryptFuzzSecureSecret,
   ensureFuzzSecureSchema,
@@ -38,10 +38,7 @@ export async function ensureRegisterTable(db) {
     CREATE INDEX IF NOT EXISTS idx_registration_challenges_telegram
     ON registration_challenges (telegram_id, created_at)
   `).run();
-  await db.prepare(`
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
-    ON users (lower(username))
-  `).run();
+  await ensureFuzzLoginSchema(db);
 }
 
 function getPublicAppUrl(env) {
@@ -235,6 +232,7 @@ app.post('/auth/register/complete', async (c) => {
     const {
       sessionToken,
       username,
+      fuzzLogin,
       email,
       confirmEmail,
       password,
@@ -247,9 +245,13 @@ app.post('/auth/register/complete', async (c) => {
     if (!challenge.pending_secret) return c.json({ error: 'Avval Fuzz Secure sozlamasini boshlang' }, 403);
 
     const normalizedUsername = typeof username === 'string' ? username.trim() : '';
+    const normalizedFuzzLogin = typeof fuzzLogin === 'string' ? fuzzLogin.trim() : '';
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (!USERNAME_PATTERN.test(normalizedUsername)) {
       return c.json({ error: 'Username 3–24 belgi bo‘lib, faqat harf, raqam va _ ishlatishi mumkin' }, 400);
+    }
+    if (!isValidFuzzLogin(normalizedFuzzLogin)) {
+      return c.json({ error: 'Fuzz Login 3–24 belgi bo‘lib, faqat harf, raqam va _ ishlatishi mumkin' }, 400);
     }
     if (!EMAIL_PATTERN.test(normalizedEmail) || normalizedEmail.length > 254) {
       return c.json({ error: 'Email formati noto‘g‘ri' }, 400);
@@ -266,9 +268,10 @@ app.post('/auth/register/complete', async (c) => {
     }
 
     const existing = await c.env.DB.prepare(`
-      SELECT id FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) OR telegram_id = ?
-    `).bind(normalizedUsername, normalizedEmail, challenge.telegram_id).first();
-    if (existing) return c.json({ error: 'Username, email yoki Telegram ID band' }, 409);
+      SELECT id FROM users
+      WHERE lower(fuzz_login) = lower(?) OR lower(email) = lower(?) OR telegram_id = ?
+    `).bind(normalizedFuzzLogin, normalizedEmail, challenge.telegram_id).first();
+    if (existing) return c.json({ error: 'Fuzz Login, email yoki Telegram ID band' }, 409);
 
     const { decryptFuzzSecureSecret } = await import('./utils/fuzzSecure.js');
     const secret = await decryptFuzzSecureSecret(challenge.pending_secret, c.env);
@@ -277,7 +280,6 @@ app.post('/auth/register/complete', async (c) => {
     }
 
     const id = crypto.randomUUID();
-    const fuzzId = await generateUniqueFuzzId(c.env.DB);
     const passwordHash = await hashPassword(password);
     const recoveryCodes = createRecoveryCodes();
     const now = Date.now();
@@ -294,14 +296,14 @@ app.post('/auth/register/complete', async (c) => {
     const statements = [
       c.env.DB.prepare(`
         INSERT INTO users
-          (id, fuzz_id, username, email, password, role, telegram_id, secure_secret, secure_enabled_at)
+          (id, fuzz_login, username, email, password, role, telegram_id, secure_secret, secure_enabled_at)
         SELECT ?, ?, ?, ?, ?, 'user', ?, ?, ?
         WHERE EXISTS (
           SELECT 1 FROM registration_challenges WHERE id = ? AND used_at = ?
         )
       `).bind(
         id,
-        fuzzId,
+        normalizedFuzzLogin,
         normalizedUsername,
         normalizedEmail,
         passwordHash,
@@ -328,14 +330,14 @@ app.post('/auth/register/complete', async (c) => {
     const token = await createUserSessionToken(c.env.DB, c.env, id, CREATE_SESSION_TTL_SECONDS);
     return c.json({
       token,
-      user: { id, fuzz_id: fuzzId, username: normalizedUsername, email: normalizedEmail, telegram_id: challengeClaim.telegram_id, role: 'user' },
+      user: { id, fuzz_login: normalizedFuzzLogin, username: normalizedUsername, email: normalizedEmail, telegram_id: challengeClaim.telegram_id, role: 'user' },
       recoveryCodes,
       mode: 'my_device',
       ttlSeconds: CREATE_SESSION_TTL_SECONDS,
     }, 201);
   } catch (error) {
     if (/UNIQUE constraint failed/i.test(String(error?.message || error))) {
-      return c.json({ error: 'Username, email yoki Telegram ID band' }, 409);
+      return c.json({ error: 'Fuzz Login, email yoki Telegram ID band' }, 409);
     }
     console.error('[auth-register] Registration completion failed:', error?.message || error);
     return c.json({ error: 'Ro‘yxatdan o‘tishni yakunlab bo‘lmadi' }, 500);

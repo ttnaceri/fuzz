@@ -208,10 +208,10 @@ export async function createFuzzSecureChallenge({
   guestHours = 1,
   secret = null,
 }) {
-  if (!['login', 'enroll'].includes(purpose)) throw new Error('Fuzz Secure challenge purpose is invalid.');
+  if (!['login', 'enroll', 'reset'].includes(purpose)) throw new Error('Fuzz Secure challenge purpose is invalid.');
   await ensureFuzzSecureSchema(db);
   const now = Date.now();
-  const expiresAt = now + (purpose === 'enroll' ? ENROLLMENT_TTL_MS : CHALLENGE_TTL_MS);
+  const expiresAt = now + (purpose === 'login' ? CHALLENGE_TTL_MS : ENROLLMENT_TTL_MS);
   const id = crypto.randomUUID();
   const pendingSecret = secret ? await encryptFuzzSecureSecret(secret, env) : null;
 
@@ -225,7 +225,9 @@ export async function createFuzzSecureChallenge({
     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
   `).bind(id, userId, purpose, mode, guestHours, pendingSecret, now, expiresAt).run();
 
-  const tokenPurpose = purpose === 'enroll' ? 'fuzz_secure_setup' : 'fuzz_secure_login';
+  const tokenPurpose = purpose === 'login'
+    ? 'fuzz_secure_login'
+    : purpose === 'reset' ? 'fuzz_secure_reset' : 'fuzz_secure_setup';
   const ttlSeconds = Math.ceil((expiresAt - now) / 1000);
   const token = await createToken({ sub: userId, purpose: tokenPurpose, challengeId: id }, env, ttlSeconds);
   return { token, expiresAt };
@@ -239,7 +241,9 @@ export async function findFuzzSecureChallenge(db, env, token, purpose) {
     return null;
   }
 
-  const expectedPurpose = purpose === 'enroll' ? 'fuzz_secure_setup' : 'fuzz_secure_login';
+  const expectedPurpose = purpose === 'login'
+    ? 'fuzz_secure_login'
+    : purpose === 'reset' ? 'fuzz_secure_reset' : 'fuzz_secure_setup';
   if (
     payload?.purpose !== expectedPurpose
     || typeof payload.sub !== 'string'

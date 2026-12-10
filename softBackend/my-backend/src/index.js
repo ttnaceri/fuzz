@@ -34,11 +34,13 @@ import {
 } from './utils/adminTelegramIdChange.js';
 import {
   ACTIVATION_CODE_MAX_ATTEMPTS,
+  ACTIVATION_CODE_TTL_MS,
   ensureFirstPasswordTable,
+  generateActivationCode,
   hashActivationCode,
   normalizeActivationCode,
 } from './utils/firstPasswordSetup.js';
-import { ensureFuzzIdSchema, generateUniqueFuzzId } from './utils/fuzzId.js';
+import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
 import { deleteGame } from './utils/deleteGame.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
@@ -138,7 +140,7 @@ async function hashTelegramSecureCode(env, challengeId, code) {
 // YANGILANDI: email qo'shildi
 const publicUser = (u) => ({
   id: u.id,
-  fuzz_id: u.fuzz_id,
+  fuzz_login: u.fuzz_login || null,
   username: u.username,
   email: u.email,
   telegram_id: u.telegram_id || null,
@@ -322,7 +324,7 @@ app.get('/fuzz/api/init-db', async (c) => {
       );
     `).run();
 
-    await ensureFuzzIdSchema(c.env.DB);
+    await ensureFuzzLoginSchema(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
 
     await c.env.DB.prepare(`
@@ -515,38 +517,41 @@ app.get('/fuzz/api/images/:id', async (c) => {
 // ==========================================
 app.post('/fuzz/api/auth/login', async (c) => {
   try {
-    const { username, identifier, password, mode = 'my_device', guestHours = 1 } = await c.req.json();
-    const normalizedIdentifier = typeof (identifier || username) === 'string'
-      ? String(identifier || username).trim()
-      : '';
-    if (!normalizedIdentifier) return c.json({ error: 'Kirish ma’lumoti yoki parol xato' }, 401);
+    const body = await c.req.json();
+    const normalizedLogin = typeof body.fuzzLogin === 'string'
+      ? body.fuzzLogin.trim()
+      : typeof body.username === 'string' ? body.username.trim() : '';
+    const { password, mode = 'my_device', guestHours = 1 } = body;
+    if (!normalizedLogin) return c.json({ error: 'Fuzz Login kerak' }, 401);
+    await ensureFuzzLoginSchema(c.env.DB);
     if (typeof password !== 'string' || !password) {
       await ensureFirstPasswordTable(c.env.DB);
       const pendingSetup = await c.env.DB.prepare(`
         SELECT first_password_codes.user_id
         FROM first_password_codes
         JOIN users ON users.id = first_password_codes.user_id
-        WHERE (users.username = ? COLLATE NOCASE OR users.fuzz_id = ?)
+        WHERE (users.fuzz_login = ? COLLATE NOCASE
+          OR (users.fuzz_login IS NULL AND users.username = ? COLLATE NOCASE))
           AND first_password_codes.used_at IS NULL
-      `).bind(normalizedIdentifier, normalizedIdentifier).first();
+      `).bind(normalizedLogin, normalizedLogin).first();
       if (pendingSetup) return c.json({ setupRequired: true });
-      return c.json({ error: 'Kirish ma’lumoti yoki parol xato' }, 401);
+      return c.json({ error: 'Fuzz Login yoki parol xato' }, 401);
     }
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     await ensureRoleSchema(c.env.DB);
-    await ensureFuzzIdSchema(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
     const user = await c.env.DB.prepare(`
       SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
       LEFT JOIN roles ON roles.id = users.role_id
-      WHERE users.username = ? COLLATE NOCASE
-        OR users.fuzz_id = ?
+      WHERE users.fuzz_login = ? COLLATE NOCASE
+        OR (users.fuzz_login IS NULL AND users.username = ? COLLATE NOCASE)
+      ORDER BY CASE WHEN users.fuzz_login = ? COLLATE NOCASE THEN 0 ELSE 1 END
       LIMIT 1
-    `).bind(normalizedIdentifier, normalizedIdentifier).first();
+    `).bind(normalizedLogin, normalizedLogin, normalizedLogin).first();
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
-    if (!user || !ok) return c.json({ error: 'Kirish ma’lumoti yoki parol xato' }, 401);
+    if (!user || !ok) return c.json({ error: 'Fuzz Login yoki parol xato' }, 401);
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (banState?.role === 'banned') {
       return c.json({
@@ -568,7 +573,8 @@ app.post('/fuzz/api/auth/login', async (c) => {
 app.post('/fuzz/api/auth/secure/setup-info', async (c) => {
   try {
     const { setupToken } = await c.req.json();
-    const result = await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'enroll');
+    const result = await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'enroll')
+      || await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'reset');
     if (!result) return c.json({ error: 'Fuzz Secure sozlash muddati tugagan' }, 410);
 
     const secret = await decryptFuzzSecureSecret(result.challenge.pending_secret, c.env);
@@ -635,8 +641,10 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
     if (!/^\d{6}$/.test(String(code || ''))) {
       return c.json({ error: 'Xavfsizlik kodi 6 xonali bo‘lishi kerak' }, 400);
     }
-    const result = await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'enroll');
+    const result = await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'enroll')
+      || await findFuzzSecureChallenge(c.env.DB, c.env, setupToken, 'reset');
     if (!result) return c.json({ error: 'Fuzz Secure sozlash muddati tugagan' }, 410);
+    const isSecureReset = result.challenge.purpose === 'reset';
 
     let user = await c.env.DB.prepare(`
       SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
@@ -652,7 +660,8 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
       `).bind(user.id).first();
       if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
     }
-    if (user.secure_secret) return c.json({ error: 'Fuzz Secure allaqachon sozlangan' }, 409);
+    if (!isSecureReset && user.secure_secret) return c.json({ error: 'Fuzz Secure allaqachon sozlangan' }, 409);
+    if (isSecureReset && !user.secure_secret) return c.json({ error: 'Fuzz Secure allaqachon tiklanmoqda' }, 409);
 
     const secret = await decryptFuzzSecureSecret(result.challenge.pending_secret, c.env);
     if (!(await verifyFuzzSecureCode(secret, String(code)))) {
@@ -668,25 +677,33 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
     await ensureAuthStateSchema(c.env.DB);
     const updates = await c.env.DB.batch([
       c.env.DB.prepare(`
-        UPDATE fuzz_secure_challenges SET used_at = ?
-        WHERE id = ? AND purpose = 'enroll' AND used_at IS NULL AND expires_at > ? AND attempts < 5
-      `).bind(claimId, result.challenge.id, now),
+          UPDATE fuzz_secure_challenges SET used_at = ?
+          WHERE id = ? AND purpose = ? AND used_at IS NULL AND expires_at > ? AND attempts < 5
+      `).bind(claimId, result.challenge.id, result.challenge.purpose, now),
       c.env.DB.prepare(`
         UPDATE users SET secure_secret = ?, secure_enabled_at = ?,
           auth_version = COALESCE(auth_version, 0) + 1
-        WHERE id = ? AND secure_secret IS NULL AND role != 'banned'
+          WHERE id = ? AND role != 'banned'
+            AND ${isSecureReset ? 'secure_secret IS NOT NULL' : 'secure_secret IS NULL'}
           AND EXISTS (
             SELECT 1 FROM fuzz_secure_challenges
-            WHERE id = ? AND used_at = ? AND purpose = 'enroll'
+              WHERE id = ? AND used_at = ? AND purpose = ?
           )
-      `).bind(result.challenge.pending_secret, now, result.payload.sub, result.challenge.id, claimId),
+      `).bind(result.challenge.pending_secret, now, result.payload.sub, result.challenge.id, claimId, result.challenge.purpose),
       c.env.DB.prepare(`
           INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
-          SELECT ?, ?, 'fuzz_secure_enabled', NULL, ?
+          SELECT ?, ?, ?, NULL, ?
           WHERE EXISTS (
             SELECT 1 FROM users WHERE id = ? AND secure_secret = ?
           )
-      `).bind(crypto.randomUUID(), user.id, now, user.id, result.challenge.pending_secret),
+      `).bind(
+          crypto.randomUUID(),
+          user.id,
+          isSecureReset ? 'fuzz_secure_reset' : 'fuzz_secure_enabled',
+          now,
+          user.id,
+          result.challenge.pending_secret,
+      ),
     ]);
     if (updates?.[0]?.meta?.changes !== 1
       || updates?.[1]?.meta?.changes !== 1
@@ -697,10 +714,10 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
     const ttlSeconds = getSessionTtlSeconds(result.challenge.mode, result.challenge.guest_hours);
     const token = await createUserSessionToken(c.env.DB, c.env, user.id, ttlSeconds);
     await ensureRecoveryCodesTable(c.env.DB);
-    const recoveryCodeCount = await c.env.DB.prepare(`
+    const recoveryCodeCount = isSecureReset ? null : await c.env.DB.prepare(`
       SELECT COUNT(*) AS count FROM fuzz_recovery_codes WHERE user_id = ? AND used_at IS NULL
     `).bind(user.id).first();
-    const recoveryCodes = Number(recoveryCodeCount?.count || 0) === 0
+    const recoveryCodes = isSecureReset || Number(recoveryCodeCount?.count || 0) === 0
       ? createRecoveryCodes()
       : [];
     if (recoveryCodes.length) {
@@ -875,10 +892,13 @@ app.post('/fuzz/api/auth/secure/recovery-codes', requireAuth, async (c) => {
 
 app.post('/fuzz/api/auth/first-password', async (c) => {
   try {
-    const { username, activationCode, newPassword, mode = 'my_device', guestHours = 1 } = await c.req.json();
-    const normalizedUsername = typeof username === 'string' ? username.trim() : '';
-    if (!normalizedUsername || !activationCode || !newPassword) {
-      return c.json({ error: 'Username, kod va yangi parol kerak' }, 400);
+    const { fuzzLogin, activationCode, newPassword, mode = 'my_device', guestHours = 1 } = await c.req.json();
+    const normalizedFuzzLogin = typeof fuzzLogin === 'string' ? fuzzLogin.trim() : '';
+    if (!normalizedFuzzLogin || !activationCode || !newPassword) {
+      return c.json({ error: 'Fuzz Login, kod va yangi parol kerak' }, 400);
+    }
+    if (!isValidFuzzLogin(normalizedFuzzLogin)) {
+      return c.json({ error: 'Fuzz Login 3–24 belgi bo‘lib, faqat harf, raqam va _ ishlatishi mumkin' }, 400);
     }
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     if (typeof newPassword !== 'string' || !PASSWORD_PATTERN.test(newPassword)) {
@@ -886,12 +906,19 @@ app.post('/fuzz/api/auth/first-password', async (c) => {
     }
 
     await ensureFirstPasswordTable(c.env.DB);
+    await ensureFuzzLoginSchema(c.env.DB);
+    const submittedCodeHash = normalizeActivationCode(activationCode)
+      ? await hashActivationCode(activationCode)
+      : null;
+    if (!submittedCodeHash) return c.json({ error: 'Faollashtirish kodi noto‘g‘ri yoki muddati tugagan' }, 400);
     const row = await c.env.DB.prepare(`
-      SELECT first_password_codes.*
+      SELECT first_password_codes.*, users.username
       FROM first_password_codes
       JOIN users ON users.id = first_password_codes.user_id
-      WHERE users.username = ?
-    `).bind(normalizedUsername).first();
+      WHERE first_password_codes.code_hash = ?
+        AND first_password_codes.used_at IS NULL
+        AND first_password_codes.expires_at > ?
+    `).bind(submittedCodeHash, Date.now()).first();
     if (!row || row.used_at || row.expires_at <= Date.now()) {
       return c.json({ error: 'Faollashtirish kodi noto‘g‘ri yoki muddati tugagan' }, 400);
     }
@@ -899,18 +926,10 @@ app.post('/fuzz/api/auth/first-password', async (c) => {
       return c.json({ error: 'Urinishlar tugadi. Admin yangi kod berishi kerak.' }, 429);
     }
 
-    let submittedCodeHash = null;
-    if (normalizeActivationCode(activationCode)) {
-      submittedCodeHash = await hashActivationCode(activationCode);
-    }
-    if (!submittedCodeHash || submittedCodeHash !== row.code_hash) {
-      await c.env.DB.prepare(`
-        UPDATE first_password_codes
-        SET attempts = attempts + 1
-        WHERE user_id = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?
-      `).bind(row.user_id, Date.now(), ACTIVATION_CODE_MAX_ATTEMPTS).run();
-      return c.json({ error: 'Faollashtirish kodi noto‘g‘ri yoki muddati tugagan' }, 400);
-    }
+    const duplicateFuzzLogin = await c.env.DB.prepare(
+      'SELECT id FROM users WHERE lower(fuzz_login) = lower(?)',
+    ).bind(normalizedFuzzLogin).first();
+    if (duplicateFuzzLogin) return c.json({ error: 'Bu Fuzz Login band' }, 409);
 
     const claimId = crypto.randomUUID();
     const passwordHash = await hashPassword(newPassword);
@@ -921,11 +940,11 @@ app.post('/fuzz/api/auth/first-password', async (c) => {
           AND expires_at > ? AND attempts < ?
       `).bind(claimId, row.user_id, submittedCodeHash, Date.now(), ACTIVATION_CODE_MAX_ATTEMPTS),
       c.env.DB.prepare(`
-        UPDATE users SET password = ?
+        UPDATE users SET password = ?, fuzz_login = ?
         WHERE id = ? AND EXISTS (
           SELECT 1 FROM first_password_codes WHERE user_id = ? AND used_at = ?
         )
-      `).bind(passwordHash, row.user_id, row.user_id, claimId),
+      `).bind(passwordHash, normalizedFuzzLogin, row.user_id, row.user_id, claimId),
       c.env.DB.prepare('DELETE FROM first_password_codes WHERE user_id = ? AND used_at = ?')
         .bind(row.user_id, claimId),
     ]);
@@ -1086,7 +1105,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
       await ensureFuzzSecureSchema(c.env.DB);
       const target = parts[1];
       if (!target) {
-        response = "Xato: foydalanuvchi nomini kiriting.";
+        response = "Xato: Fuzz Login kiriting.";
       } else if (target === 'all') {
         if (!isAdminRole(c.get('user').role)) {
           return c.json({ error: 'Barcha foydalanuvchilarni faqat admin o‘chira oladi' }, 403);
@@ -1107,7 +1126,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
         ]);
         response = "Barcha oddiy foydalanuvchilar va ularning ma'lumotlari o'chirildi.";
       } else {
-        let user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(target).first();
+        let user = await c.env.DB.prepare('SELECT * FROM users WHERE fuzz_login = ? COLLATE NOCASE').bind(target).first();
         if (user) {
           user = await restoreExpiredUserBan(c.env.DB, user);
           const permissionError = await getTargetUserManageError(c.env.DB, c.get('user'), user);
@@ -1137,10 +1156,11 @@ app.post('/fuzz/api/admin/console', async (c) => {
       const typeOrId = parts[2];
       const amount = parts[3];
       if (amount && !isNaN(amount)) {
-        await c.env.DB.prepare('UPDATE users SET balance = balance + ? WHERE username = ?').bind(parseFloat(amount), targetUser).run();
+        const updated = await c.env.DB.prepare('UPDATE users SET balance = balance + ? WHERE fuzz_login = ? COLLATE NOCASE').bind(parseFloat(amount), targetUser).run();
+        if (updated?.meta?.changes !== 1) return c.json({ error: 'Fuzz Login topilmadi' }, 404);
         response = `${targetUser} ga $${amount} qo'shildi.`;
       } else {
-        const user = await c.env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(targetUser).first();
+        const user = await c.env.DB.prepare('SELECT * FROM users WHERE fuzz_login = ? COLLATE NOCASE').bind(targetUser).first();
         if (!user) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
         const gameId = await resolveGameId(c.env.DB, typeOrId);
         const game = await c.env.DB.prepare('SELECT id FROM games WHERE id = ?').bind(gameId).first();
@@ -1153,7 +1173,8 @@ app.post('/fuzz/api/admin/console', async (c) => {
       const typeOrId = parts[2];
       const amount = parts[3];
       if (amount && !isNaN(amount)) {
-        await c.env.DB.prepare('UPDATE users SET balance = balance - ? WHERE username = ?').bind(parseFloat(amount), targetUser).run();
+        const updated = await c.env.DB.prepare('UPDATE users SET balance = balance - ? WHERE fuzz_login = ? COLLATE NOCASE').bind(parseFloat(amount), targetUser).run();
+        if (updated?.meta?.changes !== 1) return c.json({ error: 'Fuzz Login topilmadi' }, 404);
         response = `${targetUser} dan $${amount} ayirildi.`;
       } else {
         response = `${targetUser} dan o'yin olib tashlandi.`;
@@ -1215,9 +1236,20 @@ app.post('/fuzz/api/admin/console', async (c) => {
       const newBalance = parseFloat(parts[2]) || 0;
       if (!newName || !isNameValid(newName)) return c.json({ error: 'Nom noto\'g\'ri!' }, 400);
       const id = crypto.randomUUID();
-      const fuzzId = await generateUniqueFuzzId(c.env.DB);
-      await c.env.DB.prepare('INSERT INTO users (id, fuzz_id, username, email, password, role, balance) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, fuzzId, newName, `${newName}@temp.com`, await randomPasswordHash(), 'user', newBalance).run();
-      response = `${newName} yaratildi.`;
+      await ensureFuzzLoginSchema(c.env.DB);
+      await ensureFirstPasswordTable(c.env.DB);
+      const activationCode = generateActivationCode();
+      const now = Date.now();
+      const codeHash = await hashActivationCode(activationCode);
+      await c.env.DB.batch([
+        c.env.DB.prepare('INSERT INTO users (id, username, email, password, role, balance) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(id, newName, `account-${id}@pending.fuzz.invalid`, await randomPasswordHash(), 'user', newBalance),
+        c.env.DB.prepare(`
+          INSERT INTO first_password_codes (user_id, code_hash, attempts, expires_at, used_at, created_at)
+          VALUES (?, ?, 0, ?, NULL, ?)
+        `).bind(id, codeHash, now + ACTIVATION_CODE_TTL_MS, now),
+      ]);
+      response = `${newName} yaratildi. Bir martalik faollashtirish kodi: ${activationCode}`;
     } else if (action === 'newupd') {
       const username = parts[1];
       const newRole = parts[2];
@@ -1227,7 +1259,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
       await ensureFuzzSecureSchema(c.env.DB);
       let target = await c.env.DB.prepare(`
         SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
-        FROM users WHERE username = ?
+        FROM users WHERE fuzz_login = ? COLLATE NOCASE
       `).bind(username).first();
       if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
       target = await restoreExpiredUserBan(c.env.DB, target);
@@ -1252,7 +1284,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
       await ensureFuzzSecureSchema(c.env.DB);
       let target = await c.env.DB.prepare(`
         SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
-        FROM users WHERE username = ?
+        FROM users WHERE fuzz_login = ? COLLATE NOCASE
       `).bind(username).first();
       if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
       target = await restoreExpiredUserBan(c.env.DB, target);
@@ -1268,7 +1300,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
       await ensureFuzzSecureSchema(c.env.DB);
       let target = await c.env.DB.prepare(`
         SELECT id, role, role_id, ban_previous_role, ban_previous_role_id
-        FROM users WHERE username = ?
+        FROM users WHERE fuzz_login = ? COLLATE NOCASE
       `).bind(username).first();
       if (!target) return c.json({ error: 'Foydalanuvchi topilmadi' }, 404);
       target = await restoreExpiredUserBan(c.env.DB, target);
@@ -1279,7 +1311,7 @@ app.post('/fuzz/api/admin/console', async (c) => {
       }
       response = `${username} blokdan chiqarildi.`;
     } else if (action === 'help') {
-      response = 'kill, give, take, discount, newName, newUpd, ban, unBan, edittgid <eski_id> <yangi_id>, edittgid verify <eski_id> <3_xonali_kod>, open, darkmode, clear, cls, exit';
+      response = 'User targets use Fuzz Login: kill, give, take, newUpd, ban, unBan. newName creates a first-password activation code. Other commands: discount, edittgid, open, darkmode, clear, cls, exit.';
     }
 
     return c.json({ message: response });

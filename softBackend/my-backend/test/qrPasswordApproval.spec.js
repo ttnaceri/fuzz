@@ -9,6 +9,7 @@ function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure
   const user = {
     id: 'user-1',
     username: 'qr-user',
+    fuzz_login: 'qr-login',
     password: null,
     role: 'user',
     secure_secret: secureSecret,
@@ -47,8 +48,8 @@ function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure
           if (sql.includes('SELECT token, expires_at, auth_attempts')) {
             return challenge.status === 'pending' && challenge.expires_at > this.args[1] ? challenge : null;
           }
-          if (sql.includes('SELECT * FROM users WHERE username')) {
-            return this.args[0] === user.username ? user : null;
+          if (sql.includes('SELECT * FROM users WHERE fuzz_login')) {
+            return this.args[0].toLowerCase() === user.fuzz_login ? user : null;
           }
           if (sql.includes('SELECT * FROM users WHERE id')) {
             return this.args[0] === user.id ? user : null;
@@ -57,6 +58,15 @@ function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure
             return { secure_secret: user.secure_secret };
           }
           return null;
+        },
+        async all() {
+          if (sql.includes('PRAGMA table_info(users)')) {
+            return { results: [
+              { name: 'id' }, { name: 'username' }, { name: 'fuzz_login' },
+              { name: 'secure_secret' }, { name: 'secure_enabled_at' },
+            ] };
+          }
+          return { results: [] };
         },
       };
       return statement;
@@ -82,7 +92,7 @@ describe('password approval for QR login', () => {
 
     const login = await post(db, '/auth/qr/password-approve', {
       token: QR_TOKEN,
-      username: user.username,
+      fuzzLogin: user.fuzz_login,
       password: 'correct-password',
     });
     const loginData = await login.json();
@@ -112,7 +122,7 @@ describe('password approval for QR login', () => {
     invalid.user.password = await hashPassword('correct-password');
     const badPassword = await post(invalid.db, '/auth/qr/password-approve', {
       token: QR_TOKEN,
-      username: invalid.user.username,
+      fuzzLogin: invalid.user.fuzz_login,
       password: 'wrong-password',
     });
     expect(badPassword.status).toBe(401);
@@ -122,7 +132,7 @@ describe('password approval for QR login', () => {
     expired.user.password = await hashPassword('correct-password');
     const expiredQr = await post(expired.db, '/auth/qr/password-approve', {
       token: QR_TOKEN,
-      username: expired.user.username,
+      fuzzLogin: expired.user.fuzz_login,
       password: 'correct-password',
     });
     expect(expiredQr.status).toBe(410);
@@ -131,7 +141,7 @@ describe('password approval for QR login', () => {
     unconfigured.user.password = await hashPassword('correct-password');
     const noSecure = await post(unconfigured.db, '/auth/qr/password-approve', {
       token: QR_TOKEN,
-      username: unconfigured.user.username,
+      fuzzLogin: unconfigured.user.fuzz_login,
       password: 'correct-password',
     });
     expect(noSecure.status).toBe(403);

@@ -38,6 +38,7 @@ const ROUTE_PERMISSIONS = {
   '/admin/roles': 'manage_roles',
   '/admin/permissions': 'manage_permissions',
   '/admin/reports': 'view_dashboard',
+  '/admin/account-help': 'view_dashboard',
 };
 
 function getRoutePermission(pathname) {
@@ -88,6 +89,7 @@ export default function AdminLayout() {
     { to: '/admin/user-logs', permission: 'manage_logs', labelKey: 'admin.userLogs', icon: 'fa-history' },
     { to: '/admin/roles', permission: 'manage_roles', labelKey: 'admin.roles', icon: 'fa-user-shield' },
     { to: '/admin/permissions', permission: 'manage_permissions', labelKey: 'admin.permissions', icon: 'fa-lock' },
+    { to: '/admin/account-help', permission: 'view_dashboard', labelKey: 'admin.accountHelpReports', icon: 'fa-life-ring', superAdminOnly: true },
   ];
   const canAccessCurrentRoute = hasPermission(getRoutePermission(location.pathname));
 
@@ -118,7 +120,7 @@ export default function AdminLayout() {
             </Link>
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-            {ADMIN_LINKS.filter((link) => hasPermission(link.permission)).map((link) => (
+            {ADMIN_LINKS.filter((link) => hasPermission(link.permission) && (!link.superAdminOnly || user?.role === 'super_admin')).map((link) => (
               <NavLink
                 key={link.to}
                 to={link.to}

@@ -7,6 +7,7 @@ function createRecoveryDb() {
     user: {
       id: 'user-1',
       username: 'fuzz-user',
+      fuzz_login: 'fuzz-login',
       telegram_id: '123456789',
       password: 'old-password-hash',
       auth_version: 2,
@@ -33,7 +34,7 @@ function createRecoveryDb() {
           return { results: [] };
         },
         async first() {
-          if (sql.replace(/\s+/g, ' ').includes('WHERE username = ? COLLATE NOCASE OR fuzz_id = ?')) return state.user;
+          if (sql.includes('WHERE fuzz_login = ? COLLATE NOCASE')) return state.user;
           if (sql.includes('SELECT id, telegram_id FROM users WHERE telegram_id = ?')) return state.user;
           if (sql.includes('SELECT id FROM password_recovery_requests')) return null;
           if (sql.includes('SELECT id FROM username_recovery_requests')) return null;
@@ -141,7 +142,7 @@ describe('Telegram account recovery', () => {
     vi.stubGlobal('fetch', message);
     const env = { DB: db, BOT_TOKEN: 'test-token', JWT_SECRET: 'test-secret' };
 
-    const started = await post(resetAuth, '/auth/reset/start', { identifier: 'fuzz-user' }, env);
+    const started = await post(resetAuth, '/auth/reset/start', { identifier: 'fuzz-login' }, env);
     expect(started.status).toBe(200);
     const telegramBody = JSON.parse(message.mock.calls[0][1].body);
     const code = telegramBody.text.match(/: (\d{5})\./)?.[1];
@@ -149,7 +150,7 @@ describe('Telegram account recovery', () => {
     expect(state.challenge.code_hash).not.toBe(code);
 
     const wrong = await post(resetAuth, '/auth/reset/code/complete', {
-      identifier: 'fuzz-user',
+      identifier: 'fuzz-login',
       code: '00000',
       newPassword: 'new-password9',
     }, env);
@@ -157,7 +158,7 @@ describe('Telegram account recovery', () => {
     expect(state.user.password).toBe('old-password-hash');
 
     const completed = await post(resetAuth, '/auth/reset/code/complete', {
-      identifier: 'fuzz-user',
+      identifier: 'fuzz-login',
       code,
       newPassword: 'new-password9',
     }, env);

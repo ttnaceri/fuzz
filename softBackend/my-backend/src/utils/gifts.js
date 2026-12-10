@@ -12,14 +12,12 @@ export class GiftTransferError extends Error {
 
 async function findRecipient(db, senderId, recipientInput) {
   const identifier = String(recipientInput || '').trim();
-  if (!identifier) throw new GiftTransferError('Username yoki Fuzz ID kiriting');
+  if (!identifier) throw new GiftTransferError('Fuzz Login kiriting');
 
-  const isFuzzId = /^\d{9}$/.test(identifier);
-  const column = isFuzzId ? 'fuzz_id' : 'username';
   const recipient = await db.prepare(`
-    SELECT id, username, fuzz_id, role
+    SELECT id, username, fuzz_login, role
     FROM users
-    WHERE ${column} = ? COLLATE NOCASE
+    WHERE fuzz_login = ? COLLATE NOCASE
   `).bind(identifier).first();
 
   if (!recipient) throw new GiftTransferError('Qabul qiluvchi topilmadi', 404);

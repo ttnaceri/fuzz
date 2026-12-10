@@ -6,6 +6,7 @@ const test = require('node:test');
 const {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
+  shouldBlockReloadOrFullscreenShortcut,
 } = require('./game-shortcuts.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
@@ -63,6 +64,21 @@ test('blocks DevTools shortcuts in the desktop app', () => {
 
   assert.equal(shouldBlockDeveloperToolsShortcut({ type: 'keyUp', key: 'F12' }), false);
   assert.equal(shouldBlockDeveloperToolsShortcut({ type: 'keyDown', key: 'i', control: true }), false);
+});
+
+test('blocks page reload and F11 fullscreen shortcuts in desktop windows', () => {
+  for (const input of [
+    { type: 'keyDown', key: 'r', control: true },
+    { type: 'keyDown', key: 'R', control: true, shift: true },
+    { type: 'keyDown', key: 'r', meta: true },
+    { type: 'keyDown', key: 'F11' },
+  ]) {
+    assert.equal(shouldBlockReloadOrFullscreenShortcut(input), true);
+  }
+
+  assert.equal(shouldBlockReloadOrFullscreenShortcut({ type: 'keyUp', key: 'F11' }), false);
+  assert.equal(shouldBlockReloadOrFullscreenShortcut({ type: 'keyDown', key: 'r' }), false);
+  assert.equal(shouldBlockReloadOrFullscreenShortcut({ type: 'keyDown', key: 'r', control: true, alt: true }), false);
 });
 
 test('loads autoUpdater from CommonJS and ESM namespace export shapes', () => {

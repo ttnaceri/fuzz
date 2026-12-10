@@ -1,18 +1,25 @@
 // src/components/layouts/MainLayout.jsx
 import { useState, useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import useAuth from '../hooks/useAuth.js';
 import Header from '../common/Header.jsx';
 import Footer from '../common/Footer.jsx';
 import BottomNav from '../common/BottomNav.jsx';
 import UserConsole from '../common/UserConsole.jsx';
 
 export default function MainLayout() {
+  const { user, loading } = useAuth();
+  const location = useLocation();
   useEffect(() => {
     if (!window.fuzzDesktop) return;
     window.fuzzDesktop.setWindowMode('main').catch((error) => {
       console.error('[desktop] Could not change window mode:', error);
     });
   }, []);
+
+  if (!loading && user && !user.fuzz_login) {
+    return <Navigate to="/choose-fuzz-login" replace state={{ from: location.pathname + location.search }} />;
+  }
 
   return (
     <div className="layout">

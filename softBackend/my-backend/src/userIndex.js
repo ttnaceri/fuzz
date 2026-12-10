@@ -5,6 +5,7 @@ import { formatPurchaseHistory } from './utils/consoleCommands.js';
 import { PromoCodeError, redeemPromoCode, validatePromoCode } from './utils/promoCodes.js';
 import { GiftTransferError, transferGame, transferGiftCard } from './utils/gifts.js';
 import { ensureFirstPasswordTable } from './utils/firstPasswordSetup.js';
+import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
 import {
@@ -38,6 +39,35 @@ userApp.use('/wishlist/*', requireAuth);
 userApp.use('/games/track-time', requireAuth);
 userApp.use('/gifts/*', requireAuth, requireSecurityCooldown);
 userApp.use('/payment-request', requireAuth, requireSecurityCooldown);
+userApp.use('/auth/fuzz-login', requireAuth);
+
+userApp.post('/auth/fuzz-login', async (c) => {
+  try {
+    await ensureFuzzLoginSchema(c.env.DB);
+    const body = await c.req.json();
+    const fuzzLogin = typeof body.fuzzLogin === 'string' ? body.fuzzLogin.trim() : '';
+    if (!isValidFuzzLogin(fuzzLogin)) {
+      return c.json({ error: 'Fuzz Login 3–24 belgi bo‘lib, faqat harf, raqam va _ ishlatishi mumkin' }, 400);
+    }
+
+    const user = c.get('user');
+    if (user.fuzz_login) return c.json({ error: 'Fuzz Login bir marta tanlangach o‘zgartirilmaydi' }, 409);
+    const result = await c.env.DB.prepare(`
+      UPDATE users SET fuzz_login = ?
+      WHERE id = ? AND fuzz_login IS NULL
+    `).bind(fuzzLogin, user.id).run();
+    if (result?.meta?.changes !== 1) {
+      return c.json({ error: 'Fuzz Login saqlanmadi yoki allaqachon tanlangan' }, 409);
+    }
+    return c.json({ fuzz_login: fuzzLogin });
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(String(error?.message || error))) {
+      return c.json({ error: 'Bu Fuzz Login band. Boshqa login tanlang.' }, 409);
+    }
+    console.error('[fuzz-login] Could not assign login:', error?.message || error);
+    return c.json({ error: 'Fuzz Login saqlanmadi' }, 500);
+  }
+});
 
 const stripUrl = ({ game_url, ...rest }) => rest;
 
@@ -170,7 +200,7 @@ userApp.post('/gifts/card', async (c) => {
   }
 });
 
-// FAQAT USERNAME'NI YANGILASH
+// Display usernames are repeatable; account identity is the unique Fuzz Login.
 userApp.put('/users/:userId/username', async (c) => {
   try {
     const { username } = await c.req.json();
@@ -178,14 +208,6 @@ userApp.put('/users/:userId/username', async (c) => {
 
     if (!username || username.trim().length < 3) {
       return c.json({ error: 'Username kamida 3 belgidan iborat bo\'lishi kerak!' }, 400);
-    }
-
-    const existing = await c.env.DB.prepare(
-      'SELECT id FROM users WHERE username = ? AND id != ?'
-    ).bind(username.trim(), userId).first();
-
-    if (existing) {
-      return c.json({ error: 'Bu username band!' }, 409);
     }
 
     await c.env.DB.prepare('UPDATE users SET username = ? WHERE id = ?')
@@ -736,7 +758,7 @@ userApp.post('/console/command', async (c) => {
       return c.json({
         message: [
           `Username: ${me.username}`,
-          `Fuzz ID: ${me.fuzz_id || 'Not set'}`,
+          `Fuzz Login: ${me.fuzz_login || 'Not set'}`,
           `Role: ${me.custom_role_name || me.role}`,
           `Telegram ID: ${me.telegram_id || 'Not linked'}`,
           `Email: ${me.email || 'Not set'}`,
@@ -764,14 +786,14 @@ userApp.post('/console/command', async (c) => {
           const result = await transferGiftCard(c.env.DB, me.id, cardGift[1], cardGift[2]);
           return c.json({ message: `$${result.amount} ${result.recipientUsername} ga yuborildi.` });
         }
-        return c.json({ error: 'Ishlatish: gift game <username yoki Fuzz ID> "<o‘yin nomi>" | gift card <username yoki Fuzz ID> <miqdor>' }, 400);
+        return c.json({ error: 'Ishlatish: gift game <Fuzz Login> "<o‘yin nomi>" | gift card <Fuzz Login> <miqdor>' }, 400);
       } catch (error) {
         return giftErrorResponse(c, error);
       }
     }
 
     if (normalized === 'gift' || normalized.startsWith('gift ')) {
-      return c.json({ error: 'Ishlatish: gift game <username yoki Fuzz ID> "<o‘yin nomi>" | gift card <username yoki Fuzz ID> <miqdor>' }, 400);
+      return c.json({ error: 'Ishlatish: gift game <Fuzz Login> "<o‘yin nomi>" | gift card <Fuzz Login> <miqdor>' }, 400);
     }
 
     if (normalized === 'purchases') {

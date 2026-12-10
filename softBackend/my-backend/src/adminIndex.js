@@ -24,7 +24,8 @@ import {
   generateActivationCode,
   hashActivationCode,
 } from './utils/firstPasswordSetup.js';
-import { canUpdateFuzzId, generateUniqueFuzzId } from './utils/fuzzId.js';
+import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
+import { ensureResetTable } from './resetAuth.js';
 import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
 import {
@@ -41,6 +42,25 @@ const normalizePermissions = (permissions) => (
   Array.isArray(permissions) ? [...new Set(permissions)] : []
 );
 const permissionsAreValid = (permissions) => permissions.every((permission) => ROLE_PERMISSION_KEYS.includes(permission));
+
+adminApp.get('/admin/support/account-reports', async (c) => {
+  try {
+    if (c.get('user')?.role !== 'super_admin') {
+      return c.json({ error: 'Faqat SuperAdmin bu so‘rovlarni ko‘ra oladi' }, 403);
+    }
+    await ensureResetTable(c.env.DB);
+    const reports = await c.env.DB.prepare(`
+      SELECT id, identifier, telegram_contact, status, created_at
+      FROM account_help_reports
+      ORDER BY created_at DESC
+      LIMIT 100
+    `).all();
+    return c.json({ reports: reports.results || [] });
+  } catch (error) {
+    console.error('[admin/support] Account recovery reports could not be loaded:', error?.message || error);
+    return c.json({ error: 'Yordam so‘rovlarini yuklab bo‘lmadi' }, 500);
+  }
+});
 
 adminApp.get('/admin/security-events', async (c) => {
   try {
@@ -235,11 +255,11 @@ adminApp.post('/admin/users', async (c) => {
     }
 
     await ensureFirstPasswordTable(c.env.DB);
-    const fuzzId = await generateUniqueFuzzId(c.env.DB);
+    await ensureFuzzLoginSchema(c.env.DB);
     const existing = await c.env.DB.prepare(
-      'SELECT id FROM users WHERE username = ? OR email = ?'
-    ).bind(normalizedUsername, normalizedEmail).first();
-    if (existing) return c.json({ error: 'Bu username yoki email band!' }, 409);
+      'SELECT id FROM users WHERE email = ?'
+    ).bind(normalizedEmail).first();
+    if (existing) return c.json({ error: 'Bu email band!' }, 409);
 
     const id = crypto.randomUUID();
     const code = generateActivationCode();
@@ -250,16 +270,16 @@ adminApp.post('/admin/users', async (c) => {
 
     await c.env.DB.batch([
       c.env.DB.prepare(`
-        INSERT INTO users (id, fuzz_id, username, email, password, role, balance, telegram_id)
-        VALUES (?, ?, ?, ?, ?, 'user', ?, ?)
-      `).bind(id, fuzzId, normalizedUsername, normalizedEmail, passwordHash, normalizedBalance, normalizedTelegramId),
+        INSERT INTO users (id, username, email, password, role, balance, telegram_id)
+        VALUES (?, ?, ?, ?, 'user', ?, ?)
+      `).bind(id, normalizedUsername, normalizedEmail, passwordHash, normalizedBalance, normalizedTelegramId),
       c.env.DB.prepare(`
         INSERT INTO first_password_codes (user_id, code_hash, attempts, expires_at, used_at, created_at)
         VALUES (?, ?, 0, ?, NULL, ?)
       `).bind(id, codeHash, expiresAt, now),
     ]);
 
-    return c.json({ user: { id, fuzz_id: fuzzId, username: normalizedUsername }, activationCode: code, expiresAt }, 201);
+    return c.json({ user: { id, username: normalizedUsername, fuzz_login: null }, activationCode: code, expiresAt }, 201);
   } catch (err) {
     if (/UNIQUE constraint failed/i.test(String(err?.message || err))) {
       return c.json({ error: 'Bu username yoki email band!' }, 409);
@@ -309,7 +329,7 @@ adminApp.get('/admin/users', async (c) => {
     await ensureFuzzSecureSchema(c.env.DB);
     await restoreExpiredUserBans(c.env.DB);
     const users = await c.env.DB.prepare(`
-      SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
+      SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at,
         users.ban_reason, users.ban_expires_at, users.secure_enabled_at,
         CASE WHEN first_password_codes.user_id IS NOT NULL AND first_password_codes.used_at IS NULL
@@ -327,10 +347,10 @@ adminApp.get('/admin/users/search', async (c) => {
     const query = c.req.query('q');
     if (!query) return c.json({ users: [] });
     const users = await c.env.DB.prepare(
-      `SELECT users.id, users.fuzz_id, users.username, users.email, users.role, users.role_id,
+      `SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at
        FROM users LEFT JOIN roles ON roles.id = users.role_id
-       WHERE users.username LIKE ? OR users.email LIKE ? OR users.telegram_id LIKE ? OR users.fuzz_id LIKE ?`
+       WHERE users.username LIKE ? OR users.fuzz_login LIKE ? OR users.email LIKE ? OR users.telegram_id LIKE ?`
     ).bind(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`).all();
     return c.json({ users: (users.results || []).map(u => ({ ...u, balance: round2(u.balance || 0) })) });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
@@ -339,13 +359,14 @@ adminApp.get('/admin/users/search', async (c) => {
 adminApp.put('/admin/users/:id', async (c) => {
   try {
     await ensureFuzzSecureSchema(c.env.DB);
-    const { username, email, balance, role = 'user', role_id = null, telegram_id, fuzz_id } = await c.req.json();
+    const body = await c.req.json();
+    const { username, email, balance, role = 'user', role_id = null, telegram_id } = body;
     const actor = c.get('user');
     if (role_id !== null && role_id !== '' && typeof role_id !== 'string') {
       return c.json({ error: 'Role ID noto‘g‘ri' }, 400);
     }
     let targetUser = await c.env.DB.prepare(`
-      SELECT id, role, role_id, fuzz_id, ban_previous_role, ban_previous_role_id, ban_expires_at
+      SELECT id, role, role_id, fuzz_login, ban_previous_role, ban_previous_role_id, ban_expires_at
       FROM users WHERE id = ?
     `)
       .bind(c.req.param('id')).first();
@@ -357,14 +378,20 @@ adminApp.put('/admin/users/:id', async (c) => {
     const targetRoleId = targetUser.role === 'banned'
       ? targetUser.ban_previous_role_id
       : targetUser.role_id;
-    if (!canUpdateFuzzId(actor.role, targetUser.fuzz_id, fuzz_id)) {
-      return c.json({ error: 'Fuzz ID ni faqat super admin o‘zgartira oladi' }, 403);
+    let updatedFuzzLogin = targetUser.fuzz_login;
+    if (Object.hasOwn(body, 'fuzz_login')) {
+      if (actor.role !== 'super_admin') {
+        return c.json({ error: 'Fuzz Loginni faqat SuperAdmin o‘zgartira oladi' }, 403);
+      }
+      updatedFuzzLogin = String(body.fuzz_login || '').trim();
+      if (!isValidFuzzLogin(updatedFuzzLogin)) {
+        return c.json({ error: 'Fuzz Login 3–24 belgi bo‘lib, faqat harf, raqam va _ ishlatishi mumkin' }, 400);
+      }
+      const duplicateFuzzLogin = await c.env.DB.prepare(
+        'SELECT id FROM users WHERE lower(fuzz_login) = lower(?) AND id != ?',
+      ).bind(updatedFuzzLogin, c.req.param('id')).first();
+      if (duplicateFuzzLogin) return c.json({ error: 'Bu Fuzz Login band' }, 409);
     }
-    const updatedFuzzId = fuzz_id === undefined ? targetUser.fuzz_id : String(fuzz_id);
-    if (!/^\d{9}$/.test(updatedFuzzId || '')) return c.json({ error: 'Fuzz ID 9 xonali raqam bo‘lishi kerak' }, 400);
-    const duplicateFuzzId = await c.env.DB.prepare('SELECT id FROM users WHERE fuzz_id = ? AND id != ?')
-      .bind(updatedFuzzId, c.req.param('id')).first();
-    if (duplicateFuzzId) return c.json({ error: 'Bu Fuzz ID boshqa foydalanuvchida mavjud' }, 409);
     if (!isAdminRole(actor.role)) {
       if (targetRole !== 'user') return c.json({ error: 'Bu foydalanuvchi role ini faqat admin tahrirlay oladi' }, 403);
       if (targetRoleId) {
@@ -405,8 +432,8 @@ adminApp.put('/admin/users/:id', async (c) => {
       const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(email, c.req.param('id')).first();
       if (existing) return c.json({ error: 'Bu email band!' }, 409);
     }
-    await c.env.DB.prepare('UPDATE users SET username = ?, email = ?, balance = ?, role = ?, role_id = ?, telegram_id = ?, fuzz_id = ? WHERE id = ?')
-      .bind(username, email || null, round2(balance || 0), role, role_id || null, telegram_id || null, updatedFuzzId, c.req.param('id')).run();
+    await c.env.DB.prepare('UPDATE users SET username = ?, email = ?, balance = ?, role = ?, role_id = ?, telegram_id = ?, fuzz_login = ? WHERE id = ?')
+      .bind(username, email || null, round2(balance || 0), role, role_id || null, telegram_id || null, updatedFuzzLogin, c.req.param('id')).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
 });

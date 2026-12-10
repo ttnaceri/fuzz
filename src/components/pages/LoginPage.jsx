@@ -85,6 +85,7 @@ export default function LoginPage() {
   const [isSettingInitialPassword, setIsSettingInitialPassword] = useState(false);
   const [initialPasswordForm, setInitialPasswordForm] = useState({
     activationCode: '',
+    fuzzLogin: '',
     newPassword: '',
     confirmPassword: '',
   });
@@ -98,7 +99,8 @@ export default function LoginPage() {
   const [telegramCodeSending, setTelegramCodeSending] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState([]);
   const isDesktopApp = Boolean(window.fuzzDesktop);
-  const [isMobile, setIsMobile] = useState(!isDesktopApp && typeof window !== 'undefined' && window.innerWidth <= 680);
+  const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth <= 680);
+  const [isCompact, setIsCompact] = useState(typeof window !== 'undefined' && window.innerHeight <= 600);
   const isPhone = isMobileDevice();
 
   const [qrToken, setQrToken] = useState('');
@@ -111,10 +113,13 @@ export default function LoginPage() {
   const navigatedRef = useRef(false);
 
   useEffect(() => {
-    const checkMobile = () => setIsMobile(!window.fuzzDesktop && window.innerWidth <= 680);
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
+    const updateViewport = () => {
+      setIsMobile(window.innerWidth <= 680);
+      setIsCompact(window.innerHeight <= 600);
+    };
+    updateViewport();
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
   }, []);
 
   const createQrChallenge = useCallback(async () => {
@@ -328,8 +333,8 @@ export default function LoginPage() {
           return;
         }
         const result = await api.post('/api/auth/first-password', {
-          username: form.username,
           activationCode: initialPasswordForm.activationCode,
+          fuzzLogin: initialPasswordForm.fuzzLogin,
           newPassword: initialPasswordForm.newPassword,
           mode: rememberMe ? 'my_device' : 'fuzz_client',
         });
@@ -338,7 +343,7 @@ export default function LoginPage() {
       }
 
       if (!form.password) {
-        const result = await api.post('/api/auth/login', { username: form.username });
+        const result = await api.post('/api/auth/login', { fuzzLogin: form.username });
         if (result?.setupRequired) {
           setIsSettingInitialPassword(true);
           setApiError(null);
@@ -348,7 +353,7 @@ export default function LoginPage() {
         return;
       }
 
-      const result = await login({ ...form, mode: rememberMe ? 'my_device' : 'fuzz_client' });
+      const result = await login({ fuzzLogin: form.username, password: form.password, mode: rememberMe ? 'my_device' : 'fuzz_client' });
       if (result?.secureRequired) {
         await beginSecureChallenge(result);
       } else if (result?.token && result?.user) {
@@ -377,18 +382,18 @@ export default function LoginPage() {
       : apiError?.message;
 
   const styles = {
-    wrapper: { width: '100%', minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', padding: '0.75rem' },
-    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: '12px', width: '100%', maxWidth: isDesktopApp ? '705px' : '760px', minHeight: isDesktopApp ? '470px' : undefined, display: 'flex', flexDirection: 'column', boxShadow: '0 10px 28px rgba(0,0,0,0.22)', position: 'relative', overflow: 'hidden' },
-    header: { minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 1rem', borderBottom: '1px solid #48201a', backgroundColor: '#160d0b', WebkitAppRegion: isDesktopApp ? 'drag' : undefined },
-    body: { flex: 1, display: 'flex', flexDirection: isMobile ? 'column' : 'row', padding: isDesktopApp ? '1.25rem 1.5rem' : isMobile ? '1.25rem' : '1.5rem 1.75rem', gap: isMobile ? '1.5rem' : '1.5rem' },
+    wrapper: { width: '100%', minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', padding: isDesktopApp ? 0 : isMobile ? '0.5rem' : '0.75rem' },
+    box: { backgroundColor: '#1d110e', border: '1px solid #593026', borderRadius: '12px', width: '100%', maxWidth: '705px', minHeight: isDesktopApp ? '100vh' : undefined, height: isDesktopApp ? '100vh' : 'auto', maxHeight: isDesktopApp ? '100vh' : undefined, display: 'flex', flexDirection: 'column', boxShadow: isDesktopApp ? 'none' : '0 10px 28px rgba(0,0,0,0.22)', position: 'relative', overflow: 'auto' },
+    header: { minHeight: isCompact ? '44px' : '48px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 1rem', borderBottom: '1px solid #48201a', backgroundColor: '#160d0b', WebkitAppRegion: isDesktopApp ? 'drag' : undefined },
+    body: { flex: 1, display: 'flex', flexDirection: isMobile ? 'column' : 'row', padding: isCompact ? (isMobile ? '0.65rem' : '0.65rem 1.25rem') : isDesktopApp ? '1rem 1.25rem' : isMobile ? '1rem' : '1.5rem 1.75rem', gap: isMobile ? (isCompact ? '0.75rem' : '1.25rem') : '1.5rem' },
     formSide: { flex: isMobile ? '1 1 auto' : '1 1 0', display: 'flex', flexDirection: 'column', minWidth: 0 },
     qrSide: { flex: isMobile ? '1 1 auto' : isDesktopApp ? '0 0 200px' : '0 0 250px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : isDesktopApp ? '1rem' : '1.5rem', paddingTop: isMobile ? '1.5rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minWidth: 0 },
     title: { color: '#f0b44d', fontSize: '1rem', textTransform: 'uppercase', letterSpacing: '0.1em', margin: '0 0 1rem', fontWeight: '800' },
-    input: { width: '100%', padding: '0.7rem 0.85rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '6px', color: '#f5eeee', outline: 'none', fontSize: '0.95rem', boxSizing: 'border-box' },
+    input: { width: '100%', padding: isCompact ? '0.6rem 0.75rem' : '0.7rem 0.85rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '6px', color: '#f5eeee', outline: 'none', fontSize: '0.95rem', boxSizing: 'border-box' },
     errorBox: { backgroundColor: 'rgba(237, 85, 85, 0.1)', border: '1px solid #ed5555', padding: '0.9rem 1rem', borderRadius: '8px', color: '#ed5555', marginBottom: '1rem', fontSize: '0.95rem' },
-    btnPrimary: { width: '100%', padding: '0.75rem', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '700', fontSize: '1rem', cursor: 'pointer', background: '#8a1200' },
-    footer: { backgroundColor: '#160d0b', padding: '0.8rem 1.5rem', display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', borderTop: '1px solid #48201a', fontSize: '0.85rem', color: '#b9a6a2', textAlign: 'center' },
-    qrBox: { backgroundColor: '#fff', padding: isDesktopApp ? '0.5rem' : '0.65rem', borderRadius: '8px', margin: '0.5rem 0', position: 'relative', width: isDesktopApp ? 180 : 224, height: isDesktopApp ? 180 : 224, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' },
+    btnPrimary: { width: '100%', padding: isCompact ? '0.65rem' : '0.75rem', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '700', fontSize: '1rem', cursor: 'pointer', background: '#8a1200' },
+    footer: { backgroundColor: '#160d0b', padding: isCompact ? '0.55rem 1rem' : '0.8rem 1.5rem', display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', borderTop: '1px solid #48201a', fontSize: '0.85rem', color: '#b9a6a2', textAlign: 'center' },
+    qrBox: { backgroundColor: '#fff', padding: isDesktopApp ? '0.5rem' : '0.65rem', borderRadius: '8px', margin: '0.5rem 0', position: 'relative', width: isCompact || isDesktopApp || isMobile ? 180 : 224, height: isCompact || isDesktopApp || isMobile ? 180 : 224, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' },
   };
 
   return (
@@ -522,6 +527,10 @@ export default function LoginPage() {
               ) : isSettingInitialPassword ? (
                 <>
                   <div style={{ marginBottom: '1.2rem' }}>
+                    <label htmlFor="initial-fuzz-login" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.fuzzLoginLabel')}</label>
+                    <input id="initial-fuzz-login" type="text" style={styles.input} value={initialPasswordForm.fuzzLogin} onChange={(e) => setInitialPasswordForm({ ...initialPasswordForm, fuzzLogin: e.target.value })} autoComplete="username" minLength={3} maxLength={24} pattern="[A-Za-z0-9_]{3,24}" />
+                  </div>
+                  <div style={{ marginBottom: '1.2rem' }}>
                     <label htmlFor="activation-code" style={{ display: 'block', color: '#d2c2bd', marginBottom: '0.45rem', fontSize: '0.95rem' }}>{t('auth.activationCode')}</label>
                     <input id="activation-code" type="text" style={styles.input} value={initialPasswordForm.activationCode} onChange={(e) => setInitialPasswordForm({ ...initialPasswordForm, activationCode: e.target.value })} autoComplete="one-time-code" />
                   </div>
@@ -565,13 +574,11 @@ export default function LoginPage() {
                 </button>
               </>
             ) : isSettingInitialPassword ? (
-              <button type="button" onClick={() => { setIsSettingInitialPassword(false); setInitialPasswordForm({ activationCode: '', newPassword: '', confirmPassword: '' }); setApiError(null); }} style={{ marginTop: '1rem', padding: 0, background: 'none', border: 0, color: '#b9a6a2', textDecoration: 'underline', cursor: 'pointer' }}>
+              <button type="button" onClick={() => { setIsSettingInitialPassword(false); setInitialPasswordForm({ activationCode: '', fuzzLogin: '', newPassword: '', confirmPassword: '' }); setApiError(null); }} style={{ marginTop: '1rem', padding: 0, background: 'none', border: 0, color: '#b9a6a2', textDecoration: 'underline', cursor: 'pointer' }}>
                 {t('auth.backToLogin')}
               </button>
             ) : <div style={{ marginTop: '1rem', fontSize: '0.85rem' }}>
-              <Link to="/reset-password" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.forgotPassword')}</Link>
-              <span style={{ color: '#6b524e', padding: '0 0.5rem' }}>·</span>
-              <Link to="/recover-username" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.forgotUsername')}</Link>
+            <Link to="/login-help" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.loginHelp')}</Link>
             </div>}
             {isPhone && (
               <Link to="/qr-scanner" style={{ marginTop: '1rem', color: '#f0b44d', textDecoration: 'underline', fontSize: '0.95rem' }}>

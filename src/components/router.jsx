@@ -52,6 +52,7 @@ import QrAuthPage from './pages/QrAuthPage.jsx';
 import RegisterTelegramPage from './pages/RegisterTelegramPage.jsx';
 import RegisterConfirmPage from './pages/RegisterConfirmPage.jsx';
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
+import UsernameRecoveryPage from './pages/UsernameRecoveryPage.jsx';
 import ChangePasswordPage from './pages/ChangePasswordPage.jsx';
 
 // --- COMPANY PAGES ---
@@ -121,6 +122,7 @@ export const router = createBrowserRouter([
       { path: '/register/form', element: <Navigate to="/register" replace /> },
       { path: '/register/confirm', element: <RegisterConfirmPage /> },
       { path: '/reset-password', element: <ResetPasswordPage /> },
+      { path: '/recover-username', element: <UsernameRecoveryPage /> },
       { path: '/reset-password/verify', element: <Navigate to="/reset-password" replace /> },
       { path: '/reset-password/new', element: <ChangePasswordPage /> },
     ],

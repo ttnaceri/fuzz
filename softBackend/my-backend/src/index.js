@@ -27,7 +27,7 @@ import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import integrationApp from './integrationIndex.js';
 import { deleteExpiredPromoCodes } from './utils/promoCodes.js';
-import { createSixDigitCode } from './utils/oneTimeTokens.js';
+import { createNumericCode } from './utils/oneTimeTokens.js';
 import {
   requestAdminTelegramIdChange,
   verifyAdminTelegramIdChange,
@@ -598,7 +598,7 @@ app.post('/fuzz/api/auth/secure/telegram-send', async (c) => {
     if (Number(result.challenge.telegram_code_sent_at || 0) > now - 60_000) {
       return c.json({ error: 'Yangi kodni bir daqiqadan so‘ng so‘rang' }, 429);
     }
-    const code = createSixDigitCode();
+    const code = createNumericCode(7);
     const codeHash = await hashTelegramSecureCode(c.env, result.challenge.id, code);
     const expiresAt = Math.min(Number(result.challenge.expires_at), now + 5 * 60_000);
     const saved = await c.env.DB.prepare(`
@@ -612,7 +612,7 @@ app.post('/fuzz/api/auth/secure/telegram-send', async (c) => {
     const delivery = await sendTelegramMessage(
       c.env.BOT_TOKEN,
       user.telegram_id,
-      `Fuzz Secure kirish kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+      `Fuzz Secure kirish tasdiqlash kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
     );
     if (!delivery?.ok) {
       await c.env.DB.prepare(`
@@ -748,7 +748,7 @@ app.post('/fuzz/api/auth/secure/verify', async (c) => {
     const secret = await decryptFuzzSecureSecret(user.secure_secret, c.env);
     const validTotp = await verifyFuzzSecureCode(secret, submittedCode);
     const recoveryCode = validTotp ? null : await findRecoveryCode(c.env.DB, user.id, submittedCode);
-    const telegramCodeHash = /^\d{6}$/.test(submittedCode)
+    const telegramCodeHash = /^\d{7}$/.test(submittedCode)
       ? await hashTelegramSecureCode(c.env, result.challenge.id, submittedCode)
       : null;
     const telegramCodeValid = !validTotp

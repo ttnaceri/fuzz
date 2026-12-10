@@ -268,8 +268,9 @@ export default function LoginPage() {
         setApiError({ message: t('auth.recoveryCodeInvalid') });
         return;
       }
-      if (!secureChallenge.secureSetupRequired && !useRecoveryCode && !/^\d{6}$/.test(secureCode)) {
-        setApiError({ message: t('auth.secureCodeLength') });
+      if (!secureChallenge.secureSetupRequired && !useRecoveryCode
+        && !new RegExp(`^\\d{${useTelegramCode ? 7 : 6}}$`).test(secureCode)) {
+        setApiError({ message: useTelegramCode ? t('auth.telegramCodeLength') : t('auth.secureCodeLength') });
         return;
       }
       if (!secureCode.trim()) {
@@ -293,7 +294,7 @@ export default function LoginPage() {
         if (result.recoveryCodes?.length) {
           setRecoveryCodes(result.recoveryCodes);
         } else {
-          navigate(returnFrom, { replace: true });
+          navigate(useTelegramCode ? '/' : returnFrom, { replace: true });
         }
       } catch (err) {
         setApiError({ message: err?.message || t('common.error') });
@@ -462,12 +463,12 @@ export default function LoginPage() {
                       type="text"
                       inputMode={useRecoveryCode ? 'text' : 'numeric'}
                       autoComplete={useRecoveryCode ? 'off' : 'one-time-code'}
-                      maxLength={useRecoveryCode ? 64 : 6}
+                      maxLength={useRecoveryCode ? 64 : useTelegramCode ? 7 : 6}
                       style={{ ...styles.input, letterSpacing: useRecoveryCode ? '0.08em' : '0.35em', textAlign: 'center' }}
                       value={secureCode}
                       onChange={(event) => setSecureCode(useRecoveryCode
                         ? event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 64)
-                        : event.target.value.replace(/\D/g, '').slice(0, 6))}
+                        : event.target.value.replace(/\D/g, '').slice(0, useTelegramCode ? 7 : 6))}
                     />
                   </div>
                   {!secureChallenge.secureSetupRequired && (
@@ -511,6 +512,11 @@ export default function LoginPage() {
                         </button>
                       )}
                     </div>
+                  )}
+                  {!secureChallenge.secureSetupRequired && !useTelegramCode && (
+                    <p style={{ color: '#b9a6a2', fontSize: '0.85rem', margin: '-0.25rem 0 1rem' }}>
+                      {t('auth.telegramSecureFallback')}
+                    </p>
                   )}
                 </>
               ) : isSettingInitialPassword ? (
@@ -564,6 +570,8 @@ export default function LoginPage() {
               </button>
             ) : <div style={{ marginTop: '1rem', fontSize: '0.85rem' }}>
               <Link to="/reset-password" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.forgotPassword')}</Link>
+              <span style={{ color: '#6b524e', padding: '0 0.5rem' }}>·</span>
+              <Link to="/recover-username" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.forgotUsername')}</Link>
             </div>}
             {isPhone && (
               <Link to="/qr-scanner" style={{ marginTop: '1rem', color: '#f0b44d', textDecoration: 'underline', fontSize: '0.95rem' }}>

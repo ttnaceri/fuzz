@@ -36,13 +36,14 @@ go build -trimpath -ldflags "-s -w" -o release-build\bin\updater.exe .\desktop\u
 npm run desktop:dist
 ```
 
-Pushing a `v*` tag builds the Windows installer and signed Android APK and publishes both as
-GitHub Release assets.
+Pushing a `v*` tag builds the Windows installer, publishes a portable Windows ZIP containing
+`Fuzz.exe`, and adds a signed Android APK when signing secrets are configured.
 
 ### Android release signing
 
 The same `v*` tag workflow builds a minimal Android WebView app for `https://fuzz-tau.vercel.app/`,
-signs the release APK, verifies its signature, and publishes it as `Fuzz.apk`. Update that URL in
+signs the release APK when signing secrets are configured, verifies its signature, and publishes it
+as `Fuzz.apk`. Windows assets are published independently of Android signing. Update that URL in
 `android/app/src/main/java/com/fuzz/client/MainActivity.kt` if the production website moves.
 The APK wraps the hosted website; it does not bundle the website or replace its iOS PWA install flow.
 
@@ -59,5 +60,5 @@ it prevents Android from installing future APKs as updates. Never commit the key
 values in workflow files. Create the keystore locally with `keytool -genkeypair`. In PowerShell, run
 `[Convert]::ToBase64String([IO.File]::ReadAllBytes('.\fuzz-release-key.jks')) | Set-Clipboard`
 to copy the Base64 value directly to the clipboard without printing it. Configure all four secrets
-before pushing a semantic-version tag such as `v0.3.47`; the workflow publishes the release only
-after both the Windows installer and signed Android APK have built successfully.
+before pushing a semantic-version tag such as `v0.3.49` to include a signed Android APK. Without
+those secrets, the release still publishes the Windows installer and portable Windows package.

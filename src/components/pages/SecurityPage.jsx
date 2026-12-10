@@ -271,6 +271,7 @@ function SecurityHistoryCard() {
     login_telegram: 'security.eventLoginTelegram',
     password_changed: 'security.eventPasswordChanged',
     password_recovered: 'security.eventPasswordRecovered',
+    username_recovered: 'security.eventUsernameRecovered',
     email_changed: 'security.eventEmailChanged',
     telegram_id_changed: 'security.eventTelegramIdChanged',
     sessions_revoked: 'security.eventSessionsRevoked',

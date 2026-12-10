@@ -49,6 +49,8 @@ jobs:
           if-no-files-found: error
 
   android:
+    outputs:
+      signed_apk: ${{ steps.signing.outputs.configured }}
     runs-on: ubuntu-latest
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -80,17 +82,25 @@ jobs:
           gradle-version: '8.9'
 
       - name: Validate signing configuration
+        id: signing
         shell: bash
         run: |
+          missing=()
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name}" ]; then
-              printf 'Missing required GitHub Actions secret: %s\n' "$name" >&2
-              exit 1
+              missing+=("$name")
             fi
           done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            printf '::notice::Android APK signing skipped; repository Actions secrets are missing: %s\n' "${missing[*]}"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Build signed Android APK
+        if: steps.signing.outputs.configured == 'true'
         working-directory: android
         shell: bash
         run: |
@@ -102,10 +112,12 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../Fuzz.apk
 
       - name: Verify APK signature
+        if: steps.signing.outputs.configured == 'true'
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Fuzz.apk
 
       - name: Upload signed Android APK
+        if: steps.signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: android-release
@@ -118,6 +130,7 @@ jobs:
 
   publish:
     needs: [windows, android]
+    if: always() && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -128,7 +141,14 @@ jobs:
           name: windows-release
           path: windows-release
 
+      - name: Package portable Windows app
+        run: |
+          mkdir -p Fuzz-win-x64
+          cp -R windows-release/win-unpacked/. Fuzz-win-x64/
+          zip -qr Fuzz-win-x64.zip Fuzz-win-x64
+
       - name: Download signed Android APK
+        if: needs.android.result == 'success' && needs.android.outputs.signed_apk == 'true'
         uses: actions/download-artifact@v4
         with:
           name: android-release
@@ -136,11 +156,14 @@ jobs:
 
       - name: Publish GitHub release assets
         run: |
-          assets=(windows-release/FuzzSetup.exe windows-release/latest.yml android-release/Fuzz.apk)
+          assets=(windows-release/FuzzSetup.exe windows-release/latest.yml Fuzz-win-x64.zip)
           if [[ -f windows-release/FuzzSetup.exe.blockmap ]]; then
             assets+=(windows-release/FuzzSetup.exe.blockmap)
           fi
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+          if [[ -f android-release/Fuzz.apk ]]; then
+            assets+=(android-release/Fuzz.apk)
+          fi
+          gh release create --verify-tag "$GITHUB_REF_NAME" "${assets[@]}" \
             --title "Fuzz $GITHUB_REF_NAME" \
             --generate-notes
         env:

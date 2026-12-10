@@ -1,12 +1,17 @@
 import { createContext, useState, useEffect } from 'react';
 import { translations } from '../locales/translations.js';
+import { storage } from '../utils/storage.js';
 
 export const LanguageContext = createContext(null);
 
+function getInitialLanguage() {
+  const savedLanguage = localStorage.getItem('fuzz_lang');
+  return ['en', 'uz', 'ru'].includes(savedLanguage) ? savedLanguage : 'en';
+}
+
 export function LanguageProvider({ children }) {
   const [lang, setLangState] = useState(() => {
-    // localStorage dan tilni o'qish
-    return localStorage.getItem('fuzz_lang') || 'uz';
+    return getInitialLanguage();
   });
 
   useEffect(() => {
@@ -16,7 +21,9 @@ export function LanguageProvider({ children }) {
   }, [lang]);
 
   const setLang = (newLang) => {
-    if (['en', 'uz', 'ru'].includes(newLang)) {
+    const hasSignedIn = Boolean(storage.getAuth()?.token || storage.getAuthSession()?.token);
+    const isSetupPage = window.location.pathname === '/setup';
+    if (['en', 'uz', 'ru'].includes(newLang) && (hasSignedIn || isSetupPage)) {
       setLangState(newLang);
     }
   };

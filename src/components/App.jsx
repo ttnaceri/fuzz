@@ -118,23 +118,19 @@ export default function App() {
       setIsFuzzVisionMode(true);
       setIsVisionIntroVisible(true);
       setVisionPlaybackError('');
-      const video = visionVideoRef.current;
-      if (!video) {
-        visionIntroRef.current = false;
-        setIsVisionIntroVisible(false);
-        setIsFuzzVisionMode(false);
-        visionModeRef.current = false;
-        return { success: false, error: 'Fuzz Vision video could not be loaded.' };
-      }
-      video.currentTime = 0;
-      video.muted = false;
-      video.volume = 1;
-      video.play().catch((error) => {
-        setVisionPlaybackError(error.message || 'Video playback failed. Retry to continue.');
-      });
     }
 
     try {
+      if (enabled) {
+        const video = visionVideoRef.current;
+        if (!video) throw new Error('Fuzz Vision video could not be loaded.');
+        if (video.readyState > 0) video.currentTime = 0;
+        video.muted = false;
+        video.volume = 1;
+        video.play().catch((error) => {
+          setVisionPlaybackError(error.message || 'Video playback failed. Retry to continue.');
+        });
+      }
       const result = await window.fuzzDesktop.setFuzzVisionMode(enabled);
       if (Boolean(result?.enabled) !== enabled) {
         throw new Error('Fuzz Vision mode could not be changed.');
@@ -238,7 +234,7 @@ export default function App() {
                     disablePictureInPicture
                     disableRemotePlayback
                     playsInline
-                    preload="none"
+                    preload="metadata"
                     onContextMenu={(event) => event.preventDefault()}
                     onTimeUpdate={(event) => {
                       visionVideoPositionRef.current = event.currentTarget.currentTime;
@@ -280,7 +276,7 @@ export default function App() {
                     }}>
                       <p style={{ margin: 0 }}>{visionPlaybackError}</p>
                       <button type="button" onClick={retryVisionVideo}>Retry video</button>
-                      <small>Exit Fuzz Vision with Ctrl+F1.</small>
+                      <small>Exit Fuzz Vision with Ctrl+F1 or Ctrl+Alt+F1.</small>
                     </div>
                   )}
                 </div>

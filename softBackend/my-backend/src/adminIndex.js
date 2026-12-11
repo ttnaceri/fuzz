@@ -28,6 +28,7 @@ import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureResetTable } from './resetAuth.js';
 import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
+import { ensureApiResaleSchema } from './utils/apiResale.js';
 import {
   banUser,
   ensureFuzzSecureSchema,
@@ -908,7 +909,7 @@ adminApp.get('/admin/api-keys', async (c) => {
     await ensureApiKeyTable(c.env.DB);
     const keys = await c.env.DB.prepare(`
       SELECT id, key_value, key_prefix, description, permissions, expires_at, created_at
-      FROM api_keys
+      FROM api_keys WHERE owner_user_id IS NULL
       ORDER BY created_at DESC
     `).all();
     return c.json({
@@ -958,11 +959,56 @@ adminApp.post('/admin/api-keys', async (c) => {
 adminApp.delete('/admin/api-keys/:id', async (c) => {
   try {
     await ensureApiKeyTable(c.env.DB);
-    await c.env.DB.prepare('DELETE FROM api_keys WHERE id = ?').bind(c.req.param('id')).run();
+    const result = await c.env.DB.prepare('DELETE FROM api_keys WHERE id = ? AND owner_user_id IS NULL')
+      .bind(c.req.param('id')).run();
+    if (result?.meta?.changes !== 1) return c.json({ error: 'API kalit topilmadi' }, 404);
     return c.json({ success: true });
   } catch (err) {
     console.error('[admin-api-keys] Failed to revoke key:', err);
     return c.json({ error: 'API kalitni bekor qilishda xatolik' }, 500);
+  }
+});
+
+adminApp.get('/admin/api-plans', async (c) => {
+  try {
+    await ensureApiResaleSchema(c.env.DB);
+    const plans = await c.env.DB.prepare(`
+      SELECT id, name, duration_days, price_usd, active, updated_at
+      FROM api_resale_plans ORDER BY duration_days
+    `).all();
+    return c.json({ plans: plans.results || [] });
+  } catch (error) {
+    console.error('[admin-api-plans] Could not load API plans:', error?.message || error);
+    return c.json({ error: 'API rejalarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.put('/admin/api-plans/:id', async (c) => {
+  try {
+    await ensureApiResaleSchema(c.env.DB);
+    const planId = c.req.param('id');
+    const { price_usd: rawPrice, active } = await c.req.json();
+    const rawPriceNumber = Number(rawPrice);
+    if (!Number.isFinite(rawPriceNumber) || rawPriceNumber < 0 || rawPriceNumber > 10000
+      || Math.abs(rawPriceNumber * 100 - Math.round(rawPriceNumber * 100)) > 1e-8
+      || (active !== undefined && typeof active !== 'boolean')) {
+      return c.json({ error: 'Narx 0–10,000 oralig‘ida va ko‘pi bilan 2 kasrli bo‘lishi kerak' }, 400);
+    }
+    const price = Math.round(rawPriceNumber * 100) / 100;
+    const result = await c.env.DB.prepare(`
+      UPDATE api_resale_plans
+      SET price_usd = ?, active = COALESCE(?, active), updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).bind(price, active === undefined ? null : Number(active), planId).run();
+    if (result?.meta?.changes !== 1) return c.json({ error: 'API rejasi topilmadi' }, 404);
+    const plan = await c.env.DB.prepare(`
+      SELECT id, name, duration_days, price_usd, active, updated_at
+      FROM api_resale_plans WHERE id = ?
+    `).bind(planId).first();
+    return c.json({ plan });
+  } catch (error) {
+    console.error('[admin-api-plans] Could not update API plan:', error?.message || error);
+    return c.json({ error: 'API rejasini yangilab bo‘lmadi' }, 500);
   }
 });
 

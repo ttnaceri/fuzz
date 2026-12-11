@@ -57,11 +57,11 @@ export default function LoginHelpPage() {
   const [status, setStatus] = useState('');
 
   const showError = (error) => {
-    const message = error?.status === 401 && step === 'secure-code'
-      ? t('auth.secureCodeInvalid')
-      : error?.status === 410
-        ? t('auth.secureCodeExpired')
-        : error?.message || t('common.error');
+    let message = error?.message || t('common.error');
+    if (error?.status === 401 && step === 'secure-code') message = t('auth.secureCodeInvalid');
+    else if (error?.status === 429 && step === 'secure-telegram') message = t('auth.secureResetRateLimited');
+    else if (error?.status === 503 && step === 'secure-telegram') message = t('auth.secureResetDeliveryError');
+    else if (error?.status === 410) message = t('auth.secureCodeExpired');
     toastError(message);
   };
 

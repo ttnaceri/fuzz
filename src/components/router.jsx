@@ -43,6 +43,7 @@ import BundleDetailsPage from './pages/BundleDetailsPage.jsx';
 // --- WALLET PAGES ---
 import WalletTopUpPage from './pages/WalletTopUpPage.jsx';
 import WalletRefundPage from './pages/WalletRefundPage.jsx';
+import ApiResalePage from './pages/ApiResalePage.jsx';
 
 // --- AUTH PAGES ---
 import LoginPage from './pages/LoginPage.jsx';
@@ -99,6 +100,8 @@ import AdminStarsRate from './admin/AdminStarsRate.jsx';
 import AdminPayments from './admin/AdminPayments.jsx';
 import AdminPaymentRequests from './admin/AdminPaymentRequests.jsx';
 import AdminRecoveryReports from './admin/AdminRecoveryReports.jsx';
+import AdminIgnoreds from './admin/AdminIgnoreds.jsx';
+import AdminApiPlans from './admin/AdminApiPlans.jsx';
 
 // --- FOOTER PAGES ---
 import FooterAboutPage from '../footer/AboutPage.jsx';
@@ -165,6 +168,7 @@ export const router = createBrowserRouter([
       { path: 'wallet/history', element: <ProtectedRoute><Navigate to="/purchases" replace /></ProtectedRoute> },
       { path: 'wallet/topup', element: <ProtectedRoute><WalletTopUpPage /></ProtectedRoute> },
       { path: 'wallet/refund', element: <ProtectedRoute><WalletRefundPage /></ProtectedRoute> },
+      { path: 'api-resale', element: <ProtectedRoute><ApiResalePage /></ProtectedRoute> },
 
       { path: 'community', element: <CommunityPage /> },
       { path: 'discussions', element: <DiscussionsPage /> },
@@ -215,6 +219,7 @@ export const router = createBrowserRouter([
       { index: true, element: <AdminDashboard /> },
       { path: 'games', element: <AdminGames /> },
       { path: 'users', element: <AdminUsers /> },
+      { path: 'ignoreds', element: <AdminIgnoreds /> },
       // ✅ YANGI ROUTE: Yangi foydalanuvchi qo'shish
       { path: 'new-user', element: <AdminNewUser /> },
       { path: 'edit-user', element: <AdminEditUser /> },
@@ -229,6 +234,7 @@ export const router = createBrowserRouter([
       { path: 'server', element: <AdminServer /> },
       { path: 'telegram', element: <AdminTelegram /> },
       { path: 'api', element: <AdminApi /> },
+      { path: 'api-plans', element: <AdminApiPlans /> },
       { path: 'webhooks', element: <AdminWebhooks /> },
       { path: 'backend', element: <AdminBackend /> },
       { path: 'user-logs', element: <AdminUserLogs /> },

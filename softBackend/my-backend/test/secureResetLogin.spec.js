@@ -85,11 +85,99 @@ async function makeChallenge() {
   };
 }
 
+function createStartDb({ recentRequest = false, user = { id: 'user-1' } } = {}) {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      const statement = {
+        sql,
+        args: [],
+        bind(...args) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          statements.push({ sql, args: this.args });
+          return { meta: { changes: 1 } };
+        },
+        async all() {
+          if (sql.includes('PRAGMA table_info(users)')) {
+            return { results: [
+              'id', 'username', 'fuzz_login', 'email', 'telegram_id', 'balance',
+              'password', 'auth_version', 'security_restricted_until', 'secure_secret',
+              'secure_enabled_at', 'ban_reason', 'ban_expires_at', 'ban_previous_role',
+              'ban_previous_role_id',
+            ].map((name) => ({ name })) };
+          }
+          return { results: [] };
+        },
+        async first() {
+          if (sql.includes('FROM password_recovery_requests')) {
+            return recentRequest ? { id: 'recent-request' } : null;
+          }
+          if (sql.includes('SELECT id FROM users WHERE telegram_id = ?')) return user;
+          return null;
+        },
+      };
+      return statement;
+    },
+    async batch(batchStatements) {
+      statements.push(...batchStatements.map(({ sql, args }) => ({ sql, args })));
+      return batchStatements.map(() => ({ meta: { changes: 1 } }));
+    },
+  };
+  return { db, statements };
+}
+
+async function postStart(db, botToken = 'test-bot-token') {
+  return resetAuth.request('/auth/secure-reset/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ telegramId: '123456789' }),
+  }, { DB: db, JWT_SECRET, BOT_TOKEN: botToken });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('Telegram Fuzz Secure recovery login', () => {
+  it('does not return an unusable request token when rate-limited', async () => {
+    const { db } = createStartDb({ recentRequest: true });
+    const response = await postStart(db);
+    const body = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('Retry-After')).toBe('60');
+    expect(body.requestToken).toBeUndefined();
+  });
+
+  it('does not create a success-shaped reset request when Telegram is unavailable', async () => {
+    const { db, statements } = createStartDb();
+    const response = await postStart(db, '');
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body.requestToken).toBeUndefined();
+    expect(statements.some(({ sql }) => sql.includes('INSERT INTO secure_reset_challenges'))).toBe(false);
+  });
+
+  it('reports Telegram delivery failure and clears its unusable challenge and throttle', async () => {
+    const { db, statements } = createStartDb();
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: false }),
+    })));
+
+    const response = await postStart(db);
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body.requestToken).toBeUndefined();
+    expect(statements.some(({ sql }) => sql.includes('DELETE FROM secure_reset_challenges'))).toBe(true);
+    expect(statements.some(({ sql }) => sql.includes('DELETE FROM password_recovery_requests WHERE request_hash'))).toBe(true);
+  });
+
   it('creates a session after a valid code without replacing the enrolled Secure secret', async () => {
     const challenge = await makeChallenge();
     const { db, statements } = createDb(challenge);

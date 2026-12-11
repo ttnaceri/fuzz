@@ -8,6 +8,9 @@ function createDb(record) {
     if (sql.trimStart().startsWith('CREATE TABLE')) {
       return { run: vi.fn().mockResolvedValue({}) };
     }
+    if (sql.trimStart().startsWith('ALTER TABLE')) {
+      return { run: vi.fn().mockResolvedValue({}) };
+    }
     if (sql === 'PRAGMA table_info(api_keys)') {
       return { all: vi.fn().mockResolvedValue({ results: [{ name: 'key_prefix' }] }) };
     }
@@ -40,6 +43,7 @@ describe('authorizeApiKey', () => {
     await expect(authorizeApiKey(db, validKey, 'catalog:read')).resolves.toEqual({
       ok: true,
       keyId: 'key-1',
+      ownerUserId: null,
     });
     const selectIndex = db.prepare.mock.calls.findIndex(([sql]) => sql.includes('key_value = ?'));
     expect(db.prepare.mock.results[selectIndex].value.bind).toHaveBeenCalledWith(hash);

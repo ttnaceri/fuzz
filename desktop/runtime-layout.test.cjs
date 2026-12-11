@@ -12,6 +12,10 @@ const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
 const { createMp4Response, resolveByteRange } = require('./media-response.cjs');
 const {
+  registerFuzzVisionShortcuts,
+  unregisterFuzzVisionShortcuts,
+} = require('./fuzz-vision-shortcuts.cjs');
+const {
   ensureAccountData,
   ensureRuntimeLayout,
   isGameInstalled,
@@ -50,6 +54,33 @@ test('blocks Shift+F1 only while the game player is active', () => {
     shift: true,
     control: true,
   }, true), false);
+});
+
+test('registers both Fuzz Vision exit shortcuts and unregisters the active ones', () => {
+  const registered = [];
+  const unregistered = [];
+  const globalShortcut = {
+    register(shortcut) {
+      registered.push(shortcut);
+      return true;
+    },
+    unregister(shortcut) {
+      unregistered.push(shortcut);
+    },
+  };
+  const active = registerFuzzVisionShortcuts(globalShortcut, () => {});
+
+  assert.deepEqual(active, ['Control+F1', 'Control+Alt+F1']);
+  unregisterFuzzVisionShortcuts(globalShortcut, active);
+  assert.deepEqual(unregistered, active);
+});
+
+test('keeps the available Fuzz Vision shortcut if the other is already in use', () => {
+  const globalShortcut = {
+    register: (shortcut) => shortcut === 'Control+Alt+F1',
+  };
+
+  assert.deepEqual(registerFuzzVisionShortcuts(globalShortcut, () => {}), ['Control+Alt+F1']);
 });
 
 test('blocks DevTools shortcuts in the desktop app', () => {

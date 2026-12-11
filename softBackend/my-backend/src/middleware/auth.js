@@ -87,6 +87,7 @@ export function getAdminPermission(path, method) {
   const permissions = [
     ['/fuzz/api/admin/stats', 'view_dashboard'],
     ['/fuzz/api/admin/users', 'manage_users'],
+    ['/fuzz/api/admin/ignoreds', 'manage_users'],
     ['/fuzz/api/admin/companies', 'manage_companies'],
     ['/fuzz/api/admin/all-games', 'manage_games'],
     ['/fuzz/api/admin/games', 'manage_games'],
@@ -94,6 +95,7 @@ export function getAdminPermission(path, method) {
     ['/fuzz/api/admin/events', 'manage_events'],
     ['/fuzz/api/admin/promocodes', 'manage_promocodes'],
     ['/fuzz/api/admin/api-keys', 'manage_api'],
+    ['/fuzz/api/admin/api-plans', 'manage_api'],
     ['/fuzz/api/admin/webhooks', 'manage_webhooks'],
     ['/fuzz/api/admin/backend', 'manage_backend'],
     ['/fuzz/api/admin/multiplayer-backends', 'manage_backend'],

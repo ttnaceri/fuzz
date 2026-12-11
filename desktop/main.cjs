@@ -24,6 +24,10 @@ const {
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
 const {
+  registerFuzzVisionShortcuts,
+  unregisterFuzzVisionShortcuts,
+} = require('./fuzz-vision-shortcuts.cjs');
+const {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
   shouldBlockReloadOrFullscreenShortcut,
@@ -42,7 +46,6 @@ const rendererRoot = isPackaged
   : path.resolve(__dirname, '..', 'dist');
 const isUpdateCheck = process.argv.includes('--check-for-updates');
 const GAME_SHORTCUT = 'Shift+Tab';
-const FUZZ_VISION_SHORTCUT = 'Control+F1';
 const GAME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 let mainWindow;
@@ -55,7 +58,7 @@ let gameWindowGameId = null;
 let mainWindowMode = 'login';
 let applicationStarted = false;
 let fuzzVisionMode = false;
-let fuzzVisionShortcutActive = false;
+let fuzzVisionShortcutsActive = [];
 let fuzzVisionRestoreState = null;
 let applicationQuitting = false;
 let runtimeAutoUpdater = null;
@@ -619,16 +622,17 @@ function setFuzzVisionMode(enabled) {
   if (enabled === fuzzVisionMode) return { enabled: fuzzVisionMode };
 
   if (enabled) {
-    const registered = globalShortcut.register(FUZZ_VISION_SHORTCUT, () => {
+    const exitVision = () => {
       if (!fuzzVisionMode) return;
       try {
         setFuzzVisionMode(false);
       } catch (error) {
-        console.error('[desktop] Could not exit Fuzz Vision with Ctrl+F1:', error);
+        console.error('[desktop] Could not exit Fuzz Vision:', error);
       }
-    });
-    if (!registered) {
-      throw new Error('Ctrl+F1 is already in use; Fuzz Vision cannot be enabled.');
+    };
+    const registeredShortcuts = registerFuzzVisionShortcuts(globalShortcut, exitVision);
+    if (registeredShortcuts.length === 0) {
+      throw new Error('Fuzz Vision shortcuts are already in use.');
     }
 
     const restoreState = {
@@ -638,10 +642,10 @@ function setFuzzVisionMode(enabled) {
     try {
       mainWindow.setFullScreen(true);
     } catch (error) {
-      globalShortcut.unregister(FUZZ_VISION_SHORTCUT);
+      unregisterFuzzVisionShortcuts(globalShortcut, registeredShortcuts);
       throw error;
     }
-    fuzzVisionShortcutActive = true;
+    fuzzVisionShortcutsActive = registeredShortcuts;
     fuzzVisionRestoreState = restoreState;
     fuzzVisionMode = true;
     mainWindow.focus();
@@ -654,10 +658,8 @@ function setFuzzVisionMode(enabled) {
       mainWindow.setBounds(restoreState.bounds);
     }
     fuzzVisionMode = false;
-    if (fuzzVisionShortcutActive) {
-      globalShortcut.unregister(FUZZ_VISION_SHORTCUT);
-      fuzzVisionShortcutActive = false;
-    }
+    unregisterFuzzVisionShortcuts(globalShortcut, fuzzVisionShortcutsActive);
+    fuzzVisionShortcutsActive = [];
     fuzzVisionRestoreState = null;
     mainWindow.focus();
   }

@@ -7,6 +7,7 @@ import AdminConsole from '../admin/AdminConsole.jsx';
 const ROUTE_PERMISSIONS = {
   '/admin': 'view_dashboard',
   '/admin/users': 'manage_users',
+  '/admin/ignoreds': 'manage_users',
   '/admin/new-user': 'manage_users',
   '/admin/edit-user': 'manage_users',
   '/admin/games': 'manage_games',
@@ -32,6 +33,7 @@ const ROUTE_PERMISSIONS = {
   '/admin/multiplayer': 'manage_backend',
   '/admin/telegram': 'manage_telegram',
   '/admin/api': 'manage_api',
+  '/admin/api-plans': 'manage_api',
   '/admin/webhooks': 'manage_webhooks',
   '/admin/logs': 'manage_logs',
   '/admin/user-logs': 'manage_logs',
@@ -65,6 +67,7 @@ export default function AdminLayout() {
   const ADMIN_LINKS = [
     { to: '/admin', permission: 'view_dashboard', labelKey: 'admin.dashboard', icon: 'fa-gauge', end: true },
     { to: '/admin/users', permission: 'manage_users', labelKey: 'admin.users', icon: 'fa-users' },
+    { to: '/admin/ignoreds', permission: 'manage_users', labelKey: 'admin.ignoredUsers', icon: 'fa-user-slash' },
     { to: '/admin/new-user', permission: 'manage_users', labelKey: 'admin.addUser', icon: 'fa-user-plus' },
     { to: '/admin/edit-user', permission: 'manage_users', labelKey: 'admin.editUser', icon: 'fa-user-pen' },
     { to: '/admin/new-game', permission: 'manage_games', labelKey: 'admin.addGame', icon: 'fa-plus' },
@@ -82,6 +85,7 @@ export default function AdminLayout() {
     { to: '/admin/server', permission: 'manage_backend', labelKey: 'admin.serverStatus', icon: 'fa-server' },
     { to: '/admin/telegram', permission: 'manage_telegram', labelKey: 'admin.telegramSupport', icon: 'fa-paper-plane' },
     { to: '/admin/api', permission: 'manage_api', labelKey: 'admin.apiKeys', icon: 'fa-key' },
+    { to: '/admin/api-plans', permission: 'manage_api', labelKey: 'admin.apiPlans', icon: 'fa-clock' },
     { to: '/admin/webhooks', permission: 'manage_webhooks', labelKey: 'admin.webhooks', icon: 'fa-link' },
     { to: '/admin/backend', permission: 'manage_backend', labelKey: 'admin.backendServices', icon: 'fa-database' },
     { to: '/admin/multiplayer', permission: 'manage_backend', labelKey: 'admin.multiplayerBackends', icon: 'fa-users' },

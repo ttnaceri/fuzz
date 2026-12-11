@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { authorizeApiKey } from './utils/apiKeys.js';
 import { ensurePromoCodeTables, normalizePromoCode } from './utils/promoCodes.js';
 import { resolveGameId } from './utils/gameIds.js';
+import { ensureApiResaleSchema, API_RESALE_CONTRACT_VERSION } from './utils/apiResale.js';
+import { ensureFuzzSecureSchema, restoreExpiredUserBan } from './utils/fuzzSecure.js';
 
 const integrationApp = new Hono();
 
@@ -9,6 +11,45 @@ async function authorize(c, scope) {
   const result = await authorizeApiKey(c.env.DB, c.req.header('X-API-Key'), scope);
   if (!result.ok) return c.json({ error: result.error }, result.status);
   return null;
+}
+
+async function authorizeWalletTransfer(c) {
+  const result = await authorizeApiKey(c.env.DB, c.req.header('X-API-Key'), 'wallet:transfer');
+  if (!result.ok) return { response: c.json({ error: result.error }, result.status) };
+  if (!result.ownerUserId) {
+    return { response: c.json({ error: 'Bu API kalit wallet resale uchun ro‘yxatdan o‘tmagan' }, 403) };
+  }
+
+  await ensureApiResaleSchema(c.env.DB);
+  await ensureFuzzSecureSchema(c.env.DB);
+  const [user, contract, subscription] = await Promise.all([
+    c.env.DB.prepare(`
+      SELECT id, role, ban_reason, ban_expires_at, ban_previous_role, ban_previous_role_id,
+        security_restricted_until
+      FROM users WHERE id = ?
+    `).bind(result.ownerUserId).first(),
+    c.env.DB.prepare(`
+      SELECT contract_version FROM api_resale_contracts WHERE user_id = ?
+    `).bind(result.ownerUserId).first(),
+    c.env.DB.prepare(`
+      SELECT expires_at FROM api_resale_subscriptions WHERE user_id = ?
+    `).bind(result.ownerUserId).first(),
+  ]);
+  if (!user) return { response: c.json({ error: 'API egasi topilmadi' }, 403) };
+  const banState = await restoreExpiredUserBan(c.env.DB, user);
+  if (!banState || banState.role === 'banned') {
+    return { response: c.json({ error: 'API egasining akkaunti cheklangan' }, 403) };
+  }
+  if (Number(user.security_restricted_until || 0) > Date.now()) {
+    return { response: c.json({ error: 'API egasining pul o‘tkazmalari vaqtincha cheklangan' }, 423) };
+  }
+  if (contract?.contract_version !== API_RESALE_CONTRACT_VERSION) {
+    return { response: c.json({ error: 'API resale shartnomasi qabul qilinmagan' }, 403) };
+  }
+  if (!subscription || new Date(subscription.expires_at).getTime() <= Date.now()) {
+    return { response: c.json({ error: 'API resale rejasining muddati tugagan' }, 403) };
+  }
+  return { ownerUserId: result.ownerUserId };
 }
 
 integrationApp.get('/games', async (c) => {
@@ -118,6 +159,126 @@ integrationApp.post('/promocodes/validate', async (c) => {
   } catch (error) {
     console.error('[integration-api] Failed to validate promo code:', error);
     return c.json({ error: 'Promokodni tekshirib bo‘lmadi' }, 500);
+  }
+});
+
+integrationApp.post('/wallet/transfers', async (c) => {
+  const authorization = await authorizeWalletTransfer(c);
+  if (authorization.response) return authorization.response;
+
+  const idempotencyKey = c.req.header('X-Idempotency-Key') || '';
+  if (!/^[a-zA-Z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+    return c.json({ error: 'X-Idempotency-Key header talab qilinadi (8–128 ta belgi)' }, 400);
+  }
+
+  try {
+    const ownerId = authorization.ownerUserId;
+    const existing = await c.env.DB.prepare(`
+      SELECT transfers.id, transfers.amount_usd, users.fuzz_login
+      FROM api_wallet_transfers AS transfers
+      JOIN users ON users.id = transfers.recipient_id
+      WHERE transfers.sender_id = ? AND transfers.idempotency_key = ?
+    `).bind(ownerId, idempotencyKey).first();
+    if (existing) {
+      return c.json({
+        transfer_id: existing.id,
+        recipient: existing.fuzz_login,
+        amount: Number(existing.amount_usd),
+        idempotent_replay: true,
+      });
+    }
+
+    const body = await c.req.json();
+    const recipientLogin = typeof body.recipient === 'string' ? body.recipient.trim() : '';
+    const amount = Number(body.amount);
+    const cents = Math.round(amount * 100);
+    if (!recipientLogin || !Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(cents)
+      || Math.abs(amount * 100 - cents) > 1e-8) {
+      return c.json({ error: 'Qabul qiluvchi Fuzz Login va 0 dan katta, 2 kasrli miqdor kiriting' }, 400);
+    }
+
+    await ensureFuzzSecureSchema(c.env.DB);
+    const recipient = await c.env.DB.prepare(`
+      SELECT id, fuzz_login, role, ban_reason, ban_expires_at, ban_previous_role, ban_previous_role_id
+      FROM users WHERE fuzz_login = ? COLLATE NOCASE
+    `).bind(recipientLogin).first();
+    if (!recipient) return c.json({ error: 'Qabul qiluvchi Fuzz Login topilmadi' }, 404);
+    if (recipient.id === ownerId) return c.json({ error: 'O‘zingizga pul o‘tkaza olmaysiz' }, 400);
+    const recipientBan = await restoreExpiredUserBan(c.env.DB, recipient);
+    if (!recipientBan || recipientBan.role === 'banned') {
+      return c.json({ error: 'Qabul qiluvchining akkaunti cheklangan' }, 403);
+    }
+
+    const transferId = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) - ?, 2)
+        WHERE id = ? AND balance >= ?
+          AND EXISTS (SELECT 1 FROM users WHERE id = ?)
+      `).bind(cents / 100, ownerId, cents / 100, recipient.id),
+      c.env.DB.prepare(`
+        INSERT INTO api_wallet_transfers (
+          id, sender_id, recipient_id, amount_usd, idempotency_key, created_at
+        )
+        SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1
+      `).bind(transferId, ownerId, recipient.id, cents / 100, idempotencyKey, createdAt),
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2)
+        WHERE id = ? AND EXISTS (
+          SELECT 1 FROM api_wallet_transfers WHERE id = ?
+        )
+      `).bind(cents / 100, recipient.id, transferId),
+    ]);
+    if (results[0]?.meta?.changes !== 1) {
+      const replay = await c.env.DB.prepare(`
+        SELECT transfers.id, transfers.amount_usd, users.fuzz_login
+        FROM api_wallet_transfers AS transfers
+        JOIN users ON users.id = transfers.recipient_id
+        WHERE transfers.sender_id = ? AND transfers.idempotency_key = ?
+      `).bind(ownerId, idempotencyKey).first();
+      if (replay) {
+        return c.json({
+          transfer_id: replay.id,
+          recipient: replay.fuzz_login,
+          amount: Number(replay.amount_usd),
+          idempotent_replay: true,
+        });
+      }
+      return c.json({ error: 'Balansingizda mablag‘ yetarli emas' }, 402);
+    }
+    if (results[1]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1) {
+      console.error('[integration-api] Wallet transfer batch did not fully apply:', {
+        transferId,
+        changes: results.map((result) => result?.meta?.changes),
+      });
+      return c.json({ error: 'Pul o‘tkazmasi yakunlanmadi' }, 500);
+    }
+    return c.json({
+      transfer_id: transferId,
+      recipient: recipient.fuzz_login,
+      amount: cents / 100,
+      idempotent_replay: false,
+    }, 201);
+  } catch (error) {
+    if (/UNIQUE constraint failed: api_wallet_transfers\.sender_id, api_wallet_transfers\.idempotency_key/i.test(String(error?.message || error))) {
+      const replay = await c.env.DB.prepare(`
+        SELECT transfers.id, transfers.amount_usd, users.fuzz_login
+        FROM api_wallet_transfers AS transfers
+        JOIN users ON users.id = transfers.recipient_id
+        WHERE transfers.sender_id = ? AND transfers.idempotency_key = ?
+      `).bind(authorization.ownerUserId, idempotencyKey).first();
+      if (replay) {
+        return c.json({
+          transfer_id: replay.id,
+          recipient: replay.fuzz_login,
+          amount: Number(replay.amount_usd),
+          idempotent_replay: true,
+        });
+      }
+    }
+    console.error('[integration-api] Wallet transfer failed:', error?.message || error);
+    return c.json({ error: 'Pul o‘tkazmasini bajarib bo‘lmadi' }, 500);
   }
 });
 

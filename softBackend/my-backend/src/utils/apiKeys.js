@@ -1,4 +1,5 @@
 export const API_KEY_SCOPES = ['catalog:read', 'promocodes:validate'];
+export const USER_API_KEY_SCOPES = ['wallet:transfer'];
 
 export async function ensureApiKeyTable(db) {
   await db.prepare(`
@@ -14,14 +15,19 @@ export async function ensureApiKeyTable(db) {
   `).run();
 
   const columns = await db.prepare('PRAGMA table_info(api_keys)').all();
-  if ((columns.results || []).some((column) => column.name === 'key_prefix')) return;
-
-  try {
-    await db.prepare('ALTER TABLE api_keys ADD COLUMN key_prefix TEXT').run();
-  } catch (error) {
-    const updatedColumns = await db.prepare('PRAGMA table_info(api_keys)').all();
-    if (!(updatedColumns.results || []).some((column) => column.name === 'key_prefix')) {
-      throw error;
+  const existing = new Set((columns.results || []).map((column) => column.name));
+  for (const [name, definition] of [
+    ['key_prefix', 'TEXT'],
+    ['owner_user_id', 'TEXT'],
+  ]) {
+    if (existing.has(name)) continue;
+    try {
+      await db.prepare(`ALTER TABLE api_keys ADD COLUMN ${name} ${definition}`).run();
+    } catch (error) {
+      const updatedColumns = await db.prepare('PRAGMA table_info(api_keys)').all();
+      if (!(updatedColumns.results || []).some((column) => column.name === name)) {
+        throw error;
+      }
     }
   }
 }
@@ -35,7 +41,9 @@ export async function hashApiKey(key) {
 export function parseApiKeyScopes(value) {
   try {
     const scopes = JSON.parse(value || '[]');
-    return Array.isArray(scopes) ? scopes.filter((scope) => API_KEY_SCOPES.includes(scope)) : [];
+    return Array.isArray(scopes)
+      ? scopes.filter((scope) => API_KEY_SCOPES.includes(scope) || USER_API_KEY_SCOPES.includes(scope))
+      : [];
   } catch {
     return [];
   }
@@ -48,7 +56,7 @@ export async function authorizeApiKey(db, key, requiredScope) {
 
   await ensureApiKeyTable(db);
   const keyHash = await hashApiKey(key);
-  const record = await db.prepare('SELECT id, permissions, expires_at FROM api_keys WHERE key_value = ?')
+  const record = await db.prepare('SELECT id, permissions, expires_at, owner_user_id FROM api_keys WHERE key_value = ?')
     .bind(keyHash)
     .first();
   if (!record) return { ok: false, status: 401, error: 'API kalit noto‘g‘ri yoki bekor qilingan' };
@@ -61,5 +69,5 @@ export async function authorizeApiKey(db, key, requiredScope) {
     return { ok: false, status: 403, error: 'API kalitda bu amal uchun ruxsat yo‘q' };
   }
 
-  return { ok: true, keyId: record.id };
+  return { ok: true, keyId: record.id, ownerUserId: record.owner_user_id || null };
 }

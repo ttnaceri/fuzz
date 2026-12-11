@@ -14,6 +14,14 @@ import {
   ensureTelegramChangeTable,
   startTelegramIdChange,
 } from './utils/accountChanges.js';
+import {
+  API_RESALE_CONTRACT_VERSION,
+  ensureApiResaleSchema,
+} from './utils/apiResale.js';
+import {
+  USER_API_KEY_SCOPES,
+  hashApiKey,
+} from './utils/apiKeys.js';
 
 const userApp = new Hono();
 
@@ -40,6 +48,171 @@ userApp.use('/games/track-time', requireAuth);
 userApp.use('/gifts/*', requireAuth, requireSecurityCooldown);
 userApp.use('/payment-request', requireAuth, requireSecurityCooldown);
 userApp.use('/auth/fuzz-login', requireAuth);
+userApp.use('/account/api-resale', requireAuth, requireSecurityCooldown);
+userApp.use('/account/api-resale/*', requireAuth, requireSecurityCooldown);
+
+userApp.get('/account/api-resale', async (c) => {
+  try {
+    await ensureApiResaleSchema(c.env.DB);
+    const user = c.get('user');
+    const [plans, subscription, contract, key] = await Promise.all([
+      c.env.DB.prepare(`
+        SELECT id, name, duration_days, price_usd
+        FROM api_resale_plans WHERE active = 1 ORDER BY duration_days
+      `).all(),
+      c.env.DB.prepare(`
+        SELECT plan_id, expires_at FROM api_resale_subscriptions
+          WHERE user_id = ? AND julianday(expires_at) > julianday(?)
+        `).bind(user.id, new Date().toISOString()).first(),
+      c.env.DB.prepare(`
+        SELECT contract_version, language, accepted_at
+        FROM api_resale_contracts WHERE user_id = ?
+      `).bind(user.id).first(),
+      c.env.DB.prepare(`
+        SELECT key_prefix, expires_at, created_at FROM api_keys
+        WHERE owner_user_id = ? ORDER BY created_at DESC LIMIT 1
+      `).bind(user.id).first(),
+    ]);
+    return c.json({
+      balance: Number(user.balance || 0),
+      plans: plans.results || [],
+      subscription: subscription || null,
+      contract: contract?.contract_version === API_RESALE_CONTRACT_VERSION ? contract : null,
+      apiKey: key || null,
+    });
+  } catch (error) {
+    console.error('[api-resale] Could not load user API access:', error?.message || error);
+    return c.json({ error: 'API resale ma’lumotlarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/account/api-resale/contract', async (c) => {
+  try {
+    await ensureApiResaleSchema(c.env.DB);
+    const user = c.get('user');
+    const body = await c.req.json();
+    if (body.accepted !== true || !['en', 'ru', 'uz'].includes(body.language)) {
+      return c.json({ error: 'Shartnomani qabul qilish va tilni tanlash talab qilinadi' }, 400);
+    }
+    await c.env.DB.prepare(`
+      INSERT INTO api_resale_contracts (user_id, contract_version, language, accepted_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        contract_version = excluded.contract_version,
+        language = excluded.language,
+        accepted_at = excluded.accepted_at
+    `).bind(user.id, API_RESALE_CONTRACT_VERSION, body.language, new Date().toISOString()).run();
+    return c.json({ accepted: true, contract_version: API_RESALE_CONTRACT_VERSION });
+  } catch (error) {
+    console.error('[api-resale] Could not record contract acceptance:', error?.message || error);
+    return c.json({ error: 'Shartnoma qabul qilinganini saqlab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/account/api-resale/subscribe', async (c) => {
+  try {
+    await ensureApiResaleSchema(c.env.DB);
+    const user = c.get('user');
+    const { plan_id: planId } = await c.req.json();
+    const contract = await c.env.DB.prepare(`
+      SELECT contract_version FROM api_resale_contracts WHERE user_id = ?
+    `).bind(user.id).first();
+    if (contract?.contract_version !== API_RESALE_CONTRACT_VERSION) {
+      return c.json({ error: 'Avval API resale shartnomasini qabul qiling' }, 403);
+    }
+    const plan = await c.env.DB.prepare(`
+      SELECT id, price_usd, duration_days FROM api_resale_plans
+      WHERE id = ? AND active = 1
+    `).bind(planId).first();
+    if (!plan) return c.json({ error: 'API rejasi topilmadi yoki faol emas' }, 404);
+
+    const currentSubscription = await c.env.DB.prepare(`
+      SELECT expires_at FROM api_resale_subscriptions
+      WHERE user_id = ? AND julianday(expires_at) > julianday(?)
+    `).bind(user.id, new Date().toISOString()).first();
+    const now = Date.now();
+    const start = currentSubscription ? Math.max(now, new Date(currentSubscription.expires_at).getTime()) : now;
+    const expiresAt = new Date(start + Number(plan.duration_days) * 24 * 60 * 60 * 1000).toISOString();
+    const purchaseId = crypto.randomUUID();
+    const price = Number(plan.price_usd);
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) - ?, 2)
+        WHERE id = ? AND balance >= ?
+      `).bind(price, user.id, price),
+      c.env.DB.prepare(`
+        INSERT INTO api_resale_purchases (id, user_id, plan_id, amount_usd, purchased_at)
+        SELECT ?, ?, ?, ?, ? WHERE changes() = 1
+      `).bind(purchaseId, user.id, plan.id, price, new Date(now).toISOString()),
+      c.env.DB.prepare(`
+        INSERT INTO api_resale_subscriptions (user_id, plan_id, expires_at, updated_at)
+        SELECT ?, ?, ?, ? WHERE EXISTS (
+          SELECT 1 FROM api_resale_purchases WHERE id = ?
+        )
+        ON CONFLICT(user_id) DO UPDATE SET
+          plan_id = excluded.plan_id,
+          expires_at = excluded.expires_at,
+          updated_at = excluded.updated_at
+      `).bind(user.id, plan.id, expiresAt, new Date(now).toISOString(), purchaseId),
+      c.env.DB.prepare(`
+        UPDATE api_keys SET expires_at = ?
+        WHERE owner_user_id = ? AND julianday(expires_at) > julianday(?)
+      `).bind(expiresAt, user.id, new Date(now).toISOString()),
+    ]);
+    if (results[0]?.meta?.changes !== 1) {
+      return c.json({ error: 'Balansingizda mablag‘ yetarli emas' }, 402);
+    }
+    const updatedBalance = await c.env.DB.prepare('SELECT balance FROM users WHERE id = ?')
+      .bind(user.id).first();
+    return c.json({ plan_id: plan.id, expires_at: expiresAt, balance: Number(updatedBalance?.balance || 0) });
+  } catch (error) {
+    console.error('[api-resale] Could not purchase API plan:', error?.message || error);
+    return c.json({ error: 'API rejasini xarid qilib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/account/api-resale/keys', async (c) => {
+  try {
+    await ensureApiResaleSchema(c.env.DB);
+    const user = c.get('user');
+    const contract = await c.env.DB.prepare(`
+      SELECT contract_version FROM api_resale_contracts WHERE user_id = ?
+    `).bind(user.id).first();
+    if (contract?.contract_version !== API_RESALE_CONTRACT_VERSION) {
+      return c.json({ error: 'Avval API resale shartnomasini qabul qiling' }, 403);
+    }
+    const subscription = await c.env.DB.prepare(`
+      SELECT expires_at FROM api_resale_subscriptions
+      WHERE user_id = ? AND julianday(expires_at) > julianday(?)
+    `).bind(user.id, new Date().toISOString()).first();
+    if (!subscription) return c.json({ error: 'Avval faol API rejasini xarid qiling' }, 403);
+
+    const key = `fz_live_${crypto.randomUUID().replace(/-/g, '')}`;
+    const keyId = crypto.randomUUID();
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM api_keys WHERE owner_user_id = ?').bind(user.id),
+      c.env.DB.prepare(`
+        INSERT INTO api_keys (id, key_value, key_prefix, description, permissions, expires_at, owner_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        keyId,
+        await hashApiKey(key),
+        key.slice(0, 14),
+        'User wallet resale API',
+        JSON.stringify(USER_API_KEY_SCOPES),
+        subscription.expires_at,
+        user.id,
+      ),
+    ]);
+    if (results[1]?.meta?.changes !== 1) {
+      return c.json({ error: 'API kalit yaratilmadi' }, 500);
+    }
+    return c.json({ key, key_prefix: key.slice(0, 14), expires_at: subscription.expires_at }, 201);
+  } catch (error) {
+    console.error('[api-resale] Could not issue API key:', error?.message || error);
+    return c.json({ error: 'API kalitni yaratib bo‘lmadi' }, 500);
+  }
+});
 
 userApp.post('/auth/fuzz-login', async (c) => {
   try {

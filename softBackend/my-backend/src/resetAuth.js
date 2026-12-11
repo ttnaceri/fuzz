@@ -188,6 +188,9 @@ app.post('/auth/secure-reset/start', async (c) => {
     if (!/^\d{6,15}$/.test(telegramId)) {
       return c.json({ error: 'Telegram ID 6–15 raqamdan iborat bo‘lishi kerak' }, 400);
     }
+    if (!c.env.BOT_TOKEN) {
+      return c.json({ error: 'Telegram tasdiqlash kodi yuborilmadi. Keyinroq qayta urinib ko‘ring.' }, 503);
+    }
 
     const requestToken = createOpaqueToken();
     const challengeId = crypto.randomUUID();
@@ -199,10 +202,10 @@ app.post('/auth/secure-reset/start', async (c) => {
       SELECT id FROM password_recovery_requests
       WHERE request_hash = ? AND created_at > ?
     `).bind(requestHash, now - 60_000).first();
-    if (recent) return c.json({
-      message: 'Agar Telegram ID akkauntga ulangan bo‘lsa, bot kod yuboradi.',
-      requestToken: createOpaqueToken(),
-    });
+    if (recent) {
+      c.header('Retry-After', '60');
+      return c.json({ error: 'Yangi kod so‘rashdan oldin 60 soniya kuting' }, 429);
+    }
     await c.env.DB.prepare(`
       INSERT INTO password_recovery_requests (id, request_hash, created_at)
       VALUES (?, ?, ?)
@@ -236,15 +239,14 @@ app.post('/auth/secure-reset/start', async (c) => {
           telegramId,
           `Fuzz Secure tiklash kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
         );
-        if (!sent) {
-          await c.env.DB.prepare('DELETE FROM secure_reset_challenges WHERE id = ?')
-            .bind(challengeId).run();
-          console.error('[secure-reset] Telegram rejected the verification code');
-        }
+        if (!sent) throw new Error('Telegram rejected the verification code');
       } catch (error) {
-        await c.env.DB.prepare('DELETE FROM secure_reset_challenges WHERE id = ?')
-          .bind(challengeId).run();
+        await c.env.DB.batch([
+          c.env.DB.prepare('DELETE FROM secure_reset_challenges WHERE id = ?').bind(challengeId),
+          c.env.DB.prepare('DELETE FROM password_recovery_requests WHERE request_hash = ?').bind(requestHash),
+        ]);
         console.error('[secure-reset] Telegram notification failed:', error?.message || error);
+        return c.json({ error: 'Telegram tasdiqlash kodi yuborilmadi. Keyinroq qayta urinib ko‘ring.' }, 503);
       }
     }
     return c.json({

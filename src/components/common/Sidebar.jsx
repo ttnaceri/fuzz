@@ -10,6 +10,7 @@ const LINKS = [
   { to: '/wishlist', label: 'Wishlist', icon: 'fa-heart' },
   { to: '/cart', label: 'Cart', icon: 'fa-cart-shopping' },
   { to: '/purchases', label: 'Purchases', icon: 'fa-receipt' },
+  { to: '/api-resale', labelKey: 'wallet.apiResale', icon: 'fa-right-left' },
   { to: '/settings', label: 'Settings', icon: 'fa-gear' },
   { to: '/security', label: 'Security', icon: 'fa-shield-halved' },
 ];

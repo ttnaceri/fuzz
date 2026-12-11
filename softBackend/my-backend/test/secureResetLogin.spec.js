@@ -194,7 +194,7 @@ describe('Telegram Fuzz Secure recovery login', () => {
     expect(telegramRequest.text).toMatch(/<code>\d{5}<\/code>/);
   });
 
-  it('creates a session after a valid code without replacing the enrolled Secure secret', async () => {
+  it('resets Secure after a valid code and returns a setup token without opening a session', async () => {
     const challenge = await makeChallenge();
     const { db, statements } = createDb(challenge);
     const response = await postVerify(db);
@@ -202,13 +202,14 @@ describe('Telegram Fuzz Secure recovery login', () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
+      secureSetupRequired: true,
       user: { id: 'user-1', fuzz_login: 'fuzzuser', username: 'display-name' },
-      mode: 'my_device',
-      ttlSeconds: 60 * 60 * 24 * 365,
     });
-    expect(body.token).toBeTruthy();
-    expect(statements.some(({ sql }) => /UPDATE users SET secure_secret/i.test(sql))).toBe(false);
-    expect(statements.some(({ sql }) => typeof sql === 'string' && sql.includes("'fuzz_secure_reset_login'"))).toBe(true);
+    expect(body.setupToken).toBeTruthy();
+    expect(body.token).toBeUndefined();
+    expect(statements.some(({ sql }) => /UPDATE users SET secure_secret = NULL/i.test(sql))).toBe(true);
+    expect(statements.some(({ sql }) => sql.includes('DELETE FROM fuzz_recovery_codes'))).toBe(true);
+    expect(statements.some(({ sql }) => typeof sql === 'string' && sql.includes("'fuzz_secure_reset'"))).toBe(true);
   });
 
   it('rejects an incorrect code without creating a session', async () => {

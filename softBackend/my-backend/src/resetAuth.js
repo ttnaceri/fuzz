@@ -6,9 +6,15 @@ import {
   hashNumericCode,
   hashOpaqueToken,
 } from './utils/oneTimeTokens.js';
-import { createUserSessionToken, ensureAuthStateSchema } from './utils/authState.js';
+import { ensureAuthStateSchema } from './utils/authState.js';
 import { ensureFuzzLoginSchema } from './utils/fuzzLogin.js';
-import { ensureFuzzSecureSchema } from './utils/fuzzSecure.js';
+import {
+  createFuzzSecureChallenge,
+  ensureFuzzSecureSchema,
+  generateFuzzSecureSecret,
+  restoreExpiredUserBan,
+} from './utils/fuzzSecure.js';
+import { ensureRecoveryCodesTable } from './utils/recoveryCodes.js';
 
 const RECOVERY_TTL_MS = 5 * 60 * 1000;
 const MIN_PASSWORD_LENGTH = 10;
@@ -18,7 +24,6 @@ const GENERIC_RESPONSE = {
 };
 const CODE_TTL_MS = 5 * 60 * 1000;
 const CODE_MAX_ATTEMPTS = 5;
-const TELEGRAM_LOGIN_TTL_SECONDS = 60 * 60 * 24 * 365;
 
 export async function ensureResetTable(db) {
   await ensureFuzzLoginSchema(db);
@@ -263,6 +268,7 @@ app.post('/auth/secure-reset/start', async (c) => {
 app.post('/auth/secure-reset/verify', async (c) => {
   try {
     await ensureResetTable(c.env.DB);
+    await ensureRecoveryCodesTable(c.env.DB);
     const { requestToken, code } = await c.req.json();
     if (typeof requestToken !== 'string' || !requestToken || !/^\d{5}$/.test(String(code || ''))) {
       return c.json({ error: 'Tasdiqlash kodi noto‘g‘ri yoki eskirgan' }, 400);
@@ -287,17 +293,16 @@ app.post('/auth/secure-reset/verify', async (c) => {
     }
 
     const user = await c.env.DB.prepare(`
-      SELECT id, fuzz_login, username, email, telegram_id, role, role_id, balance
+      SELECT id, fuzz_login, username, email, telegram_id, role, role_id, balance,
+        secure_secret, auth_version
       FROM users WHERE id = ?
     `).bind(challenge.user_id).first();
     if (!user) return c.json({ error: 'Akkaunt topilmadi' }, 404);
-    const token = await createUserSessionToken(
-      c.env.DB,
-      c.env,
-      challenge.user_id,
-      TELEGRAM_LOGIN_TTL_SECONDS,
-    );
+    const banState = await restoreExpiredUserBan(c.env.DB, user);
+    if (banState?.role === 'banned') return c.json({ error: 'Akkaunt bloklangan' }, 403);
+
     const claimId = crypto.randomUUID();
+    const nextAuthVersion = Number(user.auth_version || 0) + 1;
     const result = await c.env.DB.batch([
       c.env.DB.prepare(`
         UPDATE secure_reset_challenges SET used_at = ?
@@ -312,29 +317,56 @@ app.post('/auth/secure-reset/verify', async (c) => {
         CODE_MAX_ATTEMPTS,
       ),
       c.env.DB.prepare(`
+        UPDATE users SET secure_secret = NULL, secure_enabled_at = NULL,
+          auth_version = ?, security_restricted_until = ?
+        WHERE id = ? AND telegram_id = ? AND auth_version = ? AND role != 'banned'
+      `).bind(
+        nextAuthVersion,
+        now + 24 * 60 * 60 * 1000,
+        user.id,
+        challenge.telegram_id,
+        Number(user.auth_version || 0),
+      ),
+      c.env.DB.prepare(`
+        UPDATE secure_reset_challenges SET used_at = ?
+        WHERE user_id = ? AND used_at IS NULL
+      `).bind(now, user.id),
+      c.env.DB.prepare(`
+        UPDATE fuzz_secure_challenges SET used_at = ?
+        WHERE user_id = ? AND used_at IS NULL
+      `).bind(now, user.id),
+      c.env.DB.prepare('DELETE FROM fuzz_recovery_codes WHERE user_id = ?')
+        .bind(user.id),
+      c.env.DB.prepare(`
         INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
-        SELECT ?, ?, 'fuzz_secure_reset_login', NULL, ?
-        WHERE EXISTS (SELECT 1 FROM secure_reset_challenges WHERE id = ? AND used_at = ?)
-      `).bind(crypto.randomUUID(), challenge.user_id, now, challenge.id, claimId),
+        SELECT ?, ?, 'fuzz_secure_reset', NULL, ?
+        WHERE EXISTS (
+          SELECT 1 FROM users WHERE id = ? AND secure_secret IS NULL AND auth_version = ?
+        )
+      `).bind(crypto.randomUUID(), user.id, now, user.id, nextAuthVersion),
     ]);
-    if (result?.[0]?.meta?.changes !== 1 || result?.[1]?.meta?.changes !== 1) {
+    if (result?.[0]?.meta?.changes !== 1
+      || result?.[1]?.meta?.changes !== 1
+      || result?.[5]?.meta?.changes !== 1) {
       return c.json({ error: 'Tasdiqlash kodi eskirgan yoki ishlatilgan' }, 410);
     }
+
+    const setup = await createFuzzSecureChallenge({
+      db: c.env.DB,
+      env: c.env,
+      userId: user.id,
+      purpose: 'enroll',
+      secret: generateFuzzSecureSecret(),
+    });
     return c.json({
-      token,
+      secureSetupRequired: true,
+      setupToken: setup.token,
       user: {
         id: user.id,
         fuzz_login: user.fuzz_login || null,
         username: user.username,
-        email: user.email,
-        telegram_id: user.telegram_id || null,
-        role: user.role,
-        roleId: user.role_id || null,
-        permissions: [],
-        balance: Number(user.balance || 0),
       },
-      mode: 'my_device',
-      ttlSeconds: TELEGRAM_LOGIN_TTL_SECONDS,
+      expiresAt: setup.expiresAt,
     });
   } catch (error) {
     console.error('[secure-reset] Verification failed:', error?.message || error);

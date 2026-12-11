@@ -649,7 +649,7 @@ app.post('/fuzz/api/auth/secure/telegram-send', async (c) => {
 
 app.post('/fuzz/api/auth/secure/enroll', async (c) => {
   try {
-    const { setupToken, code } = await c.req.json();
+    const { setupToken, code, fuzzLogin: requestedFuzzLogin } = await c.req.json();
     if (!/^\d{6}$/.test(String(code || ''))) {
       return c.json({ error: 'Xavfsizlik kodi 6 xonali bo‘lishi kerak' }, 400);
     }
@@ -675,6 +675,20 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
     if (!isSecureReset && user.secure_secret) return c.json({ error: 'Fuzz Secure allaqachon sozlangan' }, 409);
     if (isSecureReset && !user.secure_secret) return c.json({ error: 'Fuzz Secure allaqachon tiklanmoqda' }, 409);
 
+    let fuzzLogin = null;
+    if (!user.fuzz_login) {
+      fuzzLogin = typeof requestedFuzzLogin === 'string' ? requestedFuzzLogin.trim() : '';
+      if (!isValidFuzzLogin(fuzzLogin)) {
+        return c.json({ error: 'Fuzz Login 3–24 belgi bo‘lib, faqat harf, raqam va _ ishlatishi mumkin' }, 400);
+      }
+      const duplicate = await c.env.DB.prepare(`
+        SELECT id FROM users WHERE lower(fuzz_login) = lower(?) AND id != ?
+      `).bind(fuzzLogin, user.id).first();
+      if (duplicate) return c.json({ error: 'Bu Fuzz Login band. Boshqa login tanlang.' }, 409);
+    } else if (requestedFuzzLogin != null) {
+      return c.json({ error: 'Fuzz Login bir marta tanlangach o‘zgartirilmaydi' }, 409);
+    }
+
     const secret = await decryptFuzzSecureSecret(result.challenge.pending_secret, c.env);
     if (!(await verifyFuzzSecureCode(secret, String(code)))) {
       const recorded = await recordFuzzSecureAttempt(c.env.DB, result.challenge.id);
@@ -693,7 +707,8 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
           WHERE id = ? AND purpose = ? AND used_at IS NULL AND expires_at > ? AND attempts < 5
       `).bind(claimId, result.challenge.id, result.challenge.purpose, now),
       c.env.DB.prepare(`
-        UPDATE users SET secure_secret = ?, secure_enabled_at = ?,
+        UPDATE users SET fuzz_login = COALESCE(fuzz_login, ?),
+          secure_secret = ?, secure_enabled_at = ?,
           auth_version = COALESCE(auth_version, 0) + 1
           WHERE id = ? AND role != 'banned'
             AND ${isSecureReset ? 'secure_secret IS NOT NULL' : 'secure_secret IS NULL'}
@@ -701,7 +716,15 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
             SELECT 1 FROM fuzz_secure_challenges
               WHERE id = ? AND used_at = ? AND purpose = ?
           )
-      `).bind(result.challenge.pending_secret, now, result.payload.sub, result.challenge.id, claimId, result.challenge.purpose),
+      `).bind(
+        fuzzLogin,
+        result.challenge.pending_secret,
+        now,
+        result.payload.sub,
+        result.challenge.id,
+        claimId,
+        result.challenge.purpose,
+      ),
       c.env.DB.prepare(`
           INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
           SELECT ?, ?, ?, NULL, ?
@@ -737,7 +760,7 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
     }
     return c.json({
       token,
-      user: publicUser(user),
+      user: publicUser({ ...user, fuzz_login: user.fuzz_login || fuzzLogin }),
       recoveryCodes,
       mode: result.challenge.mode,
       ttlSeconds,

@@ -15,7 +15,7 @@ export default function AuthLayout() {
     });
   }, []);
 
-  if (!loading && user && !user.fuzz_login && !isChoosingFuzzLogin) {
+  if (!loading && user && !user.fuzz_login && !user.recovery_restricted && !isChoosingFuzzLogin) {
     return <Navigate to="/choose-fuzz-login" replace state={{ from: location.pathname + location.search }} />;
   }
 

@@ -9,7 +9,7 @@ const USER_ID = 'recovered-user';
 const CHALLENGE_ID = 'secure-reset-enrollment';
 const SECRET = 'JBSWY3DPEHPK3PXP';
 
-function createDb(challenge) {
+function createDb(challenge, userOverrides = {}) {
   const statements = [];
   const user = {
     id: USER_ID,
@@ -23,6 +23,7 @@ function createDb(challenge) {
     secure_secret: null,
     auth_version: 0,
     ban_expires_at: null,
+    ...userOverrides,
   };
 
   const db = {
@@ -51,6 +52,7 @@ function createDb(challenge) {
         },
         async first() {
           if (sql.includes('FROM fuzz_secure_challenges')) return challenge;
+          if (sql.includes('FROM users WHERE id = ?') && sql.includes('auth_version')) return user;
           if (sql.includes('SELECT users.*')) return user;
           if (sql.includes('SELECT id FROM users WHERE lower(fuzz_login)')) return null;
           if (sql.includes('SELECT auth_version FROM users')) return { auth_version: user.auth_version };
@@ -76,6 +78,45 @@ function createDb(challenge) {
 }
 
 describe('Telegram Secure reset enrollment', () => {
+  it('lets a recovery-restricted session resolve only its sanitized identity', async () => {
+    const env = { JWT_SECRET };
+    const { db, user } = createDb(null);
+    env.DB = db;
+    const recoveryToken = await createToken({
+      sub: USER_ID,
+      purpose: 'fuzz_secure_recovery',
+      ver: user.auth_version,
+    }, env, 900);
+    const request = async (path) => {
+      const context = createExecutionContext();
+      const response = await worker.fetch(new Request(`https://fuzz.test${path}`, {
+        headers: { Authorization: `Bearer ${recoveryToken}` },
+      }), env, context);
+      await waitOnExecutionContext(context);
+      return response;
+    };
+
+    const identityResponse = await request('/fuzz/api/auth/me');
+    const identity = await identityResponse.json();
+    expect(identityResponse.status).toBe(200);
+    expect(identity.user).toMatchObject({
+      id: USER_ID,
+      role: 'user',
+      permissions: [],
+      balance: 0,
+      recovery_restricted: true,
+    });
+    expect(identity.user.email).toBeUndefined();
+    expect(identity.user.telegram_id).toBeUndefined();
+
+    const protectedResponse = await request('/fuzz/api/auth/security-events');
+    expect(protectedResponse.status).toBe(401);
+
+    user.secure_secret = 'new-secure-secret';
+    const invalidatedResponse = await request('/fuzz/api/auth/me');
+    expect(invalidatedResponse.status).toBe(401);
+  });
+
   it('sets the first Fuzz Login while enrolling Secure and only then issues a session', async () => {
     const env = { JWT_SECRET };
     const challenge = {

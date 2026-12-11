@@ -3,12 +3,16 @@ import useAuth from '../hooks/useAuth.js';
 import Loading from './Loading.jsx';
 
 export default function ProtectedRoute({ children, adminOnly = false }) {
-  const { isAuthenticated, isAdmin, loading } = useAuth();
+  const { user, isAuthenticated, isAdmin, loading } = useAuth();
   const location = useLocation();
 
   // 1. Sessiya tekshirilayotganda yuklanish indikatorini ko'rsatish
   if (loading) {
     return <Loading label="Sessiya tekshirilmoqda..." />;
+  }
+
+  if (user?.recovery_restricted) {
+    return <Navigate to="/" replace />;
   }
 
   // 2. Agar foydalanuvchi tizimga kirmagan bo'lsa, Login sahifasiga yo'naltirish

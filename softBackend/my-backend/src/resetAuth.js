@@ -8,10 +8,9 @@ import {
 } from './utils/oneTimeTokens.js';
 import { ensureAuthStateSchema } from './utils/authState.js';
 import { ensureFuzzLoginSchema } from './utils/fuzzLogin.js';
+import { createToken } from './utils/jwt.js';
 import {
-  createFuzzSecureChallenge,
   ensureFuzzSecureSchema,
-  generateFuzzSecureSecret,
   restoreExpiredUserBan,
 } from './utils/fuzzSecure.js';
 import { ensureRecoveryCodesTable } from './utils/recoveryCodes.js';
@@ -351,22 +350,24 @@ app.post('/auth/secure-reset/verify', async (c) => {
       return c.json({ error: 'Tasdiqlash kodi eskirgan yoki ishlatilgan' }, 410);
     }
 
-    const setup = await createFuzzSecureChallenge({
-      db: c.env.DB,
-      env: c.env,
-      userId: user.id,
-      purpose: 'enroll',
-      secret: generateFuzzSecureSecret(),
-    });
+    const token = await createToken({
+      sub: user.id,
+      purpose: 'fuzz_secure_recovery',
+      ver: nextAuthVersion,
+    }, c.env, 15 * 60);
     return c.json({
-      secureSetupRequired: true,
-      setupToken: setup.token,
+      recoveryRestricted: true,
+      token,
       user: {
         id: user.id,
         fuzz_login: user.fuzz_login || null,
         username: user.username,
+        role: 'user',
+        permissions: [],
+        balance: 0,
+        recovery_restricted: true,
       },
-      expiresAt: setup.expiresAt,
+      ttlSeconds: 15 * 60,
     });
   } catch (error) {
     console.error('[secure-reset] Verification failed:', error?.message || error);

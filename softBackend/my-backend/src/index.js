@@ -28,6 +28,7 @@ import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js
 import integrationApp from './integrationIndex.js';
 import { deleteExpiredPromoCodes } from './utils/promoCodes.js';
 import { createNumericCode } from './utils/oneTimeTokens.js';
+import { verifyToken } from './utils/jwt.js';
 import {
   requestAdminTelegramIdChange,
   verifyAdminTelegramIdChange,
@@ -1007,9 +1008,49 @@ app.post('/fuzz/api/auth/first-password', async (c) => {
   }
 });
 
-app.get('/fuzz/api/auth/me', requireAuth, async (c) => {
+app.get('/fuzz/api/auth/me', async (c) => {
   const user = await getAuthUser(c);
-  return c.json({ user: publicUser(user) });
+  if (user) return c.json({ user: publicUser(user) });
+
+  const authorization = c.req.header('Authorization') || '';
+  if (!authorization.startsWith('Bearer ')) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+  let payload;
+  try {
+    payload = await verifyToken(authorization.slice(7).trim(), c.env);
+  } catch {
+    return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+  }
+  if (payload?.purpose !== 'fuzz_secure_recovery' || !payload.sub) {
+    return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+  }
+
+  await ensureAuthStateSchema(c.env.DB);
+  const recoveryUser = await c.env.DB.prepare(`
+    SELECT id, fuzz_login, username, role, role_id, auth_version, secure_secret,
+      ban_reason, ban_expires_at, ban_previous_role, ban_previous_role_id
+    FROM users WHERE id = ?
+  `).bind(payload.sub).first();
+  if (!recoveryUser
+    || recoveryUser.secure_secret
+    || Number(payload.ver || 0) !== Number(recoveryUser.auth_version || 0)) {
+    return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+  }
+  const banState = await restoreExpiredUserBan(c.env.DB, recoveryUser);
+  if (!banState || banState.role === 'banned') return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+
+  return c.json({
+    user: {
+      id: recoveryUser.id,
+      fuzz_login: recoveryUser.fuzz_login || null,
+      username: recoveryUser.username,
+      role: 'user',
+      roleName: 'user',
+      roleId: null,
+      permissions: [],
+      balance: 0,
+      recovery_restricted: true,
+    },
+  });
 });
 
 app.get('/fuzz/api/auth/security-events', requireAuth, async (c) => {

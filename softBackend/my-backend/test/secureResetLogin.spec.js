@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import resetAuth from '../src/resetAuth.js';
 import { hashNumericCode, hashOpaqueToken } from '../src/utils/oneTimeTokens.js';
+import { verifyToken } from '../src/utils/jwt.js';
 
 const JWT_SECRET = 'secure-reset-login-test-secret';
 const requestToken = 'single-use-secure-reset-request-token';
@@ -194,7 +195,7 @@ describe('Telegram Fuzz Secure recovery login', () => {
     expect(telegramRequest.text).toMatch(/<code>\d{5}<\/code>/);
   });
 
-  it('resets Secure after a valid code and returns a setup token without opening a session', async () => {
+  it('resets Secure after a valid code and returns a short-lived restricted recovery session', async () => {
     const challenge = await makeChallenge();
     const { db, statements } = createDb(challenge);
     const response = await postVerify(db);
@@ -202,14 +203,29 @@ describe('Telegram Fuzz Secure recovery login', () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
-      secureSetupRequired: true,
-      user: { id: 'user-1', fuzz_login: 'fuzzuser', username: 'display-name' },
+      recoveryRestricted: true,
+      ttlSeconds: 900,
+      user: {
+        id: 'user-1',
+        fuzz_login: 'fuzzuser',
+        username: 'display-name',
+        role: 'user',
+        permissions: [],
+        recovery_restricted: true,
+      },
     });
-    expect(body.setupToken).toBeTruthy();
-    expect(body.token).toBeUndefined();
+    const payload = await verifyToken(body.token, { JWT_SECRET });
+    expect(payload).toMatchObject({
+      sub: 'user-1',
+      purpose: 'fuzz_secure_recovery',
+      ver: 1,
+    });
+    expect(payload.exp - payload.iat).toBe(900);
+    expect(body.setupToken).toBeUndefined();
     expect(statements.some(({ sql }) => /UPDATE users SET secure_secret = NULL/i.test(sql))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('DELETE FROM fuzz_recovery_codes'))).toBe(true);
     expect(statements.some(({ sql }) => typeof sql === 'string' && sql.includes("'fuzz_secure_reset'"))).toBe(true);
+    expect(statements.some(({ sql }) => sql.includes('INSERT INTO fuzz_secure_challenges'))).toBe(false);
   });
 
   it('rejects an incorrect code without creating a session', async () => {

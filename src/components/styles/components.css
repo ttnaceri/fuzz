@@ -214,10 +214,14 @@
 .header {
   position: sticky;
   top: 0;
-  z-index: 50;
+  z-index: 1001;
   background: var(--color-bg-alt);
   border-bottom: 1px solid var(--color-border);
   height: auto;
+}
+
+.app-shell--fuzz-vision .header {
+  display: none !important;
 }
 .header__inner {
   display: flex;
@@ -696,7 +700,7 @@
   
   /* Layoutga pastdan joy ochish */
   .layout {
-    padding-bottom: 80px; 
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -717,7 +721,7 @@
 
   /* 2. Layoutga pastdan joy ochish (pastki menyu ustki qismini to'smasligi uchun) */
   .layout {
-    padding-bottom: 80px; 
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   }
 
   /* 3. Pastki Mobil Menyu (Bottom Nav) */
@@ -730,10 +734,12 @@
     background: #19100e; /* Fuzz qora foni */
     border-top: 1px solid #48201a;
     height: 65px;
+    height: calc(65px + env(safe-area-inset-bottom, 0px));
     z-index: 1000;
     justify-content: space-around;
     align-items: center;
     padding-bottom: env(safe-area-inset-bottom); /* iPhone uchun */
+    box-sizing: border-box;
   }
 
   .bottom-nav__item {

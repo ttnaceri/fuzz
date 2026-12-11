@@ -104,7 +104,7 @@ test('embeds the splash logo so it loads from the data URL origin', async () => 
 test('shows Fuzz-branded update status and bounded download progress', () => {
   const html = createSplashHtml(Buffer.from('logo'));
 
-  assert.match(html, /Fuzz yangilanmoqda/);
+  assert.match(html, /Fuzz is updating/);
   assert.match(html, /window\.setUpdateStatus = \(message, percent\)/);
   assert.match(html, /Math\.max\(0, Math\.min\(100, percent\)\)/);
   assert.match(html, /id="progress"/);

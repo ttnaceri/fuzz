@@ -1,35 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
-import { isMobileDevice } from '../utils/device.js';
+import { isMobileOrTabletDevice } from '../utils/device.js';
 
 export default function BottomNav() {
   const navigate = useNavigate();
   const { t } = useLanguage();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isApp, setIsApp] = useState(false);
-
-  useEffect(() => {
-    const checkApp = () => {
-      if (typeof window === 'undefined') return false;
-      if (!isMobileDevice()) return false;
-
-      const isTelegram = !!window.Telegram?.WebApp;
-      const isFullscreen = window.matchMedia('(display-mode: fullscreen)').matches;
-      const isStandalone = window.matchMedia('(display-mode: standalone)').matches;
-      const isMinimalUI = window.matchMedia('(display-mode: minimal-ui)').matches;
-      return isTelegram || isFullscreen || isStandalone || isMinimalUI;
-    };
-
-    setIsApp(checkApp());
-    const handleResize = () => setIsApp(checkApp());
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
   const toggleMenu = () => setIsMenuOpen(!isMenuOpen);
 
-  if (!isApp) return null;
+  if (!isMobileOrTabletDevice()) return null;
 
   const handleNewsClick = () => {
     window.open('https://t.me/updateDevNews', '_blank', 'noopener,noreferrer');
@@ -123,7 +103,8 @@ export default function BottomNav() {
         alignItems: 'center',
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         zIndex: 9999,
-        height: '64px',
+        height: 'calc(64px + env(safe-area-inset-bottom, 0px))',
+        boxSizing: 'border-box',
       }}>
         <NavLink to="/" style={({ isActive }) => ({
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',

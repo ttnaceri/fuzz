@@ -38,8 +38,8 @@ export default function ChooseFuzzLoginPage() {
   };
 
   return (
-    <div style={{ minHeight: 'calc(100vh - 64px)', display: 'grid', placeItems: 'center', padding: '2rem 1rem' }}>
-      <section style={{ width: '100%', maxWidth: 440, padding: '2rem', background: '#241411', border: '1px solid #48201a', borderRadius: 8 }}>
+    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '0.75rem 1rem', boxSizing: 'border-box' }}>
+      <section style={{ width: '100%', maxWidth: 440, padding: '1.25rem', background: '#241411', border: '1px solid #48201a', borderRadius: 8, boxSizing: 'border-box' }}>
         <h1 style={{ color: '#f0b44d', textAlign: 'center' }}>{t('auth.chooseFuzzLoginTitle')}</h1>
         <p style={{ color: '#b9a6a2', lineHeight: 1.6 }}>{t('auth.chooseFuzzLoginDescription', { username: user?.username || '' })}</p>
         <form onSubmit={submit}>

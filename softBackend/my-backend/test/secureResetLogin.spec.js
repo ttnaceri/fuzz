@@ -1,0 +1,127 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import resetAuth from '../src/resetAuth.js';
+import { hashNumericCode, hashOpaqueToken } from '../src/utils/oneTimeTokens.js';
+
+const JWT_SECRET = 'secure-reset-login-test-secret';
+const requestToken = 'single-use-secure-reset-request-token';
+const code = '12345';
+
+function createDb(challenge) {
+  const statements = [];
+  const user = {
+    id: 'user-1',
+    fuzz_login: 'fuzzuser',
+    username: 'display-name',
+    email: 'user@example.com',
+    telegram_id: '123456789',
+    role: 'user',
+    role_id: null,
+    balance: 4.5,
+    auth_version: 0,
+  };
+  const db = {
+    prepare(sql) {
+      const statement = {
+        sql,
+        args: [],
+        bind(...args) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          statements.push({ sql, args: this.args });
+          return { meta: { changes: 1 } };
+        },
+        async all() {
+          if (sql.includes('PRAGMA table_info(users)')) {
+            return { results: [
+              'id', 'username', 'fuzz_login', 'email', 'telegram_id', 'balance',
+              'password', 'auth_version', 'security_restricted_until', 'secure_secret',
+              'secure_enabled_at', 'ban_reason', 'ban_expires_at', 'ban_previous_role',
+              'ban_previous_role_id',
+            ].map((name) => ({ name })) };
+          }
+          return { results: [] };
+        },
+        async first() {
+          if (sql.includes('FROM secure_reset_challenges')) {
+            return this.args[0] === challenge.request_token_hash ? challenge : null;
+          }
+          if (sql.includes('FROM users WHERE id = ?') && sql.includes('auth_version')) return user;
+          if (sql.includes('FROM users WHERE id = ?')) return user;
+          return null;
+        },
+      };
+      return statement;
+    },
+    async batch(batchStatements) {
+      const result = batchStatements.map((statement) => {
+        statements.push({ sql: statement.sql, args: statement.args });
+        return { meta: { changes: 1 } };
+      });
+      return result;
+    },
+  };
+  return { db, statements, user };
+}
+
+async function postVerify(db, submittedCode = code, submittedToken = requestToken) {
+  return resetAuth.request('/auth/secure-reset/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestToken: submittedToken, code: submittedCode }),
+  }, { DB: db, JWT_SECRET });
+}
+
+async function makeChallenge() {
+  const id = 'reset-challenge-1';
+  return {
+    id,
+    user_id: 'user-1',
+    telegram_id: '123456789',
+    request_token_hash: await hashOpaqueToken(requestToken),
+    code_hash: await hashNumericCode(JWT_SECRET, id, 'secure-reset', code),
+    attempts: 0,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('Telegram Fuzz Secure recovery login', () => {
+  it('creates a session after a valid code without replacing the enrolled Secure secret', async () => {
+    const challenge = await makeChallenge();
+    const { db, statements } = createDb(challenge);
+    const response = await postVerify(db);
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      user: { id: 'user-1', fuzz_login: 'fuzzuser', username: 'display-name' },
+      mode: 'my_device',
+      ttlSeconds: 60 * 60 * 24 * 365,
+    });
+    expect(body.token).toBeTruthy();
+    expect(statements.some(({ sql }) => /UPDATE users SET secure_secret/i.test(sql))).toBe(false);
+    expect(statements.some(({ sql }) => typeof sql === 'string' && sql.includes("'fuzz_secure_reset_login'"))).toBe(true);
+  });
+
+  it('rejects an incorrect code without creating a session', async () => {
+    const challenge = await makeChallenge();
+    const { db, statements } = createDb(challenge);
+    const response = await postVerify(db, '99999');
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body.token).toBeUndefined();
+    expect(statements.some(({ sql }) => sql.includes('UPDATE secure_reset_challenges SET attempts'))).toBe(true);
+  });
+
+  it('rejects a request token that does not match the challenge', async () => {
+    const challenge = await makeChallenge();
+    const { db } = createDb(challenge);
+    const response = await postVerify(db, code, 'different-request-token');
+    expect(response.status).toBe(401);
+  });
+});

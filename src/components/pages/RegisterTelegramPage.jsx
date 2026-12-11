@@ -141,11 +141,11 @@ export default function RegisterTelegramPage() {
     boxSizing: 'border-box',
   };
 
-  const card = { backgroundColor: '#241411', padding: '2rem', borderRadius: '8px', width: '100%', maxWidth: '480px', border: '1px solid #48201a' };
+  const card = { backgroundColor: '#241411', padding: '1.25rem', borderRadius: '8px', width: '100%', maxWidth: '460px', border: '1px solid #48201a', boxSizing: 'border-box' };
   const button = { width: '100%', padding: '0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: loading ? 'wait' : 'pointer', fontWeight: 'bold' };
 
   return (
-    <div style={{ minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#100b0a', padding: '2rem 1rem' }}>
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#100b0a', padding: '0.75rem 1rem', boxSizing: 'border-box' }}>
       <div style={card}>
         <h1 style={{ color: '#f0b44d', textAlign: 'center', marginBottom: '0.5rem', fontSize: '1.4rem' }}>
           {step === 4 ? t('auth.registerRecoveryTitle') : t('auth.registerTitle')}

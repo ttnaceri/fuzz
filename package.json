@@ -1,7 +1,7 @@
 {
   "name": "fuzz",
   "private": true,
-  "version": "0.3.51",
+  "version": "0.3.52",
   "author": {
     "name": "Fuzz"
   },
@@ -51,6 +51,7 @@
       "desktop/runtime-layout.cjs",
       "desktop/updater-loader.cjs",
       "desktop/splash.cjs",
+      "desktop/splash-preload.cjs",
       "desktop/game-shortcuts.cjs",
       "package.json"
     ],
@@ -80,6 +81,7 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "installerSidebar": "image/installer.bmp",
       "installerIcon": "desktop/fuzz.ico",
       "uninstallerIcon": "desktop/uninstaller.ico",
       "installerHeaderIcon": "desktop/fuzz.ico",

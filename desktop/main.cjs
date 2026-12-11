@@ -108,11 +108,11 @@ async function startApplication() {
   registerFuzzProtocol();
   if (isPackaged) {
     splashWindow = createStartupSplash();
-    const logo = await fs.readFile(path.join(rendererRoot, 'image', 'logo.png'));
+    const logo = await fs.readFile(path.join(rendererRoot, 'image', 'installer.png'));
     const splashHtml = createSplashHtml(logo);
     await splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(splashHtml)}`);
     if (process.platform === 'win32') {
-      await setSplashStatus('O‘rnatilgan o‘yinlar tayyorlanmoqda...');
+      await setSplashStatus('Preparing installed games...');
       await migrateInstalledGameShortcuts();
     }
     const updateInstalled = await checkForStartupUpdates();
@@ -132,6 +132,11 @@ async function startApplication() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.on('fuzz:splash-close', (event) => {
+    if (BrowserWindow.fromWebContents(event.sender) !== splashWindow) return;
+    app.quit();
+  });
+
   ipcMain.handle('fuzz:window-control', (event, action) => {
     assertTrustedFrame(event);
     if (!mainWindow || mainWindow.isDestroyed()) return false;
@@ -281,16 +286,18 @@ function registerFuzzProtocol() {
 function createStartupSplash() {
   const window = new BrowserWindow({
     width: 560,
-    height: 320,
+    height: 360,
+    frame: false,
     resizable: false,
     maximizable: false,
     center: true,
     show: true,
     autoHideMenuBar: true,
     backgroundColor: '#100b0a',
-    title: 'Fuzz - Yangilanish',
-    icon: path.join(rendererRoot, 'image', 'logo.png'),
+    title: 'Fuzz - Updating',
+    icon: path.join(__dirname, 'fuzz.ico'),
     webPreferences: {
+      preload: path.join(__dirname, 'splash-preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -314,17 +321,17 @@ async function checkForStartupUpdates() {
       const autoUpdater = loadAutoUpdater();
       autoUpdater.autoDownload = false;
       autoUpdater.autoInstallOnAppQuit = false;
-      await setSplashStatus('Yangilanishlar tekshirilmoqda...');
+      await setSplashStatus('Checking for updates...');
       const result = await autoUpdater.checkForUpdates();
       if (!result?.isUpdateAvailable) {
         lastUpdateCheckAt = Date.now();
-        await setSplashStatus('Yangilanish topilmadi. Fuzz ochilmoqda...');
+        await setSplashStatus('No updates found. Starting Fuzz...');
         return false;
       }
 
       const onProgress = (progress) => {
         const percent = Math.max(0, Math.min(100, Math.round(progress.percent)));
-        void setSplashStatus('Yangilanish yuklanmoqda...', percent);
+        void setSplashStatus('Downloading update...', percent);
       };
       autoUpdater.on('download-progress', onProgress);
       try {
@@ -333,22 +340,22 @@ async function checkForStartupUpdates() {
         autoUpdater.removeListener('download-progress', onProgress);
       }
 
-      await setSplashStatus('Yangilanish o‘rnatilmoqda...', 100);
+      await setSplashStatus('Installing update...', 100);
       autoUpdater.quitAndInstall(false, true);
       return true;
     } catch (error) {
       console.error('[updater] Startup update check failed:', error);
       const choice = await dialog.showMessageBox(splashWindow, {
         type: 'warning',
-        title: 'Fuzz yangilanishi',
-        message: 'Yangilanishni tekshirib bo‘lmadi.',
-        detail: `${error.message || error}\n\nInternetni tekshirib qayta urinib ko‘ring yoki Fuzz’ni hozircha yangilanishsiz oching.`,
-        buttons: ['Qayta urinish', 'Fuzz’ni ochish'],
+        title: 'Fuzz Update',
+        message: 'Could not check for updates.',
+        detail: `${error.message || error}\n\nCheck your internet connection and try again, or continue without updating.`,
+        buttons: ['Try Again', 'Start Fuzz'],
         defaultId: 0,
         cancelId: 1,
       });
       if (choice.response === 1) {
-        await setSplashStatus('Yangilanish tekshiruvi o‘tkazib yuborildi. Fuzz ochilmoqda...');
+        await setSplashStatus('Update check skipped. Starting Fuzz...');
         return false;
       }
     }
@@ -404,10 +411,10 @@ async function showUpdateReadyPrompt() {
   try {
     const options = {
       type: 'info',
-      title: 'Fuzz yangilanishi',
-      message: 'Fuzz yangilanishi yuklab olindi.',
-      detail: 'Yangilanishni hozir o‘rnatish uchun Fuzz qayta ishga tushadi.',
-      buttons: ['Hozir qayta ishga tushirish', 'Keyinroq'],
+      title: 'Fuzz Update',
+      message: 'The Fuzz update has been downloaded.',
+      detail: 'Fuzz will restart to install the update now.',
+      buttons: ['Restart and Install', 'Later'],
       defaultId: 0,
       cancelId: 1,
     };

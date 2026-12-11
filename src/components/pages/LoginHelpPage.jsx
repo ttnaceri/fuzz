@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
 import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
@@ -8,8 +7,8 @@ import { api } from '../services/api.js';
 
 const cardStyle = {
   width: '100%',
-  maxWidth: 520,
-  padding: '1.5rem',
+  maxWidth: 440,
+  padding: '1.2rem',
   border: '1px solid #48201a',
   borderRadius: 8,
   background: '#1d110e',
@@ -40,7 +39,7 @@ const primaryButtonStyle = {
 export default function LoginHelpPage() {
   const { t } = useLanguage();
   const { setSession } = useAuth();
-  const { error: toastError } = useToast();
+  const { success, error: toastError } = useToast();
   const navigate = useNavigate();
   const [step, setStep] = useState('options');
   const [purpose, setPurpose] = useState('username');
@@ -52,16 +51,19 @@ export default function LoginHelpPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [fuzzLogin, setFuzzLogin] = useState('');
   const [telegramId, setTelegramId] = useState('');
-  const [setupToken, setSetupToken] = useState('');
-  const [secureSecret, setSecureSecret] = useState('');
-  const [secureCode, setSecureCode] = useState('');
-  const [recoveryCodes, setRecoveryCodes] = useState([]);
   const [hackedIdentifier, setHackedIdentifier] = useState('');
   const [telegramContact, setTelegramContact] = useState('');
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
 
-  const showError = (error) => toastError(error?.message || t('common.error'));
+  const showError = (error) => {
+    const message = error?.status === 401 && step === 'secure-code'
+      ? t('auth.secureCodeInvalid')
+      : error?.status === 410
+        ? t('auth.secureCodeExpired')
+        : error?.message || t('common.error');
+    toastError(message);
+  };
 
   const requestAccountHelp = async (event) => {
     event.preventDefault();
@@ -74,14 +76,14 @@ export default function LoginHelpPage() {
         knownPassword,
       });
       if (result.needsMoreDetails) {
-        setStatus(result.message || t('auth.loginHelpMoreDetails'));
+        setStatus(t('auth.loginHelpMoreDetails'));
         if (details.filter((value) => value.trim()).length === details.length && details.length < 5) {
           setDetails([...details, '']);
         }
         return;
       }
       setRequestToken(result.requestToken || '');
-      setStatus(result.message || t('auth.codeSentGeneric'));
+      setStatus(t('auth.codeSentGeneric'));
       setCode('');
       setStep('account-code');
     } catch (error) {
@@ -111,7 +113,7 @@ export default function LoginHelpPage() {
         ...(purpose === 'password' ? { newPassword } : {}),
       });
       if (purpose === 'password') {
-        setStatus(result.message || t('auth.passwordResetSuccess'));
+        setStatus(t('auth.passwordResetSuccess'));
         setStep('done');
       } else {
         setFuzzLogin(result.fuzzLogin || '');
@@ -131,7 +133,7 @@ export default function LoginHelpPage() {
     try {
       const result = await api.post('/api/auth/secure-reset/start', { telegramId });
       setRequestToken(result.requestToken || '');
-      setStatus(result.message || t('auth.codeSentGeneric'));
+      setStatus(t('auth.codeSentGeneric'));
       setCode('');
       setStep('secure-code');
     } catch (error) {
@@ -146,29 +148,10 @@ export default function LoginHelpPage() {
     setLoading(true);
     try {
       const result = await api.post('/api/auth/secure-reset/verify', { requestToken, code });
-      const setup = await api.post('/api/auth/secure/setup-info', { setupToken: result.setupToken });
-      setSetupToken(result.setupToken);
-      setSecureSecret(setup.secret);
-      setSecureCode('');
-      setStep('secure-enroll');
-    } catch (error) {
-      showError(error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const finishSecureReset = async (event) => {
-    event.preventDefault();
-    setLoading(true);
-    try {
-      const result = await api.post('/api/auth/secure/enroll', {
-        setupToken,
-        code: secureCode,
-      });
+      if (!result?.token || !result?.user) throw new Error(t('auth.secureChallengeError'));
       setSession(result.user, result.token, result.mode || 'my_device');
-      setRecoveryCodes(result.recoveryCodes || []);
-      setStep('secure-complete');
+      success(t('auth.loginSuccess'));
+      navigate('/', { replace: true });
     } catch (error) {
       showError(error);
     } finally {
@@ -184,7 +167,7 @@ export default function LoginHelpPage() {
         identifier: hackedIdentifier.trim(),
         telegramContact: telegramContact.trim(),
       });
-      setStatus(result.message || t('auth.loginHelpHackedSent'));
+      setStatus(t('auth.loginHelpHackedSent'));
       setStep('done');
     } catch (error) {
       showError(error);
@@ -264,7 +247,7 @@ export default function LoginHelpPage() {
   );
 
   return (
-    <div style={{ minHeight: 'calc(100vh - 64px)', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '1.5rem 1rem' }}>
+    <div style={{ minHeight: '100vh', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '0.75rem 1rem', boxSizing: 'border-box' }}>
       <section style={cardStyle}>
         <h2 style={{ color: '#f0b44d', textAlign: 'center', marginTop: 0 }}>{t('auth.loginHelpTitle')}</h2>
         {step === 'options' && (
@@ -291,34 +274,6 @@ export default function LoginHelpPage() {
           </form>
         )}
         {step === 'secure-code' && renderCodeForm(verifySecureReset, true)}
-        {step === 'secure-enroll' && (
-          <form onSubmit={finishSecureReset}>
-            <p style={{ color: '#b9a6a2', lineHeight: 1.5 }}>{t('auth.secureSetupInfo')}</p>
-            <div style={{ display: 'grid', justifyItems: 'center', gap: '0.75rem', margin: '1rem 0' }}>
-              <div style={{ padding: '0.75rem', background: '#fff', borderRadius: 8 }}>
-                <QRCodeSVG value={`otpauth://totp/Fuzz?secret=${secureSecret}&issuer=Fuzz&algorithm=SHA1&digits=6&period=30`} size={180} />
-              </div>
-              <code style={{ color: '#f0b44d', wordBreak: 'break-all', textAlign: 'center' }}>{secureSecret}</code>
-            </div>
-            <label htmlFor="secure-reset-totp" className="form-label">{t('auth.secureCode')}</label>
-            <input id="secure-reset-totp" inputMode="numeric" maxLength={6} value={secureCode} onChange={(event) => setSecureCode(event.target.value.replace(/\D/g, '').slice(0, 6))} style={{ ...inputStyle, marginBottom: '1rem', textAlign: 'center', letterSpacing: '0.4rem' }} required />
-            <button type="submit" disabled={loading || secureCode.length !== 6} style={primaryButtonStyle}>{loading ? t('common.loading') : t('auth.secureEnable')}</button>
-          </form>
-        )}
-        {step === 'secure-complete' && (
-          <div>
-            <p role="status" style={{ color: '#b9a6a2' }}>{t('common.success')}</p>
-            {recoveryCodes.length > 0 && (
-              <>
-                <p style={{ color: '#d2c2bd' }}>{t('auth.recoveryCodesDescription')}</p>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.4rem' }}>
-                  {recoveryCodes.map((item) => <code key={item} style={{ color: '#f0b44d' }}>{item}</code>)}
-                </div>
-              </>
-            )}
-            <button type="button" onClick={() => navigate('/', { replace: true })} style={{ ...primaryButtonStyle, marginTop: '1rem' }}>{t('auth.signIn')}</button>
-          </div>
-        )}
         {step === 'hacked' && (
           <form onSubmit={submitHackedReport}>
             <label htmlFor="hacked-identifier" className="form-label">{t('auth.loginHelpHackedContact')}</label>
@@ -329,7 +284,7 @@ export default function LoginHelpPage() {
           </form>
         )}
         {step === 'done' && <p role="status" style={{ color: '#b9a6a2', textAlign: 'center' }}>{status}</p>}
-        {step !== 'options' && step !== 'secure-complete' && (
+        {step !== 'options' && (
           <button type="button" onClick={() => { setStep('options'); setStatus(''); }} style={{ marginTop: '1rem', padding: 0, border: 0, background: 'none', color: '#b9a6a2', textDecoration: 'underline', cursor: 'pointer' }}>{t('common.back')}</button>
         )}
         <div style={{ textAlign: 'center', marginTop: '1.5rem', fontSize: '0.85rem' }}>

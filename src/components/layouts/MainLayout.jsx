@@ -6,6 +6,7 @@ import Header from '../common/Header.jsx';
 import Footer from '../common/Footer.jsx';
 import BottomNav from '../common/BottomNav.jsx';
 import UserConsole from '../common/UserConsole.jsx';
+import Loading from '../common/Loading.jsx';
 
 export default function MainLayout() {
   const { user, loading } = useAuth();
@@ -17,7 +18,11 @@ export default function MainLayout() {
     });
   }, []);
 
-  if (!loading && user && !user.fuzz_login) {
+  if (loading) return <Loading />;
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+  if (!user.fuzz_login) {
     return <Navigate to="/choose-fuzz-login" replace state={{ from: location.pathname + location.search }} />;
   }
 

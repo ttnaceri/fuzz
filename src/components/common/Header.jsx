@@ -18,7 +18,6 @@ export default function Header() {
 
   const [isMobile] = useState(isMobileDevice);
   const [isMobileOrTablet] = useState(isMobileOrTabletDevice);
-  const isAndroid = /Android/i.test(window.navigator.userAgent || '');
   const isDesktopApp = Boolean(window.fuzzDesktop);
   const isWebAppInstalled = window.matchMedia('(display-mode: standalone)').matches
     || window.navigator.standalone === true;
@@ -142,19 +141,7 @@ export default function Header() {
               {t('header.download')}
             </a>
           )}
-          {!isDesktopApp && isMobileOrTablet && isAndroid && (
-            <a
-              href="https://github.com/ttnaceri/fuzz/releases/latest/download/Fuzz.apk"
-              className="btn btn-primary btn-sm"
-              aria-label={t('header.androidApp')}
-              title={t('header.androidApp')}
-              download
-            >
-              <i className="fa-solid fa-download" style={{ marginRight: '0.4rem' }} />
-              {t('header.androidApp')}
-            </a>
-          )}
-          {!isDesktopApp && isMobileOrTablet && !isAndroid && !isWebAppInstalled && (
+          {!isDesktopApp && isMobileOrTablet && !isWebAppInstalled && (
             <button
               type="button"
               onClick={handleInstallWebApp}
@@ -162,8 +149,7 @@ export default function Header() {
               aria-label={t('header.webApp')}
               title={t('header.webApp')}
             >
-              <i className="fa-solid fa-mobile-screen" style={{ marginRight: '0.4rem' }} />
-              {t('header.webApp')}
+              <i className="fa-solid fa-download" aria-hidden="true" />
             </button>
           )}
           <Link to="/cart" className="header__icon-btn">

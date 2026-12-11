@@ -112,6 +112,15 @@ export default function LoginPage() {
   const isMountedRef = useRef(true);
   const navigatedRef = useRef(false);
 
+  const getLocalizedLoginError = (error, isSecureStep = false) => {
+    if (error?.status === 401) {
+      return t(isSecureStep ? 'auth.secureCodeInvalid' : 'auth.loginInvalidCredentials');
+    }
+    if (error?.status === 410) return t('auth.secureCodeExpired');
+    if (error?.status === 429) return t('auth.secureAttemptsExceeded');
+    return error?.message || t('common.error');
+  };
+
   useEffect(() => {
     const updateViewport = () => {
       setIsMobile(window.innerWidth <= 680);
@@ -302,7 +311,7 @@ export default function LoginPage() {
           navigate(useTelegramCode ? '/' : returnFrom, { replace: true });
         }
       } catch (err) {
-        setApiError({ message: err?.message || t('common.error') });
+        setApiError({ message: getLocalizedLoginError(err, true) });
         if (err?.status === 410 || err?.status === 429) {
           setSecureChallenge(null);
           setSecureSetupInfo(null);
@@ -364,9 +373,12 @@ export default function LoginPage() {
         throw new Error(t('auth.secureChallengeError'));
       }
     } catch (err) {
-      setApiError({ code: err?.code, message: err?.message || t('common.error') });
+      const message = err?.code === 'NETWORK_ERROR' || err?.code === 'TIMEOUT'
+        ? err.message
+        : getLocalizedLoginError(err);
+      setApiError({ code: err?.code, message });
       if (err?.code !== 'NETWORK_ERROR' && err?.code !== 'TIMEOUT') {
-        toastError?.(err?.message || t('common.error'));
+        toastError?.(message);
       }
     } finally {
       setLoading(false);

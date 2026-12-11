@@ -178,6 +178,22 @@ describe('Telegram Fuzz Secure recovery login', () => {
     expect(statements.some(({ sql }) => sql.includes('DELETE FROM password_recovery_requests WHERE request_hash'))).toBe(true);
   });
 
+  it('sends the Secure recovery code as copyable monospace text', async () => {
+    const { db } = createStartDb();
+    const sendMessage = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true }),
+    }));
+    vi.stubGlobal('fetch', sendMessage);
+
+    const response = await postStart(db);
+    const telegramRequest = JSON.parse(sendMessage.mock.calls[0][1].body);
+
+    expect(response.status).toBe(200);
+    expect(telegramRequest.parse_mode).toBe('HTML');
+    expect(telegramRequest.text).toMatch(/<code>\d{5}<\/code>/);
+  });
+
   it('creates a session after a valid code without replacing the enrolled Secure secret', async () => {
     const challenge = await makeChallenge();
     const { db, statements } = createDb(challenge);

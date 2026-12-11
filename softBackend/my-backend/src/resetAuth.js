@@ -137,6 +137,7 @@ async function sendTelegramCode(env, chatId, text) {
     body: JSON.stringify({
       chat_id: chatId,
       text,
+      parse_mode: 'HTML',
     }),
   });
   const result = await response.json();
@@ -237,7 +238,7 @@ app.post('/auth/secure-reset/start', async (c) => {
         const sent = await sendTelegramCode(
           c.env,
           telegramId,
-          `Fuzz Secure tiklash kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+          `Fuzz Secure tiklash kodi: <code>${code}</code>. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
         );
         if (!sent) throw new Error('Telegram rejected the verification code');
       } catch (error) {
@@ -426,7 +427,7 @@ app.post('/auth/account-help/start', async (c) => {
         const sent = await sendTelegramCode(
           c.env,
           user.telegram_id,
-          `Fuzz akkauntni tiklash kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+          `Fuzz akkauntni tiklash kodi: <code>${code}</code>. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
         );
         if (!sent) {
           await c.env.DB.prepare('DELETE FROM account_help_challenges WHERE id = ?')
@@ -615,7 +616,7 @@ app.post('/auth/reset/start', async (c) => {
         const sent = await sendTelegramCode(
           c.env,
           user.telegram_id,
-          `Fuzz parolni tiklash kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+          `Fuzz parolni tiklash kodi: <code>${code}</code>. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
         );
         if (!sent) {
           await c.env.DB.prepare('DELETE FROM password_recovery_codes WHERE id = ?')
@@ -678,7 +679,7 @@ app.post('/auth/username-recovery/start', async (c) => {
         const sent = await sendTelegramCode(
           c.env,
           telegramId,
-          `Fuzz username tiklash kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+          `Fuzz username tiklash kodi: <code>${code}</code>. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
         );
         if (!sent) {
           await c.env.DB.prepare('DELETE FROM username_recovery_challenges WHERE id = ?')

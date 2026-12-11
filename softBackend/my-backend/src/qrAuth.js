@@ -80,8 +80,8 @@ async function sendBotCode(botToken, chatId, code) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: `🔐 *Fuzz QR tasdiqlash kodi*\n\n\`${code}\`\n\nKod 1 daqiqa amal qiladi. Bu kodni hech kimga bermang.`,
-        parse_mode: 'Markdown',
+        text: `🔐 Fuzz QR tasdiqlash kodi\n\n<code>${code}</code>\n\nKod 1 daqiqa amal qiladi. Bu kodni hech kimga bermang.`,
+        parse_mode: 'HTML',
       }),
     });
     return await res.json();

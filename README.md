@@ -60,5 +60,5 @@ it prevents Android from installing future APKs as updates. Never commit the key
 values in workflow files. Create the keystore locally with `keytool -genkeypair`. In PowerShell, run
 `[Convert]::ToBase64String([IO.File]::ReadAllBytes('.\fuzz-release-key.jks')) | Set-Clipboard`
 to copy the Base64 value directly to the clipboard without printing it. Configure all four secrets
-before pushing a semantic-version tag such as `v0.3.56` to include a signed Android APK. Without
+before pushing a semantic-version tag such as `v0.3.57` to include a signed Android APK. Without
 those secrets, the release still publishes the Windows installer and portable Windows package.

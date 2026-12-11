@@ -31,7 +31,8 @@ async function sendTelegramCode(env, telegramId, code, side, fetchImpl) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: telegramId,
-        text: `Fuzz akkauntining Telegram ID sini almashtirish kodi (${side} akkaunt): ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+        text: `Fuzz akkauntining Telegram ID sini almashtirish kodi (${side} akkaunt): <code>${code}</code>. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+        parse_mode: 'HTML',
       }),
     });
     const result = await response.json();

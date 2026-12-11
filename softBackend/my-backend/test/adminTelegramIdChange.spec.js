@@ -63,6 +63,7 @@ describe('admin Telegram ID verification', () => {
       json: async () => {
         const message = JSON.parse(options.body);
         expect(message.chat_id).toBe('987654321');
+        expect(message.parse_mode).toBe('HTML');
         return { ok: true };
       },
     }));
@@ -79,7 +80,7 @@ describe('admin Telegram ID verification', () => {
     expect(users[0].telegram_id).toBe('123456789');
     expect(getPending().code_hash).not.toMatch(/^\d{3}$/);
 
-    const sentCode = JSON.parse(fetchImpl.mock.calls[0][1].body).text.match(/kodi: (\d{3})/)[1];
+    const sentCode = JSON.parse(fetchImpl.mock.calls[0][1].body).text.match(/kodi: <code>(\d{3})<\/code>/)[1];
     const wrongCode = sentCode === '000' ? '001' : '000';
     const rejected = await verifyAdminTelegramIdChange({ db, oldTelegramId: '123456789', code: wrongCode });
     expect(rejected.status).toBe(400);

@@ -139,9 +139,10 @@ describe('account profile security changes', () => {
 
     expect(started.status).toBe(200);
     expect(deliveries.map((message) => message.chat_id)).toEqual(['123456789', '987654321']);
+    expect(deliveries.every((message) => message.parse_mode === 'HTML')).toBe(true);
     expect(state.user.telegram_id).toBe('123456789');
-    const oldCode = deliveries[0].text.match(/: (\d{6})\./)[1];
-    const newCode = deliveries[1].text.match(/: (\d{6})\./)[1];
+    const oldCode = deliveries[0].text.match(/: <code>(\d{6})<\/code>\./)[1];
+    const newCode = deliveries[1].text.match(/: <code>(\d{6})<\/code>\./)[1];
 
     const completed = await completeTelegramIdChange({
       db,

@@ -197,9 +197,10 @@ async function createSecureLoginChallenges(db, env, user, mode, guestHours) {
 // ==========================================
 // TELEGRAM HELPERLARI
 // ==========================================
-async function sendTelegramMessage(botToken, chatId, text, replyMarkup = null) {
+async function sendTelegramMessage(botToken, chatId, text, replyMarkup = null, parseMode = null) {
   const body = { chat_id: chatId, text };
   if (replyMarkup) body.reply_markup = replyMarkup;
+  if (parseMode) body.parse_mode = parseMode;
   try {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
@@ -211,6 +212,15 @@ async function sendTelegramMessage(botToken, chatId, text, replyMarkup = null) {
     console.error("sendTelegramMessage xatosi:", e);
     return { ok: false, error: e.message };
   }
+}
+
+function escapeTelegramHtml(value) {
+  return String(value).replace(/[&<>"]/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+  })[character]);
 }
 
 async function answerCallbackQuery(botToken, callbackQueryId, text = null) {
@@ -618,7 +628,9 @@ app.post('/fuzz/api/auth/secure/telegram-send', async (c) => {
     const delivery = await sendTelegramMessage(
       c.env.BOT_TOKEN,
       user.telegram_id,
-      `Fuzz Secure kirish tasdiqlash kodi: ${code}. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+      `Fuzz Secure kirish tasdiqlash kodi: <code>${code}</code>. Kod bir marta ishlaydi va 5 daqiqa amal qiladi.`,
+      null,
+      'HTML',
     );
     if (!delivery?.ok) {
       await c.env.DB.prepare(`
@@ -1477,18 +1489,13 @@ app.post('/fuzz/telegram/webhook', async (c) => {
           return c.json({ ok: true });
         }
 
-        
-
+        const nickname = tgUsername ? `@${tgUsername}` : firstName;
         await sendTelegramMessage(
-          BOT_TOKEN, chatId,
-          "Iltimos, tilingizni tanlang:\nPlease choose your language:\nПожалуйста, выберите ваш язык:",
-          {
-            inline_keyboard: [[
-              { text: "🇺🇿 Uzb", callback_data: "lang_uz" },
-              { text: "🇬🇧 Eng", callback_data: "lang_en" },
-              { text: "🇷🇺 Rus", callback_data: "lang_ru" }
-            ]]
-          }
+          BOT_TOKEN,
+          chatId,
+          `Salom, ${escapeTelegramHtml(nickname)}!\n\nFuzz App botiga xush kelibsiz.\nSizning ID: <code>${escapeTelegramHtml(chatId)}</code>\n\nBizni tanlaganingiz uchun rahmat.`,
+          null,
+          'HTML',
         );
         return c.json({ ok: true });
       }
@@ -1531,19 +1538,18 @@ app.post('/fuzz/telegram/webhook', async (c) => {
         await answerCallbackQuery(BOT_TOKEN, callbackQuery.id);
 
         let welcomeMessage = '';
-        if (lang === 'uz') welcomeMessage = `Salom, ${firstName} ${lastName}!\n\nFuzz App botiga xush kelibsiz.\nSizning ID: ${chatId}\n\nBizni tanlaganingiz uchun rahmat.`;
-        else if (lang === 'en') welcomeMessage = `Hi ${firstName} ${lastName}!\n\nWelcome to Fuzz App bot.\nYour ID: ${chatId}\n\nThank you for choosing us.`;
-        else if (lang === 'ru') welcomeMessage = `Привет, ${firstName} ${lastName}!\n\nДобро пожаловать в бот Fuzz App.\nВаш ID: ${chatId}\n\nСпасибо, что выбрали нас.`;
+        const displayName = escapeTelegramHtml(`${firstName} ${lastName}`.trim());
+        const formattedChatId = `<code>${escapeTelegramHtml(chatId)}</code>`;
+        if (lang === 'uz') welcomeMessage = `Salom, ${displayName}!\n\nFuzz App botiga xush kelibsiz.\nSizning ID: ${formattedChatId}\n\nBizni tanlaganingiz uchun rahmat.`;
+        else if (lang === 'en') welcomeMessage = `Hi ${displayName}!\n\nWelcome to Fuzz App bot.\nYour ID: ${formattedChatId}\n\nThank you for choosing us.`;
+        else if (lang === 'ru') welcomeMessage = `Привет, ${displayName}!\n\nДобро пожаловать в бот Fuzz App.\nВаш ID: ${formattedChatId}\n\nСпасибо, что выбрали нас.`;
 
         await sendTelegramMessage(
-          BOT_TOKEN, chatId,
+          BOT_TOKEN,
+          chatId,
           welcomeMessage,
-          {
-            inline_keyboard: [[{
-              text: "🚀 Fuzz App'ni ochish",
-              web_app: { url: `https://fuzz-tau.vercel.app/register/form?tgId=${chatId}` }
-            }]]
-          }
+          null,
+          'HTML',
         );
         return c.json({ ok: true });
       }

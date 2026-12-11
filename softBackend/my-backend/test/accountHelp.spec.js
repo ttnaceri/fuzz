@@ -95,8 +95,9 @@ describe('account-help identity matching', () => {
     expect(response.status).toBe(200);
     expect(body.requestToken).toBeTruthy();
     expect(body.message).toBeTruthy();
-    const telegramText = JSON.parse(sendMessage.mock.calls[0][1].body).text;
-    expect(telegramText).toMatch(/:\s\d{5}\./);
+    const telegramRequest = JSON.parse(sendMessage.mock.calls[0][1].body);
+    expect(telegramRequest.parse_mode).toBe('HTML');
+    expect(telegramRequest.text).toMatch(/:\s<code>\d{5}<\/code>\./);
     expect(statements.some(({ sql }) => sql.includes('INSERT INTO account_help_challenges'))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('lower(username) = lower(?)'))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('lower(email) = lower(?)'))).toBe(true);

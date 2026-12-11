@@ -63,7 +63,8 @@ export async function requestAdminTelegramIdChange({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: newTelegramId,
-        text: `Fuzz Telegram ID o'zgartirish kodi: ${code}\nKod 5 daqiqa amal qiladi. Agar bu so'rov sizniki bo'lmasa, xabarni e'tiborsiz qoldiring.`,
+        text: `Fuzz Telegram ID o'zgartirish kodi: <code>${code}</code>\nKod 5 daqiqa amal qiladi. Agar bu so'rov sizniki bo'lmasa, xabarni e'tiborsiz qoldiring.`,
+        parse_mode: 'HTML',
       }),
     });
     const result = await response.json();

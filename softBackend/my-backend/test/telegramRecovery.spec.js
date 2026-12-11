@@ -145,7 +145,8 @@ describe('Telegram account recovery', () => {
     const started = await post(resetAuth, '/auth/reset/start', { identifier: 'fuzz-login' }, env);
     expect(started.status).toBe(200);
     const telegramBody = JSON.parse(message.mock.calls[0][1].body);
-    const code = telegramBody.text.match(/: (\d{5})\./)?.[1];
+    expect(telegramBody.parse_mode).toBe('HTML');
+    const code = telegramBody.text.match(/: <code>(\d{5})<\/code>\./)?.[1];
     expect(code).toMatch(/^\d{5}$/);
     expect(state.challenge.code_hash).not.toBe(code);
 
@@ -181,7 +182,8 @@ describe('Telegram account recovery', () => {
     const started = await post(resetAuth, '/auth/username-recovery/start', { telegramId: state.user.telegram_id }, env);
     expect(started.status).toBe(200);
     const telegramBody = JSON.parse(message.mock.calls[0][1].body);
-    const code = telegramBody.text.match(/: (\d{7})\./)?.[1];
+    expect(telegramBody.parse_mode).toBe('HTML');
+    const code = telegramBody.text.match(/: <code>(\d{7})<\/code>\./)?.[1];
     expect(code).toMatch(/^\d{7}$/);
 
     const wrong = await post(resetAuth, '/auth/username-recovery/verify', {

@@ -19,10 +19,7 @@ export default function MainLayout() {
   }, []);
 
   if (loading) return <Loading />;
-  if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
-  }
-  if (!user.fuzz_login) {
+  if (user && !user.fuzz_login) {
     return <Navigate to="/choose-fuzz-login" replace state={{ from: location.pathname + location.search }} />;
   }
 

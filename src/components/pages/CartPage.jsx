@@ -69,7 +69,7 @@ export default function CartPage() {
   const handleCheckout = async () => {
     if (!user) {
       toastError(t('wallet.loginRequired'));
-      navigate('/login');
+      navigate('/login', { state: { from: '/cart' } });
       return;
     }
     if (items.length === 0) return;
@@ -99,7 +99,7 @@ export default function CartPage() {
   const applyPromoCode = async (code) => {
     if (!user) {
       toastError(t('wallet.loginRequired'));
-      navigate('/login');
+      navigate('/login', { state: { from: '/cart' } });
       return;
     }
     if (!code.trim()) return;

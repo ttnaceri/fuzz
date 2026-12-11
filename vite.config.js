@@ -94,7 +94,7 @@ export default defineConfig({
     copyRootAssets(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'image/logo.png'],
+      includeAssets: ['favicon.ico', 'image/logo.png', 'image/app.png'],
       manifest: {
         name: 'Fuzz — PC Gaming Platform',
         short_name: 'Fuzz',
@@ -104,8 +104,8 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/',
         icons: [
-          { src: '/image/logo.png', sizes: '192x192', type: 'image/png' },
-          { src: '/image/logo.png', sizes: '512x512', type: 'image/png' },
+          { src: '/image/app.png', sizes: '192x192', type: 'image/png' },
+          { src: '/image/app.png', sizes: '512x512', type: 'image/png' },
         ],
       },
       workbox: {

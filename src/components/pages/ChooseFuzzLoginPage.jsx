@@ -30,8 +30,13 @@ export default function ChooseFuzzLoginPage() {
       await refreshUser();
       success(t('auth.fuzzLoginSaved'));
       navigate(location.state?.from || '/', { replace: true });
-    } catch (error) {
-      toastError(error?.message || t('common.error'));
+    } catch (submitError) {
+      if (submitError?.status === 401) {
+        toastError(t('auth.fuzzLoginSessionExpired'));
+        navigate('/login', { replace: true, state: { from: '/choose-fuzz-login' } });
+        return;
+      }
+      toastError(submitError?.message || t('common.error'));
     } finally {
       setLoading(false);
     }
@@ -41,7 +46,7 @@ export default function ChooseFuzzLoginPage() {
     <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '0.75rem 1rem', boxSizing: 'border-box' }}>
       <section style={{ width: '100%', maxWidth: 440, padding: '1.25rem', background: '#241411', border: '1px solid #48201a', borderRadius: 8, boxSizing: 'border-box' }}>
         <h1 style={{ color: '#f0b44d', textAlign: 'center' }}>{t('auth.chooseFuzzLoginTitle')}</h1>
-        <p style={{ color: '#b9a6a2', lineHeight: 1.6 }}>{t('auth.chooseFuzzLoginDescription', { username: user?.username || '' })}</p>
+        <p style={{ color: '#b9a6a2', lineHeight: 1.6 }}>{t('auth.chooseFuzzLoginDescription')}</p>
         <form onSubmit={submit}>
           <label htmlFor="fuzz-login-choice" className="form-label">{t('auth.fuzzLoginLabel')}</label>
           <input

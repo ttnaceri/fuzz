@@ -101,10 +101,14 @@ test('embeds the splash logo so it loads from the data URL origin', async () => 
   assert.deepEqual(Buffer.from(embeddedLogo[1], 'base64'), logo);
 });
 
-test('shows Fuzz-branded update status and bounded download progress', () => {
+test('shows English update status, automatic installation messaging, and bounded progress', () => {
   const html = createSplashHtml(Buffer.from('logo'));
 
-  assert.match(html, /Fuzz is updating/);
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /Checking for updates/);
+  assert.match(html, /Available updates are downloaded and installed before Fuzz starts\./);
+  assert.match(html, /Fuzz will restart automatically after an update is installed\./);
+  assert.match(html, /Installing update/);
   assert.match(html, /window\.setUpdateStatus = \(message, percent\)/);
   assert.match(html, /Math\.max\(0, Math\.min\(100, percent\)\)/);
   assert.match(html, /id="progress"/);

@@ -30,15 +30,26 @@ h1{font-size:20px;font-weight:650;margin:0 0 6px}
 </div>
 <main class="card">
   <header><img src="${logoDataUrl}" alt="Fuzz logo"><div><strong>Fuzz</strong><span>GAMING PLATFORM</span></div></header>
-  <h1>Fuzz is updating</h1>
-  <p class="description">Checking for updates and preparing the latest version for installation.</p>
+  <h1 id="update-title">Checking for updates</h1>
+  <p class="description">Available updates are downloaded and installed before Fuzz starts.</p>
   <div class="status"><span id="status">Checking for updates...</span><span id="percent"></span></div>
   <div class="track" role="progressbar" aria-label="Fuzz update progress"><div id="progress" class="indeterminate"></div></div>
-  <p class="footer">Please wait. Fuzz will be ready shortly.</p>
+  <p class="footer">Fuzz will restart automatically after an update is installed.</p>
 </main>
 <script>
 window.setUpdateStatus = (message, percent) => {
   document.getElementById('status').textContent = message;
+  const normalizedMessage = message.toLowerCase();
+  const title = normalizedMessage.includes('downloading')
+    ? 'Downloading update'
+    : normalizedMessage.includes('installing')
+      ? 'Installing update'
+      : normalizedMessage.includes('no updates')
+        ? 'Fuzz is up to date'
+        : normalizedMessage.includes('starting fuzz')
+          ? 'Starting Fuzz'
+          : 'Checking for updates';
+  document.getElementById('update-title').textContent = title;
   const bar = document.getElementById('progress');
   const percentage = document.getElementById('percent');
   if (typeof percent === 'number' && Number.isFinite(percent)) {

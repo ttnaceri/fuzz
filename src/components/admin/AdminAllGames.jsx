@@ -87,6 +87,7 @@ export default function AdminAllGames() {
         genre: editGame.genre,
         image: editGame.image,
         game_url: editGame.game_url,
+        archive_url: editGame.archive_url,
         discount: editGame.discount,
         release_date: editGame.release_date || ''
       });
@@ -241,8 +242,12 @@ export default function AdminAllGames() {
               </div>
             </div>
             <div style={{ marginBottom: '1rem' }}>
-              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>O'yin URL</label>
-              <input type="url" value={editGame.game_url} onChange={e => setEditGame({ ...editGame, game_url: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>Web o'yin URL</label>
+              <input type="url" value={editGame.game_url || ''} onChange={e => setEditGame({ ...editGame, game_url: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+            </div>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>Local arxiv URL (.zip, .rar, .7z)</label>
+              <input type="url" value={editGame.archive_url || ''} onChange={e => setEditGame({ ...editGame, archive_url: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
             </div>
             <div style={{ marginBottom: '1rem' }}>
               <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>Chiqarilgan sana</label>

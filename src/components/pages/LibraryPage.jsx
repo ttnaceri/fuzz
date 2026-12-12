@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../services/api.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
-import { installOwnedGameShortcut } from '../services/desktopGameService.js';
+import { installOwnedGame } from '../services/desktopGameService.js';
 import useToast from '../hooks/useToast.js';
 
 function getGameGenres(game) {
@@ -89,12 +89,12 @@ export default function LibraryPage() {
     };
   }, [user, reloadKey, isDesktopApp, t]);
 
-  const handleInstall = async (game) => {
+  const handleInstall = async (game, mode) => {
     const gameId = String(game.id);
     setInstallingGameId(gameId);
     setInstallError('');
     try {
-      await installOwnedGameShortcut(game);
+      await installOwnedGame(game, mode);
       setInstalledIds((ids) => new Set([...ids, gameId]));
       success(`${game.title}: ${t('library.installed')}`);
     } catch (error) {
@@ -255,15 +255,22 @@ export default function LibraryPage() {
                           {t('library.play')}
                         </Link>
                       ) : (
-                        <button
-                          className="library-card__play"
-                          type="button"
-                          onClick={() => handleInstall(game)}
-                          disabled={installingGameId === String(game.id) || isGameUnavailable(game)}
-                        >
-                          <i className={`fa-solid ${installingGameId === String(game.id) ? 'fa-spinner fa-spin' : 'fa-download'}`} aria-hidden="true" />
-                          {installingGameId === String(game.id) ? t('library.installing') : t('library.install')}
-                        </button>
+                        <div style={{ display: 'grid', gap: '0.5rem' }}>
+                          {(game.has_local_install ? ['local'] : []).concat(game.has_web_install ? ['web'] : []).map((mode) => (
+                            <button
+                              className="library-card__play"
+                              type="button"
+                              key={mode}
+                              onClick={() => handleInstall(game, mode)}
+                              disabled={installingGameId === String(game.id) || isGameUnavailable(game)}
+                            >
+                              <i className={`fa-solid ${installingGameId === String(game.id) ? 'fa-spinner fa-spin' : 'fa-download'}`} aria-hidden="true" />
+                              {installingGameId === String(game.id)
+                                ? t('library.installing')
+                                : t(mode === 'local' ? 'library.installLocal' : 'library.installWeb')}
+                            </button>
+                          ))}
+                        </div>
                       ) : (
                         <span className="library-card__play" aria-label={t('library.inLibrary')}>
                           <i className="fa-solid fa-check" aria-hidden="true" />

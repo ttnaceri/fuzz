@@ -7,6 +7,7 @@ import { api } from '../services/api.js';
 import { config } from '../config/config.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { isMobileDevice } from '../utils/device.js';
+import { generateSecureCode } from '../utils/fuzzSecureCode.js';
 
 class QRBoundary extends Component {
   constructor(props) { super(props); this.state = { hasError: false }; }
@@ -94,6 +95,8 @@ export default function LoginPage() {
   const [apiError, setApiError] = useState(null);
   const [secureChallenge, setSecureChallenge] = useState(null);
   const [secureSetupInfo, setSecureSetupInfo] = useState(null);
+  const [mobileApproval, setMobileApproval] = useState(null);
+  const [mobileApprovalLoading, setMobileApprovalLoading] = useState(false);
   const [secureCode, setSecureCode] = useState('');
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [useTelegramCode, setUseTelegramCode] = useState(false);
@@ -275,7 +278,88 @@ export default function LoginPage() {
     setUseRecoveryCode(false);
     setUseTelegramCode(false);
     setApiError(null);
+    setMobileApproval(null);
   };
+
+  const requestMobileApproval = async () => {
+    if (!secureChallenge?.secureSetupRequired || !secureSetupInfo?.secret) return;
+    setMobileApprovalLoading(true);
+    setApiError(null);
+    try {
+      const request = await api.post('/api/auth/secure/mobile-approvals/start', {
+        setupToken: secureChallenge.setupToken,
+        desktopInfo: {
+          name: isDesktopApp ? 'Fuzz Desktop' : 'Desktop browser',
+          platform: navigator.platform || '',
+          userAgent: navigator.userAgent || '',
+        },
+      });
+      setMobileApproval({
+        requestId: request.requestId,
+        requestToken: request.requestToken,
+        status: 'pending',
+        pushStatus: request.pushNotification?.status || 'failed',
+      });
+    } catch (error) {
+      setApiError({ message: error?.message || t('auth.mobileApprovalFailed') });
+    } finally {
+      setMobileApprovalLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!mobileApproval?.requestToken || mobileApproval.status !== 'pending') return undefined;
+    let active = true;
+    let timer;
+    const poll = async () => {
+      try {
+        const result = await api.post('/api/auth/secure/mobile-approvals/status', {
+          requestToken: mobileApproval.requestToken,
+        });
+        if (!active) return;
+        if (result.status === 'approved') {
+          setMobileApproval((current) => ({ ...current, status: 'completing' }));
+          setLoading(true);
+          try {
+            const code = await generateSecureCode(secureSetupInfo.secret);
+            const enrollment = await api.post('/api/auth/secure/enroll', {
+              setupToken: secureChallenge.setupToken,
+              code,
+            });
+            if (!enrollment?.token || !enrollment?.user) throw new Error(t('auth.secureChallengeError'));
+            sessionEstablishedHere.current = true;
+            setSession(enrollment.user, enrollment.token, enrollment.mode || 'my_device');
+            success(t('common.success'));
+            if (enrollment.recoveryCodes?.length) {
+              setRecoveryCodes(enrollment.recoveryCodes);
+            } else {
+              navigate(returnFrom, { replace: true });
+            }
+          } catch (error) {
+            setApiError({ message: error?.message || t('auth.mobileApprovalFailed') });
+            setMobileApproval((current) => ({ ...current, status: 'error' }));
+          } finally {
+            setLoading(false);
+          }
+          return;
+        }
+        if (result.status === 'rejected' || result.status === 'expired') {
+          setMobileApproval((current) => ({ ...current, status: result.status }));
+          return;
+        }
+        timer = setTimeout(poll, 2000);
+      } catch (error) {
+        if (!active) return;
+        setMobileApproval((current) => ({ ...current, error: error?.message || t('auth.mobileApprovalFailed') }));
+        timer = setTimeout(poll, 3000);
+      }
+    };
+    poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [mobileApproval?.requestToken, mobileApproval?.status, secureSetupInfo, secureChallenge, setSession, success, navigate, returnFrom, t]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -585,6 +669,54 @@ export default function LoginPage() {
 
             {secureChallenge ? (
               <>
+                {secureChallenge.secureSetupRequired && !isPhone && (
+                  <div style={{ marginTop: '0.9rem' }}>
+                    <button
+                      type="button"
+                      onClick={requestMobileApproval}
+                      disabled={mobileApprovalLoading || mobileApproval?.status === 'pending' || mobileApproval?.status === 'completing' || loading}
+                      style={{ ...styles.btnPrimary, background: '#48201a', border: '1px solid #8a4c38' }}
+                    >
+                      {mobileApprovalLoading
+                        ? t('common.loading')
+                        : mobileApproval?.status === 'pending' || mobileApproval?.status === 'completing'
+                          ? t('auth.mobileApprovalWaiting')
+                          : t('auth.mobileApprovalButton')}
+                    </button>
+                    {mobileApproval?.status === 'pending' && (
+                      <>
+                        <p role="status" style={{ color: '#b9a6a2', textAlign: 'center', fontSize: '0.85rem' }}>
+                          {t('auth.mobileApprovalWaiting')}
+                          {mobileApproval.error ? `: ${mobileApproval.error}` : ''}
+                        </p>
+                        {mobileApproval.pushStatus !== 'sent' && (
+                          <p role="status" style={{ color: '#f0b44d', textAlign: 'center', fontSize: '0.85rem' }}>
+                            {t({
+                              not_configured: 'auth.mobileApprovalPushNotConfigured',
+                              not_subscribed: 'auth.mobileApprovalPushNotSubscribed',
+                              failed: 'auth.mobileApprovalPushFailed',
+                            }[mobileApproval.pushStatus] || 'auth.mobileApprovalPushFailed')}
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {['approved', 'completing'].includes(mobileApproval?.status) && (
+                      <p role="status" style={{ color: '#43b581', textAlign: 'center', fontSize: '0.85rem' }}>
+                        {t('auth.mobileApprovalApproved')}
+                      </p>
+                    )}
+                    {mobileApproval?.status === 'rejected' && (
+                      <p role="alert" style={{ color: '#ed5555', textAlign: 'center', fontSize: '0.85rem' }}>
+                        {t('auth.mobileApprovalRejected')}
+                      </p>
+                    )}
+                    {mobileApproval?.status === 'expired' && (
+                      <p role="alert" style={{ color: '#ed5555', textAlign: 'center', fontSize: '0.85rem' }}>
+                        {t('auth.mobileApprovalExpired')}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {isPhone && (
                   <Link to="/qr-scanner" style={{ display: 'block', marginTop: '1rem', color: '#f0b44d', textDecoration: 'underline', fontSize: '0.95rem' }}>
                     {t('auth.securePhoneScanner')}

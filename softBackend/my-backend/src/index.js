@@ -5,6 +5,7 @@ import adminApp, { getTargetUserManageError } from './adminIndex.js';
 import qrApp, { ensureQrTable, getSessionTtlSeconds, SESSION_MODES } from './qrAuth.js';
 import registerAuth, { ensureRegisterTable, verifyRegistrationToken } from './registerAuth.js';
 import resetAuth, { ensureResetTable } from './resetAuth.js';
+import secureMobileApprovals from './secureMobileApprovals.js';
 import { hashPassword, verifyPassword, randomPasswordHash } from './utils/password.js';
 import { createUserSessionToken, ensureAuthStateSchema } from './utils/authState.js';
 import {
@@ -23,7 +24,7 @@ import {
   requireAdminPermission,
   requireRolePermission,
 } from './middleware/auth.js';
-import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
+import { ensureGameArchiveUrlColumn, ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import integrationApp from './integrationIndex.js';
 import { deleteExpiredPromoCodes } from './utils/promoCodes.js';
@@ -356,13 +357,14 @@ app.get('/fuzz/api/init-db', async (c) => {
     await c.env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS games (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, price REAL DEFAULT 0, genre TEXT,
-        image TEXT, game_url TEXT, company_id TEXT, available INTEGER DEFAULT 1,
+        image TEXT, game_url TEXT, archive_url TEXT, company_id TEXT, available INTEGER DEFAULT 1,
         discount INTEGER DEFAULT 0, release_date TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
 
     await ensureFuzzLoginSchema(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
+    await ensureGameArchiveUrlColumn(c.env.DB);
 
     await c.env.DB.prepare(`
   CREATE TABLE IF NOT EXISTS events (
@@ -1668,6 +1670,7 @@ app.route('/fuzz/api', userApp);
 app.route('/fuzz/api', adminApp);
 app.route('/fuzz/api', registerAuth);
 app.route('/fuzz/api', resetAuth);
+app.route('/fuzz/api/auth/secure/mobile-approvals', secureMobileApprovals);
 app.route('/fuzz/api/v1', integrationApp);
 
 // ==========================================

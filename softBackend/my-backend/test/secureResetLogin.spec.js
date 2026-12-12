@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import resetAuth from '../src/resetAuth.js';
 import { hashNumericCode, hashOpaqueToken } from '../src/utils/oneTimeTokens.js';
 import { verifyToken } from '../src/utils/jwt.js';
+import { decryptFuzzSecureSecret, generateFuzzSecureCode } from '../src/utils/fuzzSecure.js';
 
 const JWT_SECRET = 'secure-reset-login-test-secret';
 const requestToken = 'single-use-secure-reset-request-token';
@@ -19,6 +20,8 @@ function createDb(challenge) {
     role_id: null,
     balance: 4.5,
     auth_version: 0,
+    secure_secret: 'previous-secure-secret',
+    secure_enabled_at: 1,
   };
   const db = {
     prepare(sql) {
@@ -59,8 +62,10 @@ function createDb(challenge) {
     async batch(batchStatements) {
       const result = batchStatements.map((statement) => {
         statements.push({ sql: statement.sql, args: statement.args });
-        if (statement.sql.includes('UPDATE users SET secure_secret = NULL')) {
-          user.auth_version = statement.args[0];
+        if (statement.sql.includes('UPDATE users SET secure_secret = ?')) {
+          user.secure_secret = statement.args[0];
+          user.secure_enabled_at = statement.args[1];
+          user.auth_version = statement.args[2];
         }
         return { meta: { changes: 1 } };
       });
@@ -214,10 +219,17 @@ describe('Telegram Fuzz Secure recovery login', () => {
     const payload = await verifyToken(body.token, { JWT_SECRET });
     expect(payload).toMatchObject({ sub: 'user-1', ver: 1 });
     expect(payload.purpose).toBeUndefined();
-    expect(statements.some(({ sql }) => /UPDATE users SET secure_secret = NULL/i.test(sql))).toBe(true);
+    const secureUpdate = statements.find(({ sql }) => /UPDATE users SET secure_secret = \?/i.test(sql));
+    expect(secureUpdate).toBeTruthy();
+    expect(secureUpdate.args[0]).not.toBe('previous-secure-secret');
+    expect(secureUpdate.args[1]).toBeGreaterThan(1);
+    const secret = await decryptFuzzSecureSecret(secureUpdate.args[0], { JWT_SECRET });
+    expect(await generateFuzzSecureCode(secret)).toMatch(/^\d{6}$/);
     expect(statements.some(({ sql }) => /secure_first_login_completed = 1/i.test(sql))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('DELETE FROM fuzz_recovery_codes'))).toBe(true);
     expect(statements.some(({ sql }) => typeof sql === 'string' && sql.includes("'fuzz_secure_reset'"))).toBe(true);
+    expect(statements.some(({ sql, args }) => sql.includes('secure_secret = ? AND auth_version = ?')
+      && args.includes(secureUpdate.args[0]))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('INSERT INTO fuzz_secure_challenges'))).toBe(false);
   });
 

@@ -5,7 +5,7 @@ import useToast from '../hooks/useToast.js';
 import ImageUploader from '../common/ImageUploader.jsx';
 
 export default function AdminNewGame() {
-  const [form, setForm] = useState({ title: '', price: '', genre: '', image: '', game_url: '', company_id: '', release_date: '' });
+  const [form, setForm] = useState({ title: '', price: '', genre: '', image: '', game_url: '', archive_url: '', company_id: '', release_date: '' });
   const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(false);
   const { success, error: toastError } = useToast();
@@ -19,8 +19,8 @@ export default function AdminNewGame() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.title || !form.price || !form.game_url || !form.company_id) {
-      return toastError("Barcha majburiy maydonlarni to'ldiring!");
+    if (!form.title || !form.price || !form.company_id || (!form.game_url && !form.archive_url)) {
+      return toastError("Nomi, narxi, kompaniya va Web yoki Local o'rnatish havolasini kiriting.");
     }
 
     setLoading(true);
@@ -37,7 +37,7 @@ export default function AdminNewGame() {
 
   return (
     <div>
-      <h1 style={{ color: '#f5eeee', marginBottom: '1.5rem' }}>Yangi Web O'yin Qo'shish</h1>
+      <h1 style={{ color: '#f5eeee', marginBottom: '1.5rem' }}>Yangi O'yin Qo'shish</h1>
       <form onSubmit={handleSubmit} style={{ backgroundColor: '#241411', padding: '2rem', borderRadius: '8px', border: '1px solid #48201a', maxWidth: '700px' }}>
         
         <div style={{ marginBottom: '1rem' }}>
@@ -70,8 +70,14 @@ export default function AdminNewGame() {
         </div>
 
         <div style={{ marginBottom: '1rem' }}>
-          <label style={{ display: 'block', color: '#b9a6a2', marginBottom: '0.5rem' }}>O'yin Linki (GitHub / Vercel) *</label>
+          <label style={{ display: 'block', color: '#b9a6a2', marginBottom: '0.5rem' }}>Web o'yin havolasi (ixtiyoriy)</label>
           <input type="url" value={form.game_url} onChange={e => setForm({ ...form, game_url: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+        </div>
+
+        <div style={{ marginBottom: '1rem' }}>
+          <label style={{ display: 'block', color: '#b9a6a2', marginBottom: '0.5rem' }}>Local arxiv havolasi (.zip, .rar, .7z) (ixtiyoriy)</label>
+          <input type="url" value={form.archive_url} onChange={e => setForm({ ...form, archive_url: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+          <small style={{ color: '#b9a6a2' }}>Arxiv faylni hostingga joylang va to'g'ridan-to'g'ri yuklab olish havolasini kiriting.</small>
         </div>
 
         {/* Yangilangan Rasm qismi */}

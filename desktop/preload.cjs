@@ -20,7 +20,10 @@ contextBridge.exposeInMainWorld('fuzzDesktop', {
   closeGameWindow: () => ipcRenderer.invoke('fuzz:close-game-window'),
   ensureAccountData: (user) => ipcRenderer.invoke('fuzz:ensure-account-data', user),
   isGameInstalled: (gameId, title) => ipcRenderer.invoke('fuzz:is-game-installed', gameId, title),
+  getInstalledGameMode: (gameId) => ipcRenderer.invoke('fuzz:get-installed-game-mode', gameId),
+  launchInstalledGame: (gameId) => ipcRenderer.invoke('fuzz:launch-installed-game', gameId),
   installGame: (game) => ipcRenderer.invoke('fuzz:install-game', game),
+  installLocalGame: (game) => ipcRenderer.invoke('fuzz:install-local-game', game),
   setGamePlayerActive: (active) => ipcRenderer.invoke('fuzz:set-game-player-active', active),
   onBreakMenuToggle: (callback) => {
     const listener = () => callback();

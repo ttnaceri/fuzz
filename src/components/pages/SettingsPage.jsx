@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTheme } from '../context/useTheme.js';
 import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
@@ -9,6 +9,7 @@ import Sidebar from '../common/Sidebar.jsx';
 import { applyReducedMotionPreference, getNotificationVolume, getPreferences, updatePreferences } from '../utils/preferences.js';
 import { storage } from '../utils/storage.js';
 import { stopNotificationSound } from '../hooks/useSound.js';
+import { disableMobilePush, enableMobilePush, getMobilePushStatus } from '../services/mobilePushService.js';
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
@@ -24,6 +25,8 @@ export default function SettingsPage() {
   const [reduceMotion, setReduceMotion] = useState(
     () => getPreferences().reduceMotion === true,
   );
+  const [mobilePush, setMobilePush] = useState({ loading: true, supported: false, enabled: false });
+  const [mobilePushBusy, setMobilePushBusy] = useState(false);
   const [tgStep, setTgStep] = useState(1);
   const [newTgId, setNewTgId] = useState('');
   const [tgOldCode, setTgOldCode] = useState('');
@@ -43,6 +46,19 @@ export default function SettingsPage() {
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteLoading, setDeleteLoading] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    getMobilePushStatus()
+      .then((status) => {
+        if (active) setMobilePush({ ...status, loading: false });
+      })
+      .catch((statusError) => {
+        console.error('[push] Could not read notification subscription:', statusError);
+        if (active) setMobilePush({ loading: false, supported: false, enabled: false });
+      });
+    return () => { active = false; };
+  }, []);
+
   const handleNotificationSoundChange = (event) => {
     const enabled = event.target.checked;
     setNotificationSound(enabled);
@@ -61,6 +77,24 @@ export default function SettingsPage() {
     const volume = Number(event.target.value);
     setNotificationVolume(volume);
     updatePreferences({ notificationVolume: volume });
+  };
+
+  const handleMobilePushChange = async () => {
+    setMobilePushBusy(true);
+    try {
+      if (mobilePush.enabled) {
+        await disableMobilePush();
+        setMobilePush((current) => ({ ...current, enabled: false }));
+      } else {
+        await enableMobilePush();
+        setMobilePush((current) => ({ ...current, enabled: true, permission: 'granted' }));
+      }
+      success(t(mobilePush.enabled ? 'settings.mobilePushDisabled' : 'settings.mobilePushEnabled'));
+    } catch (pushError) {
+      toastError(pushError.message || t('common.error'));
+    } finally {
+      setMobilePushBusy(false);
+    }
   };
 
   const handleExportData = () => {
@@ -209,6 +243,27 @@ export default function SettingsPage() {
               </select>
             </div>
           </div>
+        </div>
+
+        <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+          <h3 style={{ color: '#f5eeee', marginBottom: '0.5rem' }}>{t('settings.mobilePushTitle')}</h3>
+          <p style={{ color: '#b9a6a2', lineHeight: 1.5 }}>{t('settings.mobilePushDescription')}</p>
+          {!mobilePush.loading && !mobilePush.supported && (
+            <p role="status" style={{ color: '#f0b44d' }}>{t('settings.mobilePushInstallHint')}</p>
+          )}
+          {!mobilePush.loading && mobilePush.supported && mobilePush.enabled && (
+            <p role="status" style={{ color: '#43b581' }}>{t('settings.mobilePushEnabled')}</p>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleMobilePushChange}
+            disabled={mobilePush.loading || mobilePushBusy || !mobilePush.supported}
+          >
+            {mobilePush.loading || mobilePushBusy
+              ? t('common.loading')
+              : t(mobilePush.enabled ? 'settings.mobilePushDisable' : 'settings.mobilePushEnable')}
+          </button>
         </div>
 
         <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>

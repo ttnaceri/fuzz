@@ -9,7 +9,7 @@ import { useCart } from '../context/useCart.js';
 import { useLanguage } from '../context/useLanguage.js';
 import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
-import { installOwnedGameShortcut } from '../services/desktopGameService.js';
+import { installOwnedGame } from '../services/desktopGameService.js';
 
 export default function GameDetailsPage() {
   const { id } = useParams();
@@ -23,7 +23,7 @@ export default function GameDetailsPage() {
   const [inWishlist, setInWishlist] = useState(false);
   const [inLibrary, setInLibrary] = useState(false); // Sotib olinganmi?
   const [isInstalled, setIsInstalled] = useState(false);
-  const [installing, setInstalling] = useState(false);
+  const [installing, setInstalling] = useState('');
   const [ownershipLoading, setOwnershipLoading] = useState(Boolean(user));
   const [ownershipError, setOwnershipError] = useState('');
   const [installStatusError, setInstallStatusError] = useState('');
@@ -131,6 +131,10 @@ export default function GameDetailsPage() {
   const originalPrice = Number(game.price) || 0;
   const finalPrice = discount > 0 ? originalPrice - (originalPrice * discount / 100) : originalPrice;
   const hasDiscount = discount > 0;
+  const installOptions = [
+    ...(game.has_local_install ? ['local'] : []),
+    ...(game.has_web_install ? ['web'] : []),
+  ];
 
   const handleAdd = () => {
     if (inLibrary) return; // Sotib olingan bo'lsa savatga qo'shmaymiz
@@ -138,11 +142,11 @@ export default function GameDetailsPage() {
     success(`"${game.title}" ${t('game.addedToCart')}`);
   };
 
-  const handleInstall = async () => {
-    setInstalling(true);
+  const handleInstall = async (mode) => {
+    setInstalling(mode);
     setInstallError('');
     try {
-      await installOwnedGameShortcut(game);
+      await installOwnedGame(game, mode);
       setIsInstalled(true);
       success(`${game.title}: ${t('library.installed')}`);
     } catch (installError) {
@@ -260,15 +264,20 @@ export default function GameDetailsPage() {
                   </Link>
                 ) : (
                   <>
-                    <button
-                      className="btn btn-primary btn-block"
-                      type="button"
-                      onClick={handleInstall}
-                      disabled={installing || unavailable || Boolean(installStatusError)}
-                    >
-                      <i className={`fa-solid ${installing ? 'fa-spinner fa-spin' : 'fa-download'}`} />
-                      {installing ? t('library.installing') : t('library.install')}
-                    </button>
+                    {installOptions.map((mode) => (
+                      <button
+                        key={mode}
+                        className="btn btn-primary btn-block"
+                        type="button"
+                        onClick={() => handleInstall(mode)}
+                        disabled={Boolean(installing) || unavailable || Boolean(installStatusError)}
+                      >
+                        <i className={`fa-solid ${installing === mode ? 'fa-spinner fa-spin' : 'fa-download'}`} />
+                        {installing === mode
+                          ? t('library.installing')
+                          : t(mode === 'local' ? 'library.installLocal' : 'library.installWeb')}
+                      </button>
+                    ))}
                     {installError && <p className="form-error" role="alert">{installError}</p>}
                   </>
                 )

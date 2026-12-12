@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import useAuth from '../hooks/useAuth.js';
+import MobileApprovalNotice from '../common/MobileApprovalNotice.jsx';
 
 export default function AuthLayout() {
   const location = useLocation();
@@ -24,6 +25,7 @@ export default function AuthLayout() {
       className={`layout auth-layout${isDesktopLogin ? ' auth-layout--desktop-login' : ''}`}
       style={{ minHeight: '100vh', paddingBottom: 0 }}
     >
+      <MobileApprovalNotice />
       <main
         className="auth-page"
         style={{ minHeight: '100vh', padding: 0 }}

@@ -6,6 +6,7 @@ import Header from '../common/Header.jsx';
 import Footer from '../common/Footer.jsx';
 import BottomNav from '../common/BottomNav.jsx';
 import UserConsole from '../common/UserConsole.jsx';
+import MobileApprovalNotice from '../common/MobileApprovalNotice.jsx';
 import Loading from '../common/Loading.jsx';
 
 export default function MainLayout() {
@@ -25,6 +26,7 @@ export default function MainLayout() {
 
   return (
     <div className="layout">
+      <MobileApprovalNotice />
       <Header />
       {/* Ortiqcha paddinglar olib tashlandi */}
       <main className="layout__main">

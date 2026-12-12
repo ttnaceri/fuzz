@@ -10,14 +10,23 @@ const {
   shell,
 } = require('electron');
 const { execFile } = require('node:child_process');
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const { promisify } = require('node:util');
 const { pathToFileURL } = require('node:url');
+const { path7za } = require('7zip-bin');
 const { createMp4Response } = require('./media-response.cjs');
 const {
   ensureAccountData,
   ensureRuntimeLayout,
+  getInstalledGameMode,
   isGameInstalled,
+  resolveGameLauncherPath,
+  resolveInstalledGameLaunchPath,
+  resolveLocalGamePaths,
   resolveGameShortcutPaths,
   resolveInstalledGameShortcut,
 } = require('./runtime-layout.cjs');
@@ -39,6 +48,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const isPackaged = app.isPackaged;
+const execFileAsync = promisify(execFile);
 const runtimeRoot = isPackaged
   ? path.dirname(app.getPath('exe'))
   : path.join(app.getPath('localAppData'), 'Fuzz', 'dev');
@@ -206,6 +216,25 @@ function registerIpcHandlers() {
     return isGameInstalled(runtimeRoot, gameId, title);
   });
 
+  ipcMain.handle('fuzz:get-installed-game-mode', async (event, gameId) => {
+    assertTrustedFrame(event);
+    return getInstalledGameMode(runtimeRoot, gameId);
+  });
+
+  ipcMain.handle('fuzz:launch-installed-game', async (event, gameId) => {
+    assertTrustedFrame(event);
+    if (process.platform !== 'win32') {
+      throw new Error('Launching locally installed games is supported on Windows only.');
+    }
+    if (await getInstalledGameMode(runtimeRoot, gameId) !== 'local') {
+      throw new Error('This game does not have a local installation.');
+    }
+    const launcherPath = await resolveInstalledGameLaunchPath(runtimeRoot, gameId);
+    const error = await shell.openPath(launcherPath);
+    if (error) throw new Error(`Could not open the game launcher: ${error}`);
+    return true;
+  });
+
   ipcMain.handle('fuzz:install-game', async (event, game) => {
     assertTrustedFrame(event);
     if (process.platform !== 'win32') {
@@ -234,6 +263,15 @@ function registerIpcHandlers() {
     return true;
   });
 
+  ipcMain.handle('fuzz:install-local-game', async (event, game) => {
+    assertTrustedFrame(event);
+    if (process.platform !== 'win32') {
+      throw new Error('Local game installation is supported on Windows only.');
+    }
+
+    return installLocalGame(game);
+  });
+
   ipcMain.handle('fuzz:set-game-player-active', (event, active) => {
     assertTrustedFrame(event);
     if (BrowserWindow.fromWebContents(event.sender) !== gameWindow) {
@@ -248,6 +286,121 @@ function registerIpcHandlers() {
 
     return !gameWindow?.isFocused() || registerGameShortcut();
   });
+}
+
+async function installLocalGame(game) {
+  const paths = resolveLocalGamePaths(runtimeRoot, game?.id, game?.title, game?.archiveUrl);
+  await Promise.all([
+    fs.mkdir(path.dirname(paths.archivePath), { recursive: true }),
+    fs.mkdir(paths.extractionDirectory, { recursive: true }),
+  ]);
+
+  try {
+    const response = await net.fetch(paths.archiveUrl);
+    if (!response.ok || !response.body) {
+      throw new Error(`Archive download failed with HTTP ${response.status}.`);
+    }
+    const finalUrl = new URL(response.url);
+    if (!['http:', 'https:'].includes(finalUrl.protocol) || finalUrl.username || finalUrl.password) {
+      throw new Error('The archive download redirected to an unsupported URL.');
+    }
+    await pipeline(
+      Readable.fromWeb(response.body),
+      fsSync.createWriteStream(paths.archivePath, { flags: 'wx' }),
+    );
+
+    let extractorPath = path7za;
+    if (isPackaged) {
+      const relativeExtractorPath = path.relative(app.getAppPath(), path7za);
+      extractorPath = path.join(process.resourcesPath, 'app.asar.unpacked', relativeExtractorPath);
+    }
+    await fs.access(extractorPath);
+    await execFileAsync(extractorPath, [
+      'x',
+      '-y',
+      `-o${paths.extractionDirectory}`,
+      paths.archivePath,
+    ], { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+    await assertSafeExtractedTree(paths.extractionDirectory);
+
+    const choice = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose the game launcher',
+      defaultPath: paths.extractionDirectory,
+      properties: ['openFile'],
+      filters: [{ name: 'Game launchers', extensions: ['exe', 'lnk'] }],
+    });
+    if (choice.canceled || choice.filePaths.length !== 1) {
+      throw new Error('Local game installation was canceled before selecting a launcher.');
+    }
+
+    const selectedPath = path.resolve(choice.filePaths[0]);
+    const relativeLauncherPath = path.relative(paths.extractionDirectory, selectedPath);
+    const launcherPath = await resolveGameLauncherPath(paths.extractionDirectory, relativeLauncherPath);
+    const previousManifest = await fs.readFile(paths.manifestPath).catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    await fs.mkdir(path.dirname(paths.manifestPath), { recursive: true });
+
+    let movedPreviousInstall = false;
+    let newInstallMoved = false;
+    try {
+      try {
+        await fs.rename(paths.gameDirectory, paths.backupDirectory);
+        movedPreviousInstall = true;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+
+      await fs.rename(paths.extractionDirectory, paths.gameDirectory);
+      newInstallMoved = true;
+      const launcherRelativeToInstall = path.relative(paths.extractionDirectory, launcherPath);
+      const installManifest = {
+        id: paths.id,
+        title: paths.title,
+        installMode: 'local',
+        launcherPath: launcherRelativeToInstall,
+        archiveUrl: paths.archiveUrl,
+        installedAt: new Date().toISOString(),
+      };
+      const temporaryManifestPath = `${paths.manifestPath}.tmp`;
+      await fs.writeFile(temporaryManifestPath, `${JSON.stringify(installManifest, null, 2)}\n`);
+      await fs.rename(temporaryManifestPath, paths.manifestPath);
+      if (movedPreviousInstall) await fs.rm(paths.backupDirectory, { recursive: true, force: true });
+    } catch (error) {
+      if (newInstallMoved) await fs.rm(paths.gameDirectory, { recursive: true, force: true });
+      if (movedPreviousInstall) await fs.rename(paths.backupDirectory, paths.gameDirectory);
+      if (previousManifest) {
+        await fs.writeFile(paths.manifestPath, previousManifest);
+      } else {
+        await fs.rm(paths.manifestPath, { force: true });
+      }
+      throw error;
+    }
+
+    return true;
+  } finally {
+    await Promise.all([
+      fs.rm(paths.archivePath, { force: true }),
+      fs.rm(paths.stagingDirectory, { recursive: true, force: true }),
+    ]);
+  }
+}
+
+async function assertSafeExtractedTree(directory) {
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    const stats = await fs.lstat(entryPath);
+    if (stats.isSymbolicLink()) {
+      throw new Error('The archive contains a symbolic link and cannot be installed safely.');
+    }
+    const relativePath = path.relative(directory, entryPath);
+    if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
+      throw new Error('The archive contains a path outside its extraction folder.');
+    }
+    if (stats.isDirectory()) await assertSafeExtractedTree(entryPath);
+  }
 }
 
 function assertTrustedFrame(event) {

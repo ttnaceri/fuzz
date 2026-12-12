@@ -26,6 +26,9 @@ Android users can download the signed `Fuzz.apk` from the website; iPhone and iP
 the web app from their browser's share/menu options.
 The website is for browsing and purchasing; Windows games are launched from the desktop client's
 `games\installed\<gameId>` shortcut.
+Game archives are downloaded from the admin-configured HTTP(S) URL; Fuzz stores that URL, not the
+archive bytes. Local installs support `.zip`, `.rar`, and `.7z` archives and let the user choose an
+`.exe` or `.lnk` launcher. Web installs continue to create a Fuzz shortcut.
 
 To run the desktop client locally, build the website first with `npm run build`, then run `npm run desktop`.
 To produce `FuzzSetup.exe`, run these commands from PowerShell:
@@ -42,10 +45,21 @@ Pushing a `v*` tag builds the Windows installer, publishes a portable Windows ZI
 ### Android release signing
 
 The same `v*` tag workflow builds a minimal Android WebView app for `https://fuzz-tau.vercel.app/`,
-signs the release APK when signing secrets are configured, verifies its signature, and publishes it
-as `Fuzz.apk`. Windows assets are published independently of Android signing. Update that URL in
+signs the release APK when signing secrets are configured, and otherwise publishes a debug-signed
+APK as `Fuzz.apk`. The debug-signed APK can be installed but cannot be updated with a later APK signed
+by a different key; configure a persistent release keystore for updates. Update that URL in
 `android/app/src/main/java/com/fuzz/client/MainActivity.kt` if the production website moves.
 The APK wraps the hosted website; it does not bundle the website or replace its iOS PWA install flow.
+
+### Mobile approval push notifications
+
+Fuzz's installed browser PWA can receive desktop approval requests as system notifications. Generate
+a VAPID key pair with `npm run generate:vapid` from `softBackend/my-backend`, configure the public key
+as the Worker variable `VAPID_PUBLIC_KEY`, and configure the private key and a real contact URI
+(`VAPID_PRIVATE_KEY` and `VAPID_SUBJECT`, such as `mailto:security@example.com`) as Worker secrets or
+variables. Never commit the private key. Users must install the website as a PWA, sign in on the phone,
+and enable push notifications in Settings. The Android APK is a WebView wrapper and does not provide
+this browser-PWA push subscription.
 
 Before creating a release tag, create a private Android upload keystore and add these **repository
 Actions secrets** under **Settings → Secrets and variables → Actions**:

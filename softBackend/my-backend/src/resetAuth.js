@@ -10,7 +10,9 @@ import { createUserSessionToken, ensureAuthStateSchema } from './utils/authState
 import { ensureFuzzLoginSchema } from './utils/fuzzLogin.js';
 import { ensureRoleSchema, parseRolePermissions } from './middleware/auth.js';
 import {
+  encryptFuzzSecureSecret,
   ensureFuzzSecureSchema,
+  generateFuzzSecureSecret,
   restoreExpiredUserBan,
 } from './utils/fuzzSecure.js';
 import { ensureRecoveryCodesTable } from './utils/recoveryCodes.js';
@@ -306,6 +308,7 @@ app.post('/auth/secure-reset/verify', async (c) => {
 
     const claimId = crypto.randomUUID();
     const nextAuthVersion = Number(user.auth_version || 0) + 1;
+    const secureSecret = await encryptFuzzSecureSecret(generateFuzzSecureSecret(), c.env);
     const result = await c.env.DB.batch([
       c.env.DB.prepare(`
         UPDATE secure_reset_challenges SET used_at = ?
@@ -320,11 +323,13 @@ app.post('/auth/secure-reset/verify', async (c) => {
         CODE_MAX_ATTEMPTS,
       ),
       c.env.DB.prepare(`
-        UPDATE users SET secure_secret = NULL, secure_enabled_at = NULL,
+        UPDATE users SET secure_secret = ?, secure_enabled_at = ?,
           auth_version = ?, security_restricted_until = ?,
           secure_first_login_completed = 1
         WHERE id = ? AND telegram_id = ? AND auth_version = ? AND role != 'banned'
       `).bind(
+        secureSecret,
+        now,
         nextAuthVersion,
         now + 24 * 60 * 60 * 1000,
         user.id,
@@ -345,9 +350,9 @@ app.post('/auth/secure-reset/verify', async (c) => {
         INSERT INTO auth_security_events (id, user_id, event_type, details, created_at)
         SELECT ?, ?, 'fuzz_secure_reset', NULL, ?
         WHERE EXISTS (
-          SELECT 1 FROM users WHERE id = ? AND secure_secret IS NULL AND auth_version = ?
+          SELECT 1 FROM users WHERE id = ? AND secure_secret = ? AND auth_version = ?
         )
-      `).bind(crypto.randomUUID(), user.id, now, user.id, nextAuthVersion),
+      `).bind(crypto.randomUUID(), user.id, now, user.id, secureSecret, nextAuthVersion),
     ]);
     if (result?.[0]?.meta?.changes !== 1
       || result?.[1]?.meta?.changes !== 1

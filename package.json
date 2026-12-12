@@ -1,7 +1,7 @@
 {
   "name": "fuzz",
   "private": true,
-  "version": "0.3.65",
+  "version": "0.3.66",
   "author": {
     "name": "Fuzz"
   },
@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.3.1",
+    "7zip-bin": "^5.2.0",
     "electron-updater": "^6.8.11",
     "html5-qrcode": "^2.3.8",
     "i18next": "^27.1.1",
@@ -38,6 +39,9 @@
     "vite-plugin-pwa": "^0.20.5"
   },
   "build": {
+    "asarUnpack": [
+      "node_modules/7zip-bin/**"
+    ],
     "appId": "com.fuzz.client",
     "productName": "Fuzz",
     "executableName": "Fuzz",

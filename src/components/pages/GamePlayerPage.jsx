@@ -430,13 +430,25 @@ export default function GamePlayerPage() {
     let active = true;
     setLoading(true);
     Promise.resolve()
-      .then(() => api.get(`/api/games/${id}/play`))
-      .then(async ({ game_url: url, title }) => {
-        if (!url) throw new Error(t('common.error'));
+      .then(async () => {
+        if (isDesktopApp) {
+          const installMode = await window.fuzzDesktop.getInstalledGameMode(id);
+          if (installMode === 'local') {
+            await window.fuzzDesktop.launchInstalledGame(id);
+            await window.fuzzDesktop.closeGameWindow();
+            return null;
+          }
+        }
+        return api.get(`/api/games/${id}/play`);
+      })
+      .then(async (game) => {
+        if (!game) return;
+        const { game_url: url, title } = game;
         if (isDesktopApp) {
           const installed = await window.fuzzDesktop.isGameInstalled(id, title);
           if (!installed) throw new Error(t('library.notInstalled'));
         }
+        if (!url) throw new Error(t('common.error'));
         if (active) {
           setGameTitle(title || id);
           gameLoadStartedAtRef.current = performance.now();

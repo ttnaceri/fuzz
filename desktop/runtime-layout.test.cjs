@@ -19,7 +19,11 @@ const {
 const {
   ensureAccountData,
   ensureRuntimeLayout,
+  getInstalledGameMode,
   isGameInstalled,
+  resolveGameLauncherPath,
+  resolveInstalledGameLaunchPath,
+  resolveLocalGamePaths,
   resolveGameShortcutPaths,
   resolveInstalledGameShortcut,
 } = require('./runtime-layout.cjs');
@@ -309,4 +313,50 @@ test('builds safe per-game shortcut paths and rejects unsafe launch URLs', () =>
     () => resolveGameShortcutPaths(root, '../unsafe', 'Example Game', 'https://example.com'),
     /valid game ID/,
   );
+});
+
+test('resolves supported local archive paths and rejects unsafe archive URLs', () => {
+  const root = path.join(os.tmpdir(), 'fuzz-local-install-paths');
+  const paths = resolveLocalGamePaths(root, 'game-123', 'Example Game', 'https://cdn.example/game.7z?download=1');
+
+  assert.equal(paths.archiveUrl, 'https://cdn.example/game.7z?download=1');
+  assert.match(paths.archivePath, /game-123-[0-9a-f-]+\.7z$/i);
+  assert.equal(paths.gameDirectory, path.join(root, 'games', 'installed', 'game-123'));
+
+  assert.throws(
+    () => resolveLocalGamePaths(root, 'game-123', 'Example Game', 'https://cdn.example/game.exe'),
+    /\.zip, \.rar or \.7z/,
+  );
+  assert.throws(
+    () => resolveLocalGamePaths(root, 'game-123', 'Example Game', 'file:///C:/game.zip'),
+    /HTTP or HTTPS/,
+  );
+});
+
+test('recognizes and resolves local .exe and .lnk launchers while blocking paths outside the install folder', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-local-installed-game-'));
+  const gameDirectory = path.join(root, 'games', 'installed', 'game-123');
+  const manifestDirectory = path.join(root, 'games', 'manifests');
+  try {
+    await fs.mkdir(gameDirectory, { recursive: true });
+    await fs.mkdir(manifestDirectory, { recursive: true });
+    await fs.writeFile(path.join(gameDirectory, 'Game.exe'), 'launcher');
+    await fs.writeFile(path.join(gameDirectory, 'Game.lnk'), 'shortcut');
+    await fs.writeFile(path.join(manifestDirectory, 'game-123.json'), JSON.stringify({
+      id: 'game-123',
+      title: 'Example Game',
+      installMode: 'local',
+      launcherPath: 'Game.lnk',
+    }));
+
+    assert.equal(await getInstalledGameMode(root, 'game-123'), 'local');
+    assert.equal(await isGameInstalled(root, 'game-123', 'Example Game'), true);
+    assert.equal(await resolveInstalledGameLaunchPath(root, 'game-123'), path.join(gameDirectory, 'Game.lnk'));
+    assert.equal(await resolveGameLauncherPath(gameDirectory, 'Game.exe'), path.join(gameDirectory, 'Game.exe'));
+
+    await assert.rejects(resolveGameLauncherPath(gameDirectory, path.join('..', 'outside.exe')), /inside the game folder/);
+    await assert.rejects(resolveGameLauncherPath(gameDirectory, 'notes.txt'), /\.exe or \.lnk/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

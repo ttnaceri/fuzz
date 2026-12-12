@@ -109,6 +109,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ['/push-notifications.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
         runtimeCaching: [
           {

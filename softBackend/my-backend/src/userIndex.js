@@ -6,6 +6,7 @@ import { PromoCodeError, redeemPromoCode, validatePromoCode } from './utils/prom
 import { GiftTransferError, transferGame, transferGiftCard } from './utils/gifts.js';
 import { ensureFirstPasswordTable } from './utils/firstPasswordSetup.js';
 import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
+import { ensureGameArchiveUrlColumn } from './utils/gameMetadata.js';
 import { resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
 import {
@@ -242,7 +243,11 @@ userApp.post('/auth/fuzz-login', async (c) => {
   }
 });
 
-const stripUrl = ({ game_url, ...rest }) => rest;
+const stripUrl = ({ game_url, archive_url, ...rest }) => ({
+  ...rest,
+  has_web_install: Boolean(game_url),
+  has_local_install: Boolean(archive_url),
+});
 
 async function getMultiplayerContext(c, gameIdValue) {
   const user = await getAuthUser(c);
@@ -352,6 +357,7 @@ userApp.get('/console/users/suggestions', requireAuth, async (c) => {
 
 userApp.get('/users/:userId/library', async (c) => {
   try {
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const library = await c.env.DB.prepare(`
       SELECT g.* FROM games g
       JOIN user_library ul ON g.id = ul.game_id
@@ -595,6 +601,7 @@ userApp.post('/promocodes/redeem', async (c) => {
 // WISHLIST API'LARI
 userApp.get('/users/:userId/wishlist', async (c) => {
   try {
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const wishlist = await c.env.DB.prepare(`
       SELECT g.* FROM games g
       JOIN user_wishlist uw ON g.id = uw.game_id
@@ -635,16 +642,17 @@ userApp.delete('/wishlist/:userId/:gameId', async (c) => {
 // Play Game
 userApp.get('/games/:id/play', requireAuth, async (c) => {
   try {
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const me = await getAuthUser(c);
     const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
-    const game = await c.env.DB.prepare('SELECT title, game_url, price, discount FROM games WHERE id = ?').bind(gameId).first();
+    const game = await c.env.DB.prepare('SELECT title, game_url, archive_url, price, discount FROM games WHERE id = ?').bind(gameId).first();
     if (!game) return c.json({ error: 'O\'yin topilmadi' }, 404);
     const isFree = !(Number(game.price) > 0) || Number(game.discount) >= 100;
     if (!isFree && !isAdminRole(me.role)) {
       const owned = await c.env.DB.prepare('SELECT id FROM user_library WHERE user_id = ? AND game_id = ?').bind(me.id, gameId).first();
       if (!owned) return c.json({ error: 'Bu o\'yinni avval sotib oling' }, 403);
     }
-    return c.json({ game_url: game.game_url, title: game.title });
+    return c.json({ game_url: game.game_url, archive_url: game.archive_url, title: game.title });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
 });
 
@@ -798,6 +806,7 @@ userApp.post('/games/track-time', async (c) => {
 // Public Games (Filterlar bilan)
 userApp.get('/games', async (c) => {
   try {
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const companyId = c.req.query('companyId');
     const filter = c.req.query('filter'); // 'new', 'discount', 'free', 'popular'
     const genre = c.req.query('genre');
@@ -841,6 +850,7 @@ userApp.get('/games', async (c) => {
 // Public Games, Companies, Events
 userApp.get('/games', async (c) => {
   try {
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const companyId = c.req.query('companyId');
     let query = 'SELECT g.*, c.name AS company_name FROM games g LEFT JOIN companies c ON c.id = g.company_id WHERE g.available = 1';
     let params = [];
@@ -852,6 +862,7 @@ userApp.get('/games', async (c) => {
 
 userApp.get('/games/:id', async (c) => {
   try {
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
     const game = await c.env.DB.prepare(`
       SELECT g.*, c.name AS company_name
@@ -882,6 +893,7 @@ userApp.get('/events', async (c) => {
 // Public: Bundle ichidagi o'yinlar
 userApp.get('/bundles/:id/games', async (c) => {
   try {
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const games = await c.env.DB.prepare(`
       SELECT g.* FROM games g
       JOIN bundle_games bg ON g.id = bg.game_id

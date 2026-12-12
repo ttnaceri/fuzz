@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const DIRECTORY_PATHS = [
   'bin/resources',
@@ -115,10 +116,132 @@ async function resolveInstalledGameShortcut(root, gameId) {
   return path.join(gameDirectory, shortcuts[0].name);
 }
 
-async function isGameInstalled(root, gameId, title) {
+async function resolveGameLauncherPath(gameDirectory, relativePath) {
+  const requestedPath = String(relativePath || '');
+  const extension = path.extname(requestedPath).toLowerCase();
+  if (!requestedPath || path.isAbsolute(requestedPath) || path.win32.isAbsolute(requestedPath)
+    || !['.exe', '.lnk'].includes(extension)) {
+    throw new Error('Choose an .exe or .lnk launcher inside the game folder.');
+  }
+
+  const resolvedPath = path.resolve(gameDirectory, requestedPath);
+  const relativeToDirectory = path.relative(gameDirectory, resolvedPath);
+  if (!relativeToDirectory || relativeToDirectory === '..'
+    || relativeToDirectory.startsWith(`..${path.sep}`) || path.isAbsolute(relativeToDirectory)) {
+    throw new Error('The game launcher must be inside the game folder.');
+  }
+
+  const file = await fs.lstat(resolvedPath);
+  if (!file.isFile() || file.isSymbolicLink()) {
+    throw new Error('The selected game launcher is not a regular file.');
+  }
+  const [realDirectory, realPath] = await Promise.all([
+    fs.realpath(gameDirectory),
+    fs.realpath(resolvedPath),
+  ]);
+  const realRelativePath = path.relative(realDirectory, realPath);
+  if (!realRelativePath || realRelativePath === '..'
+    || realRelativePath.startsWith(`..${path.sep}`) || path.isAbsolute(realRelativePath)) {
+    throw new Error('The game launcher must be inside the game folder.');
+  }
+  return realPath;
+}
+
+function resolveLocalGamePaths(root, gameId, title, rawUrl) {
+  const id = String(gameId || '');
+  if (!GAME_ID_PATTERN.test(id)) {
+    throw new Error('A valid game ID is required to install a game.');
+  }
+
+  const name = String(title || '').trim();
+  if (!name) throw new Error('A game title is required to install a game.');
+
+  let archiveUrl;
+  try {
+    archiveUrl = new URL(String(rawUrl || ''));
+  } catch {
+    throw new Error('A valid archive URL is required to install a game.');
+  }
+  if (!['http:', 'https:'].includes(archiveUrl.protocol) || archiveUrl.username || archiveUrl.password) {
+    throw new Error('Archive URLs must use HTTP or HTTPS and cannot contain credentials.');
+  }
+
+  let extension;
+  try {
+    extension = path.extname(decodeURIComponent(archiveUrl.pathname)).toLowerCase();
+  } catch {
+    throw new Error('The archive URL has an invalid filename.');
+  }
+  if (!['.zip', '.rar', '.7z'].includes(extension)) {
+    throw new Error('The archive URL must point to a .zip, .rar or .7z file.');
+  }
+
+  const operationId = crypto.randomUUID();
+  const gameDirectory = path.join(root, 'games', 'installed', id);
+  const stagingDirectory = path.join(root, 'games', 'staging', `${id}-${operationId}`);
+  return {
+    id,
+    title: name,
+    archiveUrl: archiveUrl.toString(),
+    archivePath: path.join(root, 'games', 'downloading', `${id}-${operationId}${extension}`),
+    stagingDirectory,
+    extractionDirectory: path.join(stagingDirectory, 'files'),
+    gameDirectory,
+    backupDirectory: path.join(stagingDirectory, 'previous-install'),
+    manifestPath: path.join(root, 'games', 'manifests', `${id}.json`),
+  };
+}
+
+async function readInstalledGameManifest(root, gameId) {
+  const id = String(gameId || '');
+  if (!GAME_ID_PATTERN.test(id)) {
+    throw new Error('A valid game ID is required to launch a game.');
+  }
+  try {
+    const manifest = JSON.parse(await fs.readFile(path.join(root, 'games', 'manifests', `${id}.json`), 'utf8'));
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return null;
+    return manifest;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+async function getInstalledGameMode(root, gameId) {
+  const manifest = await readInstalledGameManifest(root, gameId);
+  if (manifest?.installMode === 'local' && typeof manifest.launcherPath === 'string') {
+    try {
+      await resolveGameLauncherPath(path.join(root, 'games', 'installed', String(gameId)), manifest.launcherPath);
+      return 'local';
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
   try {
     await resolveInstalledGameShortcut(root, gameId);
-    return true;
+    return 'web';
+  } catch (error) {
+    if (error.code === 'GAME_NOT_INSTALLED' || error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function resolveInstalledGameLaunchPath(root, gameId) {
+  const manifest = await readInstalledGameManifest(root, gameId);
+  if (manifest?.installMode === 'local' && typeof manifest.launcherPath === 'string') {
+    return resolveGameLauncherPath(
+      path.join(root, 'games', 'installed', String(gameId)),
+      manifest.launcherPath,
+    );
+  }
+  return resolveInstalledGameShortcut(root, gameId);
+}
+
+async function isGameInstalled(root, gameId, title) {
+  try {
+    if (await getInstalledGameMode(root, gameId)) return true;
   } catch (error) {
     if (error.code !== 'GAME_NOT_INSTALLED' && error.code !== 'ENOENT') throw error;
   }
@@ -141,8 +264,7 @@ async function isGameInstalled(root, gameId, title) {
     try {
       const manifest = JSON.parse(await fs.readFile(path.join(manifestRoot, `${directory.name}.json`), 'utf8'));
       if (String(manifest.title || '').trim().toLocaleLowerCase() !== normalizedTitle) continue;
-      await resolveInstalledGameShortcut(root, directory.name);
-      return true;
+      if (await getInstalledGameMode(root, directory.name)) return true;
     } catch (error) {
       if (error.code === 'GAME_NOT_INSTALLED' || error.code === 'ENOENT') continue;
       if (error instanceof SyntaxError) continue;
@@ -188,7 +310,11 @@ function resolveGameShortcutPaths(root, gameId, title, rawUrl) {
 module.exports = {
   ensureAccountData,
   ensureRuntimeLayout,
+  getInstalledGameMode,
   isGameInstalled,
+  resolveGameLauncherPath,
+  resolveInstalledGameLaunchPath,
+  resolveLocalGamePaths,
   resolveGameShortcutPaths,
   resolveInstalledGameShortcut,
 };

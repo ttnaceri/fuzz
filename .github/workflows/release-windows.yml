@@ -50,7 +50,7 @@ jobs:
 
   android:
     outputs:
-      signed_apk: ${{ steps.signing.outputs.configured }}
+      apk_available: ${{ steps.apk.outputs.available }}
     runs-on: ubuntu-latest
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -111,13 +111,27 @@ jobs:
             assembleRelease
           cp app/build/outputs/apk/release/app-release.apk ../Fuzz.apk
 
+      - name: Build debug-signed Android APK when no release key is configured
+        if: steps.signing.outputs.configured != 'true'
+        working-directory: android
+        shell: bash
+        run: |
+          VERSION_NAME="${GITHUB_REF_NAME#v}"
+          gradle --no-daemon \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$GITHUB_RUN_NUMBER" \
+            assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../Fuzz.apk
+
+      - name: Mark APK as available
+        id: apk
+        run: echo "available=true" >> "$GITHUB_OUTPUT"
+
       - name: Verify APK signature
-        if: steps.signing.outputs.configured == 'true'
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Fuzz.apk
 
-      - name: Upload signed Android APK
-        if: steps.signing.outputs.configured == 'true'
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: android-release
@@ -150,8 +164,8 @@ jobs:
           cp -R windows-release/win-unpacked/. Fuzz-win-x64/
           zip -qr Fuzz-win-x64.zip Fuzz-win-x64
 
-      - name: Download signed Android APK
-        if: needs.android.result == 'success' && needs.android.outputs.signed_apk == 'true'
+      - name: Download Android APK
+        if: needs.android.result == 'success' && needs.android.outputs.apk_available == 'true'
         uses: actions/download-artifact@v4
         with:
           name: android-release

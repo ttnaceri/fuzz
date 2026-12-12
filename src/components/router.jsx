@@ -54,6 +54,7 @@ import RegisterConfirmPage from './pages/RegisterConfirmPage.jsx';
 import ChangePasswordPage from './pages/ChangePasswordPage.jsx';
 import ChooseFuzzLoginPage from './pages/ChooseFuzzLoginPage.jsx';
 import LoginHelpPage from './pages/LoginHelpPage.jsx';
+import SecureMobileApprovalPage from './pages/SecureMobileApprovalPage.jsx';
 
 // --- COMPANY PAGES ---
 import CompaniesPage from './pages/CompaniesPage.jsx';
@@ -84,6 +85,7 @@ import AdminTelegram from './admin/AdminTelegram.jsx';
 import AdminApi from './admin/AdminApi.jsx';
 import AdminWebhooks from './admin/AdminWebhooks.jsx';
 import AdminBackend from './admin/AdminBackend.jsx';
+import AdminMultiplayerBackends from './admin/AdminMultiplayerBackends.jsx';
 import AdminUserLogs from './admin/AdminUserLogs.jsx';
 import AdminRoles from './admin/AdminRoles.jsx';
 import AdminPermissions from './admin/AdminPermissions.jsx';
@@ -123,6 +125,7 @@ export const router = createBrowserRouter([
       { path: '/login-help', element: <LoginHelpPage /> },
       { path: '/choose-fuzz-login', element: <ProtectedRoute><ChooseFuzzLoginPage /></ProtectedRoute> },
       { path: '/qr-scanner', element: <QrScannerPage /> },
+      { path: '/secure-approval/:requestId', element: <ProtectedRoute><SecureMobileApprovalPage /></ProtectedRoute> },
       { path: '/register', element: <RegisterTelegramPage /> },
       { path: '/register/form', element: <Navigate to="/register" replace /> },
       { path: '/register/confirm', element: <RegisterConfirmPage /> },
@@ -236,6 +239,7 @@ export const router = createBrowserRouter([
       { path: 'api-plans', element: <AdminApiPlans /> },
       { path: 'webhooks', element: <AdminWebhooks /> },
       { path: 'backend', element: <AdminBackend /> },
+      { path: 'multiplayer', element: <AdminMultiplayerBackends /> },
       { path: 'user-logs', element: <AdminUserLogs /> },
       { path: 'roles', element: <AdminRoles /> },
       { path: 'permissions', element: <AdminPermissions /> },

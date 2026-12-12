@@ -6,7 +6,11 @@ import {
   ROLE_PERMISSION_KEYS,
 } from './middleware/auth.js';
 import { deleteGame } from './utils/deleteGame.js';
-import { ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
+import {
+  ensureGameArchiveUrlColumn,
+  ensureGameReleaseDateColumn,
+  normalizeGameInstallUrl,
+} from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import { API_KEY_SCOPES, ensureApiKeyTable, hashApiKey, parseApiKeyScopes } from './utils/apiKeys.js';
 import {
@@ -522,6 +526,7 @@ adminApp.get('/admin/all-games', async (c) => {
   try {
     await ensureNumericGameIds(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
+    await ensureGameArchiveUrlColumn(c.env.DB);
     const games = await c.env.DB.prepare('SELECT * FROM games').all();
     return c.json({ games: games.results || [] });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
@@ -621,11 +626,23 @@ adminApp.post('/admin/games', async (c) => {
   try {
     const id = await generateUniqueGameId(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
-    const { title, price, genre, image, game_url, company_id, release_date } = await c.req.json();
-    if (!title || !price || !game_url || !company_id) return c.json({ error: 'Majburiy maydonlarni to\'ldiring!' }, 400);
+    await ensureGameArchiveUrlColumn(c.env.DB);
+    const { title, price, genre, image, game_url, archive_url, company_id, release_date } = await c.req.json();
+    if (!title || !price || !company_id) return c.json({ error: 'Majburiy maydonlarni to\'ldiring!' }, 400);
+    let gameUrl;
+    let archiveUrl;
+    try {
+      gameUrl = normalizeGameInstallUrl(game_url, 'O‘yin URL');
+      archiveUrl = normalizeGameInstallUrl(archive_url, 'Arxiv URL');
+    } catch (error) {
+      return c.json({ error: error.message }, 400);
+    }
+    if (!gameUrl && !archiveUrl) {
+      return c.json({ error: 'Web URL yoki arxiv URL dan kamida bittasini kiriting' }, 400);
+    }
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
-    await c.env.DB.prepare('INSERT INTO games (id, title, price, genre, image, game_url, company_id, available, release_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, title, parseFloat(price), genre || '', safeImage, game_url, company_id, 1, release_date || null).run();
+    await c.env.DB.prepare('INSERT INTO games (id, title, price, genre, image, game_url, archive_url, company_id, available, release_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, title, parseFloat(price), genre || '', safeImage, gameUrl, archiveUrl, company_id, 1, release_date || null).run();
     return c.json({ message: "O'yin saqlandi!", id }, 201);
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
@@ -633,14 +650,26 @@ adminApp.post('/admin/games', async (c) => {
 adminApp.put('/admin/games/:id', async (c) => {
   try {
     await ensureGameReleaseDateColumn(c.env.DB);
-    const { title, price, genre, image, game_url, discount, release_date } = await c.req.json();
+    await ensureGameArchiveUrlColumn(c.env.DB);
+    const { title, price, genre, image, game_url, archive_url, discount, release_date } = await c.req.json();
     const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
-    const currentGame = await c.env.DB.prepare('SELECT id, title, discount FROM games WHERE id = ?').bind(gameId).first();
+    const currentGame = await c.env.DB.prepare('SELECT id, title, discount, game_url, archive_url FROM games WHERE id = ?').bind(gameId).first();
     if (!currentGame) return c.json({ error: 'O\'yin topilmadi' }, 404);
+    let gameUrl;
+    let archiveUrl;
+    try {
+      gameUrl = normalizeGameInstallUrl(game_url, 'O‘yin URL');
+      archiveUrl = normalizeGameInstallUrl(archive_url, 'Arxiv URL');
+    } catch (error) {
+      return c.json({ error: error.message }, 400);
+    }
+    if (!gameUrl && !archiveUrl) {
+      return c.json({ error: 'Web URL yoki arxiv URL dan kamida bittasini kiriting' }, 400);
+    }
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
     const newDiscount = parseInt(discount) || 0;
-    await c.env.DB.prepare('UPDATE games SET title = ?, price = ?, genre = ?, image = ?, game_url = ?, discount = ?, release_date = ? WHERE id = ?')
-      .bind(title, parseFloat(price), genre, safeImage, game_url, newDiscount, release_date || null, gameId).run();
+    await c.env.DB.prepare('UPDATE games SET title = ?, price = ?, genre = ?, image = ?, game_url = ?, archive_url = ?, discount = ?, release_date = ? WHERE id = ?')
+      .bind(title, parseFloat(price), genre, safeImage, gameUrl, archiveUrl, newDiscount, release_date || null, gameId).run();
 
     if (newDiscount > Number(currentGame.discount || 0) && newDiscount > 0) {
       try {

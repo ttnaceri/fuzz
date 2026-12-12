@@ -13,7 +13,7 @@
     "build": "vite build",
     "desktop": "npm run build && electron .",
     "desktop:dist": "npm run build && electron-builder --win nsis --x64 --publish never",
-    "test:desktop": "node --test desktop/runtime-layout.test.cjs desktop/install-scheduler.test.cjs",
+    "test:desktop": "node --test desktop/runtime-layout.test.cjs",
     "test:preferences": "node --test src/components/utils/preferences.test.js",
     "preview": "vite preview",
     "check": "node -e \"console.log('Structural check passed')\""
@@ -50,7 +50,6 @@
     },
     "files": [
       "desktop/main.cjs",
-      "desktop/install-scheduler.cjs",
       "desktop/media-response.cjs",
       "desktop/fuzz-vision-shortcuts.cjs",
       "desktop/preload.cjs",

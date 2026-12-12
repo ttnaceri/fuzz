@@ -20,12 +20,6 @@ const { pathToFileURL } = require('node:url');
 const { path7za } = require('7zip-bin');
 const { createMp4Response } = require('./media-response.cjs');
 const {
-  formatLocalDateTime,
-  LocalInstallScheduler,
-  parseInstallCommand,
-  throttleInstallChunks,
-} = require('./install-scheduler.cjs');
-const {
   ensureAccountData,
   ensureRuntimeLayout,
   getInstalledGameMode,
@@ -84,7 +78,6 @@ let updateCheckInProgress = false;
 let updateReadyForInstall = false;
 let updatePromptVisible = false;
 let lastUpdateCheckAt = 0;
-let activeLocalInstall = null;
 const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
@@ -279,43 +272,6 @@ function registerIpcHandlers() {
     return installLocalGame(game);
   });
 
-  ipcMain.handle('fuzz:set-install-command', (event, rawCommand) => {
-    assertTrustedFrame(event);
-    const command = parseInstallCommand(rawCommand);
-    const scheduler = activeLocalInstall;
-    if (!scheduler) {
-      throw new Error('Faol Local install yo‘q. Avval Desktop ilovasida o‘yinni o‘rnatishni boshlang.');
-    }
-    if (scheduler.phase === 'extracting') {
-      throw new Error('Arxiv yuklab bo‘lindi; tezlik va vaqt sozlamalari faqat yuklab olish vaqtida o‘zgaradi.');
-    }
-
-    if (command.type === 'speed') {
-      const selectedMode = command.enabled ? command.mode : 'max';
-      scheduler.setSpeed(selectedMode);
-      if (!command.enabled) {
-        return { message: 'Tezlik standart qiymatga qaytarildi: maksimal tezlik.' };
-      }
-      return {
-        message: command.mode === 'min'
-          ? 'Minimal tezlik yoqildi: 1 KB/s.'
-          : 'Maksimal tezlik yoqildi.',
-      };
-    }
-    if (command.type === 'rate') {
-      scheduler.setRate(command.bytesPerSecond);
-      return {
-        message: `Yuklab olish tezligi ${command.size} ${command.unit} / ${command.period} maqsadiga moslandi.`,
-      };
-    }
-
-    const result = scheduler.setDeadlineAt(command.deadlineAt);
-    if (!result.ok) throw new Error(result.error);
-    return {
-      message: `Arxivni yuklab olish ${formatLocalDateTime(command.deadlineAt)} gacha rejalashtirildi. Fuzz tezlikni shu muddatga moslaydi; internet tezligi o‘zgarishi natijaga ta’sir qilishi mumkin.`,
-    };
-  });
-
   ipcMain.handle('fuzz:set-game-player-active', (event, active) => {
     assertTrustedFrame(event);
     if (BrowserWindow.fromWebContents(event.sender) !== gameWindow) {
@@ -334,18 +290,12 @@ function registerIpcHandlers() {
 
 async function installLocalGame(game) {
   const paths = resolveLocalGamePaths(runtimeRoot, game?.id, game?.title, game?.archiveUrl);
-  if (activeLocalInstall) {
-    throw new Error('Boshqa Local install davom etmoqda. U tugagach qayta urinib ko‘ring.');
-  }
-  const scheduler = new LocalInstallScheduler();
-  activeLocalInstall = scheduler;
+  await Promise.all([
+    fs.mkdir(path.dirname(paths.archivePath), { recursive: true }),
+    fs.mkdir(paths.extractionDirectory, { recursive: true }),
+  ]);
 
   try {
-    await Promise.all([
-      fs.mkdir(path.dirname(paths.archivePath), { recursive: true }),
-      fs.mkdir(paths.extractionDirectory, { recursive: true }),
-    ]);
-
     const response = await net.fetch(paths.archiveUrl);
     if (!response.ok || !response.body) {
       throw new Error(`Archive download failed with HTTP ${response.status}.`);
@@ -354,13 +304,10 @@ async function installLocalGame(game) {
     if (!['http:', 'https:'].includes(finalUrl.protocol) || finalUrl.username || finalUrl.password) {
       throw new Error('The archive download redirected to an unsupported URL.');
     }
-    scheduler.setTotalBytes(Number(response.headers.get('content-length')));
-    scheduler.setPhase('downloading');
     await pipeline(
-      Readable.from(throttleInstallChunks(Readable.fromWeb(response.body), scheduler)),
+      Readable.fromWeb(response.body),
       fsSync.createWriteStream(paths.archivePath, { flags: 'wx' }),
     );
-    scheduler.setPhase('extracting');
 
     let extractorPath = path7za;
     if (isPackaged) {
@@ -433,7 +380,6 @@ async function installLocalGame(game) {
 
     return true;
   } finally {
-    if (activeLocalInstall === scheduler) activeLocalInstall = null;
     await Promise.all([
       fs.rm(paths.archivePath, { force: true }),
       fs.rm(paths.stagingDirectory, { recursive: true, force: true }),

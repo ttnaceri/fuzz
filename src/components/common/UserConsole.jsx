@@ -23,7 +23,6 @@ const HELP = {
   notifications: 'Reports whether notification history is available.',
   'download status': 'Shows whether Fuzz is currently tracking downloads.',
   downloads: 'Shows whether Fuzz is currently tracking downloads.',
-  set: 'Faol Desktop Local install: /set download end until <YYYY-MM-DD HH:mm>, /set <KB|MB> per <vaqt>, /set speed <max|min> <true|false>. Vaqt birliklari: s, m, h, d, w, sn (90 kun), y (365 kun), c (36500 kun).',
   'gift game': 'Transfer a game you own: gift game <Fuzz Login> "<game title>".',
   'gift card': 'Send $5, $10, $20, $30, $50, $70, $80, or $100: gift card <Fuzz Login> <amount>.',
   refill: 'Use "refill stars <amount>" for a Telegram Stars invoice, or "refill card" to see cards and request a card top-up.',
@@ -90,8 +89,6 @@ const COMMAND_COMPLETIONS = [
   { match: 'notifications', value: 'notifications', label: 'notifications' },
   { match: 'download status', value: 'download status', label: 'download status' },
   { match: 'downloads', value: 'downloads', label: 'downloads' },
-  { match: '/set', value: '/set ', label: '/set <download end|hajm per vaqt|speed>' },
-  { match: 'set', value: 'set ', label: 'set <download end|hajm per vaqt|speed>' },
   { match: 'gift game', value: 'gift game ', label: 'gift game <Fuzz Login> "<game title>"' },
   { match: 'gift card', value: 'gift card ', label: 'gift card <Fuzz Login> <amount>' },
   { match: 'refill', value: 'refill ', label: 'refill <stars|card>' },
@@ -118,25 +115,6 @@ function getRecipientQuery(input) {
 }
 
 function getAutocompleteSuggestions(input, userSuggestions) {
-  const setMatch = input.match(/^(\s*\/?set)\s+(.*)$/i);
-  if (setMatch) {
-    const [commandPrefix, partial] = [setMatch[1].trim(), setMatch[2].toLowerCase()];
-    return [
-      'download end until ',
-      '1 MB per 1h',
-      'speed max true',
-      'speed max false',
-      'speed min true',
-      'speed min false',
-    ]
-      .filter((completion) => completion.toLowerCase().startsWith(partial))
-      .map((completion) => ({
-        value: `${commandPrefix} ${completion}`,
-        label: completion,
-        kind: 'argument',
-      }));
-  }
-
   const recipientMatch = input.match(/^(gift\s+(?:game|card)\s+)([a-z0-9_]{3,24})$/i);
   if (recipientMatch) {
     return userSuggestions.map((fuzzLogin) => ({
@@ -425,7 +403,7 @@ export default function UserConsole() {
     const normalized = command.toLowerCase();
     const helpMatch = command.match(/^help(?:\s+["']?([^"']+)["']?)?$/i);
     if (helpMatch) {
-      const topic = helpMatch[1]?.trim().toLowerCase().replace(/^\/+/, '');
+      const topic = helpMatch[1]?.trim().toLowerCase();
       if (topic) {
         appendOutput(HELP[topic] || `No help is available for "${topic}".`);
       } else {
@@ -579,23 +557,6 @@ export default function UserConsole() {
       appendOutput('Usage: download status');
       return;
     }
-    if (/^\/?set(?:\s|$)/i.test(command)) {
-      if (!window.fuzzDesktop?.setInstallCommand) {
-        appendOutput('Bu buyruq faqat Fuzz Desktop’dagi faol Local install uchun ishlaydi.');
-        return;
-      }
-      setBusy(true);
-      try {
-        const result = await window.fuzzDesktop.setInstallCommand(command);
-        appendOutput(result.message);
-      } catch (error) {
-        appendOutput(`Xato: ${error.message}`);
-      } finally {
-        setBusy(false);
-        inputRef.current?.focus();
-      }
-      return;
-    }
     setBusy(true);
     try {
       const result = await api.post('/api/console/command', {
@@ -630,7 +591,33 @@ export default function UserConsole() {
 
   if (!isAuthenticated || isMobileOrTablet || location.pathname.startsWith('/admin')) return null;
   if (!isOpen) {
-    return null;
+    return (
+      <button
+        type="button"
+        onClick={() => setIsOpen(true)}
+        aria-label="Open Fuzz Console"
+        title="Open Fuzz Console"
+        style={{
+          position: 'fixed',
+          right: '1rem',
+          bottom: '1rem',
+          zIndex: 11999,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+          padding: '0.65rem 0.85rem',
+          border: '1px solid #6a3428',
+          borderRadius: 8,
+          color: '#f5eeee',
+          background: '#241411',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+          cursor: 'pointer',
+        }}
+      >
+        <i className="fa-solid fa-terminal" aria-hidden="true" />
+        <span>Console</span>
+      </button>
+    );
   }
 
   const panelStyle = {

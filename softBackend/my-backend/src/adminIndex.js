@@ -34,11 +34,6 @@ import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './uti
 import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
 import { ensureApiResaleSchema } from './utils/apiResale.js';
 import {
-  ensureIgnoredUsersSchema,
-  findUserForIgnoredIdentifier,
-  normalizeIgnoredIdentifier,
-} from './utils/ignoredUsers.js';
-import {
   banUser,
   ensureFuzzSecureSchema,
   restoreExpiredUserBan,
@@ -149,75 +144,6 @@ adminApp.get('/admin/payments', async (c) => {
 // ==========================================
 // USERS
 // ==========================================
-adminApp.get('/admin/ignoreds', async (c) => {
-  try {
-    await ensureIgnoredUsersSchema(c.env.DB);
-    const ignoredUsers = await c.env.DB.prepare(`
-      SELECT id, identifier_type, identifier_value, created_at
-      FROM ignored_users
-      ORDER BY created_at DESC, identifier_value
-    `).all();
-    return c.json({ ignoredUsers: ignoredUsers.results || [] });
-  } catch (error) {
-    console.error('[admin/ignoreds] Ignore ro‘yxati yuklanmadi:', error?.message || error);
-    return c.json({ error: 'Ignore ro‘yxatini yuklab bo‘lmadi' }, 500);
-  }
-});
-
-adminApp.post('/admin/ignoreds', async (c) => {
-  try {
-    let body;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Ma’lumotlar JSON formatida bo‘lishi kerak' }, 400);
-    }
-
-    if (!Array.isArray(body?.identifiers) || body.identifiers.length < 1 || body.identifiers.length > 10) {
-      return c.json({ error: 'Bir martada 1 dan 10 tagacha ma’lumot kiriting' }, 400);
-    }
-    const identifiers = body.identifiers.map(normalizeIgnoredIdentifier);
-    if (identifiers.some((identifier) => !identifier)) {
-      return c.json({ error: 'Faqat Telegram @username, .com email yoki 6–15 xonali Telegram ID kiriting' }, 400);
-    }
-
-    await ensureIgnoredUsersSchema(c.env.DB);
-    const actor = c.get('user');
-    for (const identifier of identifiers) {
-      const target = await findUserForIgnoredIdentifier(c.env.DB, identifier);
-      if (target) {
-        const permissionError = await getTargetUserManageError(c.env.DB, actor, target);
-        if (permissionError) return c.json({ error: permissionError }, 403);
-      }
-    }
-
-    const now = Date.now();
-    const results = await c.env.DB.batch(identifiers.map(({ type, value }) => c.env.DB.prepare(`
-      INSERT OR IGNORE INTO ignored_users
-        (id, identifier_type, identifier_value, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).bind(crypto.randomUUID(), type, value, actor.id, now)));
-    const added = (results || []).reduce((total, result) => total + Number(result?.meta?.changes || 0), 0);
-    return c.json({ success: true, added, duplicates: identifiers.length - added });
-  } catch (error) {
-    console.error('[admin/ignoreds] Ignore ma’lumotlari saqlanmadi:', error?.message || error);
-    return c.json({ error: 'Ignore ma’lumotlarini saqlab bo‘lmadi' }, 500);
-  }
-});
-
-adminApp.delete('/admin/ignoreds/:id', async (c) => {
-  try {
-    await ensureIgnoredUsersSchema(c.env.DB);
-    const result = await c.env.DB.prepare('DELETE FROM ignored_users WHERE id = ?')
-      .bind(c.req.param('id')).run();
-    if (result?.meta?.changes !== 1) return c.json({ error: 'Ignore ma’lumoti topilmadi' }, 404);
-    return c.json({ success: true });
-  } catch (error) {
-    console.error('[admin/ignoreds] Ignore ma’lumoti o‘chirilmadi:', error?.message || error);
-    return c.json({ error: 'Ignore ma’lumotini o‘chirib bo‘lmadi' }, 500);
-  }
-});
-
 adminApp.post('/admin/users/:id/ban', async (c) => {
   try {
     await ensureFuzzSecureSchema(c.env.DB);

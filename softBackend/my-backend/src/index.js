@@ -43,7 +43,6 @@ import {
 } from './utils/firstPasswordSetup.js';
 import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
-import { findIgnoredUser, rememberTelegramIdentity } from './utils/ignoredUsers.js';
 import { deleteGame } from './utils/deleteGame.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
 import {
@@ -270,25 +269,6 @@ async function answerCallbackQuery(botToken, callbackQueryId, text = null) {
 // HEALTH CHECK
 // ==========================================
 app.get('/fuzz/api/health', (c) => c.json({ status: 'ok', time: new Date().toISOString() }));
-
-app.get('/fuzz/api/speed-test', (c) => {
-  const requestedBytes = Number(c.req.query('bytes') || 256 * 1024);
-  if (!Number.isInteger(requestedBytes) || requestedBytes < 64 * 1024 || requestedBytes > 512 * 1024) {
-    return c.json({ error: 'Speed-test sample must be between 64 KB and 512 KB' }, 400);
-  }
-
-  const payload = new Uint8Array(requestedBytes);
-  for (let offset = 0; offset < payload.length; offset += 64 * 1024) {
-    crypto.getRandomValues(payload.subarray(offset, Math.min(offset + 64 * 1024, payload.length)));
-  }
-  return new Response(payload, {
-    headers: {
-      'Cache-Control': 'no-store, private',
-      'Content-Length': String(payload.byteLength),
-      'Content-Type': 'application/octet-stream',
-    },
-  });
-});
 
 // ==========================================
 // USD/UZS KURSI (Backend orqali olish)
@@ -593,22 +573,7 @@ app.post('/fuzz/api/auth/login', async (c) => {
           OR (users.fuzz_login IS NULL AND users.username = ? COLLATE NOCASE))
           AND first_password_codes.used_at IS NULL
       `).bind(normalizedLogin, normalizedLogin).first();
-      if (pendingSetup) {
-        const pendingUser = await c.env.DB.prepare(`
-          SELECT users.email, users.telegram_id, users.role, roles.permissions AS custom_role_permissions
-          FROM users
-          LEFT JOIN roles ON roles.id = users.role_id
-          WHERE users.id = ?
-        `).bind(pendingSetup.user_id).first();
-        if (pendingUser) {
-          const canManageUsers = isAdminRole(pendingUser.role)
-            || parseRolePermissions(pendingUser.custom_role_permissions).includes('manage_users');
-          if (!canManageUsers && await findIgnoredUser(c.env.DB, pendingUser)) {
-            return c.json({ error: 'Akkaunt bloklangan' }, 403);
-          }
-        }
-        return c.json({ setupRequired: true });
-      }
+      if (pendingSetup) return c.json({ setupRequired: true });
       return c.json({ error: 'Fuzz Login yoki parol xato' }, 401);
     }
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
@@ -626,11 +591,6 @@ app.post('/fuzz/api/auth/login', async (c) => {
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
     if (!user || !ok) return c.json({ error: 'Fuzz Login yoki parol xato' }, 401);
-    const canManageUsers = isAdminRole(user.role)
-      || parseRolePermissions(user.custom_role_permissions).includes('manage_users');
-    if (!canManageUsers && await findIgnoredUser(c.env.DB, user)) {
-      return c.json({ error: 'Akkaunt bloklangan' }, 403);
-    }
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (banState?.role === 'banned') {
       return c.json({
@@ -1534,7 +1494,6 @@ app.post('/fuzz/telegram/webhook', async (c) => {
       const tgUsername = from.username || '';
 
       if (text.startsWith('/start')) {
-        if (c.env.DB) await rememberTelegramIdentity(c.env.DB, chatId, tgUsername);
         const textParts = text.split(' ');
         const startParam = textParts.length > 1 ? textParts[1] : null;
 

@@ -34,18 +34,6 @@
     right: 12px;
     max-width: none;
   }
-  .download-manager {
-    padding: 1rem 0.75rem 5rem;
-  }
-  .download-speed-card {
-    padding: 0.9rem;
-  }
-  .download-speed-card__header .btn {
-    width: 100%;
-  }
-  .download-speed-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .urlbar {
     padding: 0.4rem 0;
   }

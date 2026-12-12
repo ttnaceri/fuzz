@@ -10,6 +10,7 @@ const owner = {
   ban_expires_at: null,
   ban_previous_role: null,
   ban_previous_role_id: null,
+  security_restricted_until: 0,
 };
 const recipient = {
   id: 'recipient-1',
@@ -133,6 +134,30 @@ describe('wallet resale API transfers', () => {
 
     expect(response.status).toBe(403);
     expect(state.batchCalls).toBe(0);
+  });
+
+  it('keeps cooldown restrictions for regular users', async () => {
+    const { db, state } = createDb({
+      account: { ...owner, security_restricted_until: Date.now() + 60_000 },
+    });
+    const response = await postTransfer(db);
+
+    expect(response.status).toBe(423);
+    expect(state.batchCalls).toBe(0);
+  });
+
+  it('allows super admins to transfer during the security cooldown', async () => {
+    const { db, state } = createDb({
+      account: {
+        ...owner,
+        role: 'super_admin',
+        security_restricted_until: Date.now() + 60_000,
+      },
+    });
+    const response = await postTransfer(db);
+
+    expect(response.status).toBe(201);
+    expect(state.batchCalls).toBe(1);
   });
 
   it('rejects amounts with more than two decimal places', async () => {

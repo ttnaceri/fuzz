@@ -4,6 +4,7 @@ import { ensurePromoCodeTables, normalizePromoCode } from './utils/promoCodes.js
 import { resolveGameId } from './utils/gameIds.js';
 import { ensureApiResaleSchema, API_RESALE_CONTRACT_VERSION } from './utils/apiResale.js';
 import { ensureFuzzSecureSchema, restoreExpiredUserBan } from './utils/fuzzSecure.js';
+import { isSecurityCooldownActive } from './utils/securityCooldown.js';
 
 const integrationApp = new Hono();
 
@@ -40,7 +41,7 @@ async function authorizeWalletTransfer(c) {
   if (!banState || banState.role === 'banned') {
     return { response: c.json({ error: 'API egasining akkaunti cheklangan' }, 403) };
   }
-  if (Number(user.security_restricted_until || 0) > Date.now()) {
+  if (isSecurityCooldownActive(user)) {
     return { response: c.json({ error: 'API egasining pul o‘tkazmalari vaqtincha cheklangan' }, 423) };
   }
   if (contract?.contract_version !== API_RESALE_CONTRACT_VERSION) {

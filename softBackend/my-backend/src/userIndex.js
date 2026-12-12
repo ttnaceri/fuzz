@@ -23,16 +23,19 @@ import {
   USER_API_KEY_SCOPES,
   hashApiKey,
 } from './utils/apiKeys.js';
+import { isSecurityCooldownActive } from './utils/securityCooldown.js';
 
 const userApp = new Hono();
 
 userApp.use('/users/:userId/*', requireSelfOrAdmin('userId'));
-async function requireSecurityCooldown(c, next) {
+export async function requireSecurityCooldown(c, next) {
   const user = c.get('user');
+  if (user.role === 'super_admin') return next();
+
   const state = await c.env.DB.prepare('SELECT security_restricted_until FROM users WHERE id = ?')
     .bind(user.id).first();
   const restrictedUntil = Number(state?.security_restricted_until || 0);
-  if (restrictedUntil > Date.now()) {
+  if (isSecurityCooldownActive({ ...user, security_restricted_until: restrictedUntil })) {
     return c.json({
       error: 'Xavfsizlik sababli xarid va pul o‘tkazmalari vaqtincha cheklangan',
       restrictedUntil,

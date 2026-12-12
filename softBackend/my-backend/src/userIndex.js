@@ -2,6 +2,11 @@ import { Hono } from 'hono';
 import { getAuthUser, requireAuth, requireSelfOrAdmin, isAdminRole } from './middleware/auth.js';
 import { checkoutGames, CheckoutError } from './utils/gameCheckout.js';
 import { formatPurchaseHistory } from './utils/consoleCommands.js';
+import {
+  getConsoleLocale,
+  getConsoleMessages,
+  localizeGiftError,
+} from './utils/consoleLocalization.js';
 import { PromoCodeError, redeemPromoCode, validatePromoCode } from './utils/promoCodes.js';
 import { GiftTransferError, transferGame, transferGiftCard } from './utils/gifts.js';
 import { ensureFirstPasswordTable } from './utils/firstPasswordSetup.js';
@@ -23,6 +28,12 @@ import {
   USER_API_KEY_SCOPES,
   hashApiKey,
 } from './utils/apiKeys.js';
+import {
+  ACTIVE_GAME_TTL_MS,
+  ensureGameEngagementSchema,
+  isValidGameSessionId,
+  validateGameResultInput,
+} from './utils/gameEngagement.js';
 
 const userApp = new Hono();
 
@@ -46,6 +57,9 @@ userApp.use('/promocodes/*', requireAuth, requireSecurityCooldown);
 userApp.use('/wishlist', requireAuth);
 userApp.use('/wishlist/*', requireAuth);
 userApp.use('/games/track-time', requireAuth);
+userApp.use('/games/:id/sessions/*', requireAuth);
+userApp.use('/games/:id/results', requireAuth);
+userApp.use('/account/game-notes/*', requireAuth);
 userApp.use('/gifts/*', requireAuth, requireSecurityCooldown);
 userApp.use('/payment-request', requireAuth, requireSecurityCooldown);
 userApp.use('/auth/fuzz-login', requireAuth);
@@ -486,6 +500,7 @@ userApp.delete('/users/:userId/danger', async (c) => {
   try {
     await ensureFirstPasswordTable(c.env.DB);
     await ensureTelegramChangeTable(c.env.DB);
+    await ensureGameEngagementSchema(c.env.DB);
     const userId = c.req.param('userId');
     const me = await getAuthUser(c);
     if (me.id !== userId && !isAdminRole(me.role)) {
@@ -497,6 +512,9 @@ userApp.delete('/users/:userId/danger', async (c) => {
       c.env.DB.prepare('DELETE FROM user_library WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM user_wishlist WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM game_stats WHERE user_id = ?').bind(userId),
+      c.env.DB.prepare('DELETE FROM game_results WHERE user_id = ?').bind(userId),
+      c.env.DB.prepare('DELETE FROM active_game_sessions WHERE user_id = ?').bind(userId),
+      c.env.DB.prepare('DELETE FROM telegram_note_rate_limits WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM payment_requests WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM payments WHERE user_id = ?').bind(userId),
       c.env.DB.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(userId),
@@ -654,6 +672,174 @@ userApp.get('/games/:id/play', requireAuth, async (c) => {
     }
     return c.json({ game_url: game.game_url, archive_url: game.archive_url, title: game.title });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
+});
+
+userApp.post('/games/:id/sessions/heartbeat', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    let body;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'JSON ma’lumotlari noto‘g‘ri' }, 400);
+    }
+    if (!isValidGameSessionId(body?.sessionId)) {
+      return c.json({ error: 'O‘yin sessiyasi ID noto‘g‘ri' }, 400);
+    }
+
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
+    const game = await c.env.DB.prepare(
+      'SELECT id, price, discount FROM games WHERE id = ?'
+    ).bind(gameId).first();
+    if (!game) return c.json({ error: 'O‘yin topilmadi' }, 404);
+    const isFree = !(Number(game.price) > 0) || Number(game.discount) >= 100;
+    if (!isFree && !isAdminRole(user.role)) {
+      const owned = await c.env.DB.prepare(
+        'SELECT id FROM user_library WHERE user_id = ? AND game_id = ?'
+      ).bind(user.id, gameId).first();
+      if (!owned) return c.json({ error: 'Bu o‘yinni avval sotib oling' }, 403);
+    }
+
+    await ensureGameEngagementSchema(c.env.DB);
+    const now = Date.now();
+    const result = await c.env.DB.prepare(`
+      INSERT INTO active_game_sessions (session_id, user_id, game_id, first_seen_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET last_seen_at = excluded.last_seen_at
+      WHERE active_game_sessions.user_id = excluded.user_id
+        AND active_game_sessions.game_id = excluded.game_id
+    `).bind(body.sessionId, user.id, gameId, now, now).run();
+    if (result?.meta?.changes !== 1) {
+      return c.json({ error: 'O‘yin sessiyasi boshqa foydalanuvchiga tegishli' }, 409);
+    }
+    return c.json({ success: true, expiresInSeconds: Math.floor(ACTIVE_GAME_TTL_MS / 1000) });
+  } catch (error) {
+    console.error('[game-session] Heartbeat failed:', error?.message || error);
+    return c.json({ error: 'O‘yin sessiyasini yangilab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.delete('/games/:id/sessions/:sessionId', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    const sessionId = c.req.param('sessionId');
+    if (!isValidGameSessionId(sessionId)) return c.json({ error: 'O‘yin sessiyasi ID noto‘g‘ri' }, 400);
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
+    await ensureGameEngagementSchema(c.env.DB);
+    await c.env.DB.prepare(`
+      DELETE FROM active_game_sessions
+      WHERE session_id = ? AND user_id = ? AND game_id = ?
+    `).bind(sessionId, user.id, gameId).run();
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[game-session] Could not close session:', error?.message || error);
+    return c.json({ error: 'O‘yin sessiyasini yopib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/games/:id/results', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    let body;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'JSON ma’lumotlari noto‘g‘ri' }, 400);
+    }
+    const validated = validateGameResultInput(body);
+    if (validated.error) return c.json({ error: validated.error }, 400);
+
+    const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
+    const game = await c.env.DB.prepare(
+      'SELECT id, price, discount FROM games WHERE id = ?'
+    ).bind(gameId).first();
+    if (!game) return c.json({ error: 'O‘yin topilmadi' }, 404);
+    const isFree = !(Number(game.price) > 0) || Number(game.discount) >= 100;
+    if (!isFree && !isAdminRole(user.role)) {
+      const owned = await c.env.DB.prepare(
+        'SELECT id FROM user_library WHERE user_id = ? AND game_id = ?'
+      ).bind(user.id, gameId).first();
+      if (!owned) return c.json({ error: 'Bu o‘yinni avval sotib oling' }, 403);
+    }
+
+    await ensureGameEngagementSchema(c.env.DB);
+    const { resultId, score, outcome, durationSeconds, detailsJson } = validated.value;
+    const inserted = await c.env.DB.prepare(`
+      INSERT INTO game_results
+        (result_id, user_id, game_id, score, outcome, duration_seconds, details_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, game_id, result_id) DO NOTHING
+    `).bind(
+      resultId, user.id, gameId, score, outcome, durationSeconds, detailsJson, Date.now(),
+    ).run();
+    return c.json({ success: true, duplicate: inserted?.meta?.changes !== 1 }, 201);
+  } catch (error) {
+    console.error('[game-result] Could not save result:', error?.message || error);
+    return c.json({ error: 'O‘yin natijasini saqlab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/account/game-notes/telegram', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    if (!user.telegram_id) {
+      return c.json({ error: 'Telegram akkauntingiz Fuzz profiliga ulanmagan' }, 400);
+    }
+    if (!c.env.BOT_TOKEN) return c.json({ error: 'Telegram boti sozlanmagan' }, 503);
+
+    let body;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'JSON ma’lumotlari noto‘g‘ri' }, 400);
+    }
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!text || text.length > 3500) {
+      return c.json({ error: 'Eslatma 1–3500 belgi bo‘lishi kerak' }, 400);
+    }
+
+    await ensureGameEngagementSchema(c.env.DB);
+    const now = Date.now();
+    const rateLimit = await c.env.DB.prepare(`
+      INSERT INTO telegram_note_rate_limits (user_id, last_sent_at)
+      VALUES (?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET last_sent_at = excluded.last_sent_at
+      WHERE telegram_note_rate_limits.last_sent_at <= ?
+    `).bind(user.id, now, now - 10_000).run();
+    if (rateLimit?.meta?.changes !== 1) {
+      return c.json({ error: 'Telegram xabar yuborish uchun biroz kuting' }, 429);
+    }
+
+    let telegramResponse;
+    try {
+      const response = await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: user.telegram_id, text }),
+      });
+      telegramResponse = await response.json();
+      if (!response.ok || !telegramResponse?.ok) {
+        const chatNotStarted = /chat not found|bot can't initiate conversation/i
+          .test(String(telegramResponse?.description || ''));
+        return c.json({
+          error: chatNotStarted
+            ? 'Telegram’da Fuzz botiga /start yuboring, keyin qayta urinib ko‘ring'
+            : 'Telegram xabarni yetkazmadi. Keyinroq qayta urinib ko‘ring',
+        }, 502);
+      }
+    } catch (error) {
+      console.error('[game-note] Telegram delivery failed:', error?.message || error);
+      return c.json({ error: 'Telegram xabarni yetkazib bo‘lmadi' }, 502);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[game-note] Could not deliver note:', error?.message || error);
+    return c.json({ error: 'Eslatmani Telegram’ga yuborib bo‘lmadi' }, 500);
+  }
 });
 
 userApp.get('/games/:id/multiplayer/rooms', async (c) => {
@@ -949,31 +1135,32 @@ userApp.post('/payment-request', async (c) => {
 });
 
 userApp.post('/console/command', async (c) => {
+  let language = 'uz';
   try {
     const me = await getAuthUser(c);
     if (!me) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
 
     const body = await c.req.json();
     const command = String(body?.command || '').trim();
+    language = getConsoleLocale(body?.language, me.language);
+    const text = getConsoleMessages(language);
     if (!command || command.length > 200) {
-      return c.json({ error: 'Buyruq bo‘sh yoki juda uzun' }, 400);
+      return c.json({ error: text.invalidCommand }, 400);
     }
 
     const normalized = command.toLowerCase();
     if (normalized === 'status') {
-      return c.json({
-        message: `Account status: Active\nNext payment: No scheduled payment`,
-      });
+      return c.json({ message: text.status });
     }
 
     if (normalized === 'whoami') {
       return c.json({
         message: [
-          `Username: ${me.username}`,
-          `Fuzz Login: ${me.fuzz_login || 'Not set'}`,
-          `Role: ${me.custom_role_name || me.role}`,
-          `Telegram ID: ${me.telegram_id || 'Not linked'}`,
-          `Email: ${me.email || 'Not set'}`,
+          `${text.username}: ${me.username}`,
+          `${text.fuzzLogin}: ${me.fuzz_login || text.notSet}`,
+          `${text.role}: ${me.custom_role_name || me.role}`,
+          `${text.telegramId}: ${me.telegram_id || text.notLinked}`,
+          `${text.email}: ${me.email || text.notSet}`,
         ].join('\n'),
       });
     }
@@ -990,29 +1177,33 @@ userApp.post('/console/command', async (c) => {
             gameSelector = gameSelector.slice(1, -1);
           }
           const result = await transferGame(c.env.DB, me.id, gameGift[1], gameSelector);
-          return c.json({ message: `${result.gameTitle} o‘yini ${result.recipientUsername} ga o‘tkazildi.` });
+          return c.json({ message: text.giftGameSuccess(result.gameTitle, result.recipientUsername) });
         }
 
         const cardGift = command.match(/^gift\s+card\s+(\S+)\s+(\d+(?:\.\d+)?)$/i);
         if (cardGift) {
           const result = await transferGiftCard(c.env.DB, me.id, cardGift[1], cardGift[2]);
-          return c.json({ message: `$${result.amount} ${result.recipientUsername} ga yuborildi.` });
+          return c.json({ message: text.giftCardSuccess(result.amount, result.recipientUsername) });
         }
-        return c.json({ error: 'Ishlatish: gift game <Fuzz Login> "<o‘yin nomi>" | gift card <Fuzz Login> <miqdor>' }, 400);
+        return c.json({ error: text.giftUsage }, 400);
       } catch (error) {
-        return giftErrorResponse(c, error);
+        if (error instanceof GiftTransferError) {
+          return c.json({ error: localizeGiftError(error.message, language) }, error.status);
+        }
+        console.error('[console] Gift command failed:', error?.message || error);
+        return c.json({ error: text.commandFailed }, 500);
       }
     }
 
     if (normalized === 'gift' || normalized.startsWith('gift ')) {
-      return c.json({ error: 'Ishlatish: gift game <Fuzz Login> "<o‘yin nomi>" | gift card <Fuzz Login> <miqdor>' }, 400);
+      return c.json({ error: text.giftUsage }, 400);
     }
 
     if (normalized === 'purchases') {
       const result = await c.env.DB.prepare(
         'SELECT amount_usd, stars_paid, created_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 5'
       ).bind(me.id).all();
-      return c.json({ message: formatPurchaseHistory(result.results || []) });
+      return c.json({ message: formatPurchaseHistory(result.results || [], language) });
     }
 
     if (normalized === 'refill card') {
@@ -1023,12 +1214,12 @@ userApp.post('/console/command', async (c) => {
         last4: card.number.replace(/\D/g, '').slice(-4),
       }));
       if (!cards.length) {
-        return c.json({ error: 'Карталар созланмаган. Cloudflare Worker variables’ни текширинг.' }, 503);
+        return c.json({ error: text.cardsMissing }, 503);
       }
       return c.json({
         type: 'cards',
         cards,
-        message: 'Картага пул ўтказинг, сўнг карта охирги 4 рақами ва суммани юборинг: XXXX 50000. Бекор қилиш учун Cancel.',
+        message: text.cardGuide,
       });
     }
 
@@ -1036,13 +1227,13 @@ userApp.post('/console/command', async (c) => {
     if (starsMatch) {
       const starsAmount = Number(starsMatch[1]);
       if (!Number.isSafeInteger(starsAmount) || starsAmount < 1 || starsAmount > 100000) {
-        return c.json({ error: 'Stars миқдори 1 дан 100000 гача бутун сон бўлиши керак.' }, 400);
+        return c.json({ error: text.starsInvalid }, 400);
       }
       if (!me.telegram_id) {
-        return c.json({ error: 'Telegram аккаунтингиз уланмаган. Аввал профилда Telegram ID ни уланг.' }, 400);
+        return c.json({ error: text.telegramRequired }, 400);
       }
       if (!c.env.BOT_TOKEN) {
-        return c.json({ error: 'Telegram тўлов боти созланмаган.' }, 503);
+        return c.json({ error: text.botMissing }, 503);
       }
 
       const configuredRate = await c.env.DB.prepare(
@@ -1052,7 +1243,7 @@ userApp.post('/console/command', async (c) => {
         ? Number(configuredRate.amount_usd)
         : Math.round((starsAmount / 10) * 100) / 100;
       if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
-        return c.json({ error: 'Stars курси нотўғри созланган.' }, 500);
+        return c.json({ error: text.starsRateInvalid }, 500);
       }
 
       const invoiceResponse = await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/createInvoiceLink`, {
@@ -1060,7 +1251,7 @@ userApp.post('/console/command', async (c) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: `Fuzz баланс +$${amountUsd}`,
-          description: `Балансни ${starsAmount} Telegram Stars билан тўлдириш`,
+          description: text.invoiceMessage(starsAmount, amountUsd),
           payload: `stars_pay|${me.telegram_id}|${amountUsd}`,
           provider_token: '',
           currency: 'XTR',
@@ -1070,7 +1261,7 @@ userApp.post('/console/command', async (c) => {
       const invoiceData = await invoiceResponse.json();
       if (!invoiceResponse.ok || !invoiceData?.ok || typeof invoiceData.result !== 'string') {
         console.error('[console] Telegram invoice link error:', invoiceData?.description || invoiceResponse.status);
-        return c.json({ error: 'Telegram тўлов ҳаволасини яратиб бўлмади.' }, 502);
+        return c.json({ error: text.invoiceFailed }, 502);
       }
 
       let deliveryWarning = '';
@@ -1088,16 +1279,16 @@ userApp.post('/console/command', async (c) => {
         });
         const messageData = await messageResponse.json();
         if (!messageResponse.ok || !messageData?.ok) {
-          deliveryWarning = 'Bot Telegram’га ҳавола юбора олмади; консольдаги ҳаволадан фойдаланинг.';
+          deliveryWarning = text.deliveryWarning;
         }
       } catch {
-        deliveryWarning = 'Bot Telegram’га ҳавола юбора олмади; консольдаги ҳаволадан фойдаланинг.';
+        deliveryWarning = text.deliveryWarning;
       }
 
       return c.json({
         type: 'invoice',
         url: invoiceData.result,
-        message: `${starsAmount}⭐ учун Telegram тўлов ҳаволаси тайёр. Балансга $${amountUsd} қўшилади.`,
+        message: text.invoiceMessage(starsAmount, amountUsd),
         deliveryWarning,
       });
     }
@@ -1110,15 +1301,15 @@ userApp.post('/console/command', async (c) => {
         ).bind(me.id).first();
         requestId = latest?.id || '';
       }
-      if (!requestId) return c.json({ error: 'Бекор қилиш учун очиқ тўлов сўрови йўқ.' }, 404);
+      if (!requestId) return c.json({ error: text.cancelNone }, 404);
 
       const result = await c.env.DB.prepare(
         "DELETE FROM payment_requests WHERE id = ? AND user_id = ? AND status = 'pending'"
       ).bind(requestId, me.id).run();
       if (!result.meta?.changes) {
-        return c.json({ error: 'Сўров топилмади ёки аллақачон кўриб чиқилган.' }, 409);
+        return c.json({ error: text.cancelConflict }, 409);
       }
-      return c.json({ message: 'Карта орқали тўлов сўрови бекор қилинди.' });
+      return c.json({ message: text.cancelSuccess });
     }
 
     const cardPaymentMatch = command.match(/^(\d{4})\s+([\d\s]+)$/);
@@ -1126,14 +1317,14 @@ userApp.post('/console/command', async (c) => {
       const cardLast4 = cardPaymentMatch[1];
       const amountUzs = Number(cardPaymentMatch[2].replace(/\s/g, ''));
       if (!Number.isSafeInteger(amountUzs) || amountUzs <= 0) {
-        return c.json({ error: 'Сумма UZS да мусбат бутун сон бўлиши керак.' }, 400);
+        return c.json({ error: text.amountInvalid }, 400);
       }
 
       const matches = getConsoleCards(c.env).filter(
         (card) => card.number.replace(/\D/g, '').endsWith(cardLast4)
       );
-      if (matches.length === 0) return c.json({ error: 'Бу охирги 4 рақамга мос карта топилмади.' }, 400);
-      if (matches.length > 1) return c.json({ error: 'Карталарнинг охирги 4 рақами бир хил. Админга хабар беринг.' }, 409);
+      if (matches.length === 0) return c.json({ error: text.cardNotFound }, 400);
+      if (matches.length > 1) return c.json({ error: text.cardAmbiguous }, 409);
 
       await ensurePaymentRequestMetadata(c.env.DB);
       const id = crypto.randomUUID();
@@ -1146,14 +1337,14 @@ userApp.post('/console/command', async (c) => {
       return c.json({
         type: 'payment_request',
         requestId: id,
-        message: `Тўлов сўрови юборилди: ${amountUzs.toLocaleString()} UZS, ${matches[0].label} •••• ${cardLast4}. Cancel деб ёзиб бекор қилишингиз мумкин.`,
+        message: text.paymentRequestSent(amountUzs.toLocaleString(language), matches[0].label, cardLast4),
       }, 201);
     }
 
-    return c.json({ error: 'Буйруқ топилмади. Барча буйруқлар учун help деб ёзинг.' }, 400);
+    return c.json({ error: text.unknownCommand }, 400);
   } catch (err) {
     console.error('[console] Command failed:', err);
-    return c.json({ error: 'Консол буйруғини бажариб бўлмади.' }, 500);
+    return c.json({ error: getConsoleMessages(language).commandFailed }, 500);
   }
 });
 

@@ -32,6 +32,7 @@ import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureResetTable } from './resetAuth.js';
 import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
+import { ACTIVE_GAME_TTL_MS, ensureGameEngagementSchema } from './utils/gameEngagement.js';
 import { ensureApiResaleSchema } from './utils/apiResale.js';
 import {
   ensureIgnoredUsersSchema,
@@ -114,6 +115,7 @@ export async function getTargetUserManageError(db, actor, target) {
 // ==========================================
 adminApp.get('/admin/stats', async (c) => {
   try {
+    await ensureGameEngagementSchema(c.env.DB);
     const usersCount = await c.env.DB.prepare('SELECT COUNT(*) as c FROM users').first();
     const gamesCount = await c.env.DB.prepare('SELECT COUNT(*) as c FROM games').first();
     const bundlesCount = await c.env.DB.prepare('SELECT COUNT(*) as c FROM bundles').first();
@@ -121,6 +123,12 @@ adminApp.get('/admin/stats', async (c) => {
     const activeUsersCount = await c.env.DB.prepare(
       "SELECT COUNT(*) AS c FROM users WHERE role != 'banned' AND last_seen_at >= ?"
     ).bind(Date.now() - 5 * 60 * 1000).first();
+    const activeGameCutoff = Date.now() - ACTIVE_GAME_TTL_MS;
+    await c.env.DB.prepare('DELETE FROM active_game_sessions WHERE last_seen_at < ?')
+      .bind(activeGameCutoff).run();
+    const currentlyPlayingCount = await c.env.DB.prepare(
+      'SELECT COUNT(DISTINCT user_id) AS c FROM active_game_sessions WHERE last_seen_at >= ?'
+    ).bind(activeGameCutoff).first();
     
     // ✅ YANGILANDI: Endi to'lovlar emas, userlarning umumiy balansi olinadi
     const totalBalance = await c.env.DB.prepare("SELECT SUM(balance) as sum FROM users").first();
@@ -131,6 +139,7 @@ adminApp.get('/admin/stats', async (c) => {
       bundles: bundlesCount?.c || 0,
       events: eventsCount?.c || 0,
       activeUsers: activeUsersCount?.c || 0,
+      currentlyPlaying: currentlyPlayingCount?.c || 0,
       totalBalance: round2(totalBalance?.sum || 0), // Nomini totalBalance ga o'zgartirdik
     });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }

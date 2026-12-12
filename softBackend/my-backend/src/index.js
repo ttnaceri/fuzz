@@ -46,6 +46,7 @@ import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
 import { findIgnoredUser, rememberTelegramIdentity } from './utils/ignoredUsers.js';
 import { deleteGame } from './utils/deleteGame.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
+import { ACTIVE_GAME_TTL_MS, ensureGameEngagementSchema } from './utils/gameEngagement.js';
 import {
   consumeFuzzSecureChallenge,
   createFuzzSecureChallenge,
@@ -1743,6 +1744,14 @@ export default {
       await deleteExpiredPromoCodes(env.DB);
     } catch (error) {
       console.error('[promo-expiry] Failed to delete expired promo codes:', error);
+      throw error;
+    }
+    try {
+      await ensureGameEngagementSchema(env.DB);
+      await env.DB.prepare('DELETE FROM active_game_sessions WHERE last_seen_at < ?')
+        .bind(Date.now() - ACTIVE_GAME_TTL_MS).run();
+    } catch (error) {
+      console.error('[game-session-expiry] Failed to remove stale game sessions:', error);
       throw error;
     }
   },

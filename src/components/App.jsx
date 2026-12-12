@@ -124,12 +124,10 @@ export default function App() {
       if (enabled) {
         const video = visionVideoRef.current;
         if (!video) throw new Error('Fuzz Vision video could not be loaded.');
-        if (video.readyState > 0) video.currentTime = 0;
+        video.currentTime = 0;
         video.muted = false;
         video.volume = 1;
-        video.play().catch((error) => {
-          setVisionPlaybackError(error.message || 'Video playback failed. Retry to continue.');
-        });
+        await video.play();
       }
       const result = await window.fuzzDesktop.setFuzzVisionMode(enabled);
       if (Boolean(result?.enabled) !== enabled) {
@@ -234,7 +232,7 @@ export default function App() {
                     disablePictureInPicture
                     disableRemotePlayback
                     playsInline
-                    preload="metadata"
+                    preload="auto"
                     onContextMenu={(event) => event.preventDefault()}
                     onTimeUpdate={(event) => {
                       visionVideoPositionRef.current = event.currentTarget.currentTime;

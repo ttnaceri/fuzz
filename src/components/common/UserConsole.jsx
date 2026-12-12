@@ -206,8 +206,8 @@ export default function UserConsole() {
     if (location.pathname.startsWith('/admin')) return undefined;
 
     const handleKeyDown = (event) => {
-      if (event.defaultPrevented) return;
       if (event.key !== '`' && event.key !== '~' && event.code !== 'Backquote') return;
+      if (event.repeat) return;
 
       if (isOpen) {
         event.preventDefault();
@@ -219,8 +219,8 @@ export default function UserConsole() {
       setIsOpen(true);
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [closeConsole, isOpen, location.pathname]);
 
   useEffect(() => {

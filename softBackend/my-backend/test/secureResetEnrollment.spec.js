@@ -78,7 +78,7 @@ function createDb(challenge, userOverrides = {}) {
 }
 
 describe('Telegram Secure reset enrollment', () => {
-  it('lets a recovery-restricted session resolve only its sanitized identity', async () => {
+  it('rejects legacy recovery tokens as authenticated sessions', async () => {
     const env = { JWT_SECRET };
     const { db, user } = createDb(null);
     env.DB = db;
@@ -87,34 +87,12 @@ describe('Telegram Secure reset enrollment', () => {
       purpose: 'fuzz_secure_recovery',
       ver: user.auth_version,
     }, env, 900);
-    const request = async (path) => {
-      const context = createExecutionContext();
-      const response = await worker.fetch(new Request(`https://fuzz.test${path}`, {
-        headers: { Authorization: `Bearer ${recoveryToken}` },
-      }), env, context);
-      await waitOnExecutionContext(context);
-      return response;
-    };
-
-    const identityResponse = await request('/fuzz/api/auth/me');
-    const identity = await identityResponse.json();
-    expect(identityResponse.status).toBe(200);
-    expect(identity.user).toMatchObject({
-      id: USER_ID,
-      role: 'user',
-      permissions: [],
-      balance: 0,
-      recovery_restricted: true,
-    });
-    expect(identity.user.email).toBeUndefined();
-    expect(identity.user.telegram_id).toBeUndefined();
-
-    const protectedResponse = await request('/fuzz/api/auth/security-events');
-    expect(protectedResponse.status).toBe(401);
-
-    user.secure_secret = 'new-secure-secret';
-    const invalidatedResponse = await request('/fuzz/api/auth/me');
-    expect(invalidatedResponse.status).toBe(401);
+    const context = createExecutionContext();
+    const response = await worker.fetch(new Request('https://fuzz.test/fuzz/api/auth/me', {
+      headers: { Authorization: `Bearer ${recoveryToken}` },
+    }), env, context);
+    await waitOnExecutionContext(context);
+    expect(response.status).toBe(401);
   });
 
   it('sets the first Fuzz Login while enrolling Secure and only then issues a session', async () => {

@@ -77,7 +77,7 @@ export default function QrScannerPage() {
   const [error, setError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
   const navigate = useNavigate();
-  const { error: toastError } = useToast();
+  const { error: toastError, success: toastSuccess } = useToast();
   const { t } = useLanguage();
   const { user } = useAuth();
   const isPhone = isMobileDevice();
@@ -86,6 +86,10 @@ export default function QrScannerPage() {
   const [accountSecureCode, setAccountSecureCode] = useState(null);
   const [accountSecureError, setAccountSecureError] = useState('');
   const [showAccountCode, setShowAccountCode] = useState(false);
+
+  useEffect(() => {
+    setShowAccountCode(Boolean(user?.id));
+  }, [user?.id]);
 
   useEffect(() => {
     if (!isPhone) return undefined;
@@ -207,7 +211,7 @@ export default function QrScannerPage() {
   }, [secureSeed]);
 
   useEffect(() => {
-    if (!showAccountCode || !user?.id) return undefined;
+    if (!showAccountCode || !user?.id || secureSeed) return undefined;
     let active = true;
     let timer;
     const refresh = async () => {
@@ -225,7 +229,18 @@ export default function QrScannerPage() {
     };
     refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [showAccountCode, user?.id, t]);
+  }, [showAccountCode, user?.id, secureSeed, t]);
+
+  const copySecureCode = async (code) => {
+    if (!code) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API is unavailable');
+      await navigator.clipboard.writeText(code);
+      toastSuccess(t('auth.secureCodeCopied'));
+    } catch {
+      toastError(t('auth.secureCodeCopyFailed'));
+    }
+  };
 
   if (!isPhone) {
     return (
@@ -272,8 +287,9 @@ export default function QrScannerPage() {
       {secureSeed && (
         <div style={{ width: '100%', maxWidth: '400px', marginTop: '1rem', padding: '1.25rem', border: '1px solid #43b581', borderRadius: '12px', background: '#1d110e', textAlign: 'center', color: '#f5eeee' }}>
           <strong>{t('auth.secureSetupTitle')}: {secureSeed.account}</strong>
-          <div aria-live="polite" style={{ fontSize: '2.5rem', letterSpacing: '0.35em', color: '#f0b44d', margin: '0.8rem 0', fontVariantNumeric: 'tabular-nums' }}>{localSecureCode || '------'}</div>
+          <button type="button" onClick={() => copySecureCode(localSecureCode)} disabled={!localSecureCode} aria-label={t('auth.secureCodeTapToCopy')} title={t('auth.secureCodeTapToCopy')} aria-live="polite" style={{ border: 0, padding: 0, background: 'transparent', cursor: localSecureCode ? 'pointer' : 'default', fontSize: '2.5rem', letterSpacing: '0.35em', color: '#f0b44d', margin: '0.8rem 0', fontVariantNumeric: 'tabular-nums' }}>{localSecureCode || '------'}</button>
           <p style={{ color: '#b9a6a2', margin: 0 }}>{t('auth.secureCodePhoneHint')}</p>
+          <p style={{ color: '#92746d', margin: '0.5rem 0 0' }}>{t('auth.secureCodeTapToCopy')}</p>
         </div>
       )}
 
@@ -287,10 +303,11 @@ export default function QrScannerPage() {
               {!user ? <p style={{ color: '#b9a6a2' }}>{t('auth.secureCodeLoginRequired')}</p> : accountSecureError ? (
                 <p style={{ color: '#ed5555' }}>{accountSecureError}</p>
               ) : (
-                <div style={{ fontSize: '2rem', letterSpacing: '0.3em', color: '#f0b44d', fontVariantNumeric: 'tabular-nums' }}>
+                <button type="button" onClick={() => copySecureCode(accountSecureCode?.code)} disabled={!accountSecureCode?.code} aria-label={t('auth.secureCodeTapToCopy')} title={t('auth.secureCodeTapToCopy')} style={{ border: 0, padding: 0, background: 'transparent', cursor: accountSecureCode?.code ? 'pointer' : 'default', fontSize: '2rem', letterSpacing: '0.3em', color: '#f0b44d', fontVariantNumeric: 'tabular-nums' }}>
                   {accountSecureCode?.code || '------'}
-                </div>
+                </button>
               )}
+              {user && !accountSecureError && <p style={{ color: '#92746d', margin: '0.5rem 0 0' }}>{t('auth.secureCodeTapToCopy')}</p>}
             </div>
           )}
         </div>

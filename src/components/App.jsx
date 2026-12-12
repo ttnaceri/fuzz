@@ -86,7 +86,9 @@ export default function App() {
   const [isFuzzVisionMode, setIsFuzzVisionMode] = useState(false);
   const [isVisionIntroVisible, setIsVisionIntroVisible] = useState(false);
   const [visionPlaybackError, setVisionPlaybackError] = useState('');
+  const [visionVideoReady, setVisionVideoReady] = useState(false);
   const visionVideoRef = useRef(null);
+  const visionVideoStartTimeoutRef = useRef(null);
   const visionModeRef = useRef(false);
   const visionModeChangedRef = useRef(false);
   const visionIntroRef = useRef(false);
@@ -94,8 +96,11 @@ export default function App() {
 
   const stopVisionIntro = useCallback(() => {
     visionIntroRef.current = false;
+    clearTimeout(visionVideoStartTimeoutRef.current);
+    visionVideoStartTimeoutRef.current = null;
     setIsVisionIntroVisible(false);
     setVisionPlaybackError('');
+    setVisionVideoReady(false);
     if (visionVideoRef.current) {
       visionVideoRef.current.pause();
       visionVideoRef.current.currentTime = 0;
@@ -118,6 +123,7 @@ export default function App() {
       setIsFuzzVisionMode(true);
       setIsVisionIntroVisible(true);
       setVisionPlaybackError('');
+      setVisionVideoReady(false);
     }
 
     try {
@@ -127,6 +133,12 @@ export default function App() {
         video.currentTime = 0;
         video.muted = false;
         video.volume = 1;
+        clearTimeout(visionVideoStartTimeoutRef.current);
+        visionVideoStartTimeoutRef.current = setTimeout(() => {
+          if (visionIntroRef.current && video.readyState < 2) {
+            setVisionPlaybackError('Fuzz Vision intro is taking too long to load.');
+          }
+        }, 5000);
         await video.play();
       }
       const result = await window.fuzzDesktop.setFuzzVisionMode(enabled);
@@ -185,6 +197,10 @@ export default function App() {
     if (!video) return;
     video.muted = false;
     video.volume = 1;
+    setVisionPlaybackError('');
+    setVisionVideoReady(false);
+    video.currentTime = 0;
+    video.load();
     video.play().catch((error) => {
       setVisionPlaybackError(error.message || 'Video playback failed. Retry to continue.');
     });
@@ -237,6 +253,18 @@ export default function App() {
                     onTimeUpdate={(event) => {
                       visionVideoPositionRef.current = event.currentTarget.currentTime;
                     }}
+                    onLoadedData={() => {
+                      clearTimeout(visionVideoStartTimeoutRef.current);
+                      visionVideoStartTimeoutRef.current = null;
+                      setVisionVideoReady(true);
+                      setVisionPlaybackError('');
+                    }}
+                    onPlaying={() => {
+                      clearTimeout(visionVideoStartTimeoutRef.current);
+                      visionVideoStartTimeoutRef.current = null;
+                      setVisionVideoReady(true);
+                      setVisionPlaybackError('');
+                    }}
                     onSeeking={(event) => {
                       if (visionIntroRef.current) {
                         event.currentTarget.currentTime = visionVideoPositionRef.current;
@@ -253,11 +281,49 @@ export default function App() {
                       setIsVisionIntroVisible(false);
                       setVisionPlaybackError('');
                     }}
-                    onError={() => setVisionPlaybackError('Fuzz Vision video could not be loaded.')}
+                    onError={() => {
+                      clearTimeout(visionVideoStartTimeoutRef.current);
+                      visionVideoStartTimeoutRef.current = null;
+                      setVisionVideoReady(false);
+                      setVisionPlaybackError('Fuzz Vision video could not be loaded.');
+                    }}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   >
                     <source src="/image/fuzzVision.mp4" type="video/mp4" />
                   </video>
+                  {!visionVideoReady && !visionPlaybackError && (
+                    <div role="status" style={{
+                      position: 'absolute',
+                      left: '50%',
+                      bottom: '2rem',
+                      transform: 'translateX(-50%)',
+                      color: '#fff',
+                      background: 'rgba(16, 11, 10, 0.8)',
+                      padding: '0.6rem 1rem',
+                      borderRadius: 8,
+                    }}>
+                      Loading Fuzz Vision intro…
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Exit Fuzz Vision"
+                    onClick={() => requestFuzzVisionMode(false)}
+                    style={{
+                      position: 'absolute',
+                      top: '1rem',
+                      right: '1rem',
+                      zIndex: 1,
+                      padding: '0.6rem 0.9rem',
+                      color: '#fff',
+                      background: 'rgba(16, 11, 10, 0.8)',
+                      border: '1px solid #6a3428',
+                      borderRadius: 8,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Exit Fuzz Vision
+                  </button>
                   {visionPlaybackError && (
                     <div role="alert" style={{
                       position: 'absolute',

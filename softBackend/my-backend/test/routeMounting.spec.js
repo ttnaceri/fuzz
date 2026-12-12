@@ -7,6 +7,7 @@ describe('API route mounting', () => {
     ['POST', '/fuzz/api/admin/promocodes'],
     ['POST', '/fuzz/api/auth/presence'],
     ['POST', '/fuzz/api/promocodes/validate'],
+    ['GET', '/fuzz/api/console/users/suggestions?q=abc'],
   ])('recognizes %s %s and enforces authentication', async (method, path) => {
     const response = await SELF.fetch(`https://fuzz.test${path}`, {
       method,

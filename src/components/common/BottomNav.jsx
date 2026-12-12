@@ -124,7 +124,7 @@ export default function BottomNav() {
 
         <div style={{ flex: 1, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
           <button
-            onClick={() => navigate('/qr-scan')}
+            onClick={() => navigate('/qr-scanner')}
             style={{
               width: '48px',
               height: '48px',

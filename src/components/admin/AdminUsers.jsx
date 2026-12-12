@@ -82,7 +82,7 @@ export default function AdminUsers() {
   useEffect(() => { loadUsers(); }, []);
 
   return (
-    <div>
+    <div style={{ maxWidth: 1400 }}>
       <h1 style={{ color: '#f5eeee', marginBottom: '1.5rem' }}>{t('admin.users') || 'Foydalanuvchilar'}</h1>
 
       {activationCode && (
@@ -96,7 +96,7 @@ export default function AdminUsers() {
       )}
 
       {loading ? <p style={{ color: '#b9a6a2' }}>Yuklanmoqda...</p> : (
-        <div style={{ backgroundColor: '#241411', borderRadius: '8px', border: '1px solid #48201a', overflow: 'hidden' }}>
+        <div style={{ backgroundColor: '#241411', borderRadius: '8px', border: '1px solid #48201a', overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead style={{ backgroundColor: '#19100e', color: '#b9a6a2' }}>
               <tr>

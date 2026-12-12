@@ -71,10 +71,11 @@ function QrSuccessOverlay({ phase, username, t }) {
 
 export default function LoginPage() {
   const { success, error: toastError } = useToast();
-  const { login, setSession, getSavedAccounts, switchAccount } = useAuth();
+  const { login, setSession, getSavedAccounts, switchAccount, isAuthenticated, loading: authLoading } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
+  const sessionEstablishedHere = useRef(false);
 
   const isChangingAccount = location.state?.changingAccount === true;
   const previousUserId = location.state?.previousUserId || null;
@@ -111,6 +112,11 @@ export default function LoginPage() {
   const pollRef = useRef(null);
   const isMountedRef = useRef(true);
   const navigatedRef = useRef(false);
+
+  useEffect(() => {
+    if (authLoading || !isAuthenticated || isChangingAccount || sessionEstablishedHere.current) return;
+    navigate(returnFrom, { replace: true });
+  }, [authLoading, isAuthenticated, isChangingAccount, navigate, returnFrom]);
 
   const getLocalizedLoginError = (error, isSecureStep = false) => {
     if (error?.status === 401) {
@@ -170,6 +176,7 @@ export default function LoginPage() {
 
         setTimeout(() => {
           if (!isMountedRef.current) return;
+          sessionEstablishedHere.current = true;
           setSession(res.user, res.token, mode);
           setSuccessPhase('success');
           success(t('common.success'));
@@ -303,6 +310,7 @@ export default function LoginPage() {
             code: secureCode,
           });
         if (!result?.token || !result?.user) throw new Error(t('auth.secureChallengeError'));
+        sessionEstablishedHere.current = true;
         setSession(result.user, result.token, result.mode || 'my_device');
         success(t('common.success'));
         if (result.recoveryCodes?.length) {
@@ -366,6 +374,7 @@ export default function LoginPage() {
       if (result?.secureRequired) {
         await beginSecureChallenge(result);
       } else if (result?.token && result?.user) {
+        sessionEstablishedHere.current = true;
         setSession(result.user, result.token, result.mode || (rememberMe ? 'my_device' : 'fuzz_client'));
         success(t('common.success'));
         navigate(returnFrom, { replace: true });

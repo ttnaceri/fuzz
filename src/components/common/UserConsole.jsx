@@ -4,6 +4,7 @@ import useAuth from '../hooks/useAuth.js';
 import { useTheme } from '../context/useTheme.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { api } from '../services/api.js';
+import { isMobileOrTabletDevice } from '../utils/device.js';
 
 const HELP = {
   status: 'Shows your account status and the next scheduled payment (if any).',
@@ -56,7 +57,7 @@ const OPENABLE_PAGES = {
   account: '/account',
   settings: '/settings',
   security: '/security',
-  'qr-scan': '/qr-scan',
+  'qr-scan': '/qr-scanner',
   community: '/community',
   discussions: '/discussions',
   activity: '/activity',
@@ -69,6 +70,78 @@ const OPENABLE_PAGES = {
   about: '/about',
   notifications: '/notifications',
 };
+
+const COMMAND_COMPLETIONS = [
+  { match: 'help', value: 'help ', label: 'help <command>' },
+  { match: 'status', value: 'status', label: 'status' },
+  { match: 'whoami', value: 'whoami', label: 'whoami' },
+  { match: 'profile', value: 'profile', label: 'profile' },
+  { match: 'balance', value: 'balance', label: 'balance' },
+  { match: 'library', value: 'library', label: 'library' },
+  { match: 'wishlist', value: 'wishlist', label: 'wishlist' },
+  { match: 'theme', value: 'theme ', label: 'theme <dark|light|toggle>' },
+  { match: 'language', value: 'language ', label: 'language <uz|ru|en>' },
+  { match: 'lang', value: 'lang ', label: 'lang <uz|ru|en>' },
+  { match: 'logout', value: 'logout', label: 'logout' },
+  { match: '/logout', value: '/logout', label: '/logout' },
+  { match: 'fuzzvision', value: 'fuzzvision ', label: 'fuzzvision <true|false>' },
+  { match: 'purchases', value: 'purchases', label: 'purchases' },
+  { match: 'notifications', value: 'notifications', label: 'notifications' },
+  { match: 'download status', value: 'download status', label: 'download status' },
+  { match: 'downloads', value: 'downloads', label: 'downloads' },
+  { match: 'gift game', value: 'gift game ', label: 'gift game <Fuzz Login> "<game title>"' },
+  { match: 'gift card', value: 'gift card ', label: 'gift card <Fuzz Login> <amount>' },
+  { match: 'refill', value: 'refill ', label: 'refill <stars|card>' },
+  { match: 'cancel', value: 'cancel', label: 'cancel' },
+  { match: 'clear', value: 'clear', label: 'clear' },
+  { match: 'cls', value: 'cls', label: 'cls' },
+  { match: 'open', value: 'open ', label: 'open <page>' },
+  { match: 'darkmode', value: 'darkmode ', label: 'darkmode <true|false>' },
+];
+
+const ARGUMENT_COMPLETIONS = {
+  help: Object.keys(HELP),
+  open: Object.keys(OPENABLE_PAGES),
+  theme: ['dark', 'light', 'toggle'],
+  language: ['uz', 'ru', 'en'],
+  lang: ['uz', 'ru', 'en'],
+  fuzzvision: ['true', 'false'],
+  darkmode: ['true', 'false'],
+  refill: ['stars', 'card'],
+};
+
+function getRecipientQuery(input) {
+  return input.match(/^gift\s+(?:game|card)\s+([a-z0-9_]{3,24})$/i)?.[1] || '';
+}
+
+function getAutocompleteSuggestions(input, userSuggestions) {
+  const recipientMatch = input.match(/^(gift\s+(?:game|card)\s+)([a-z0-9_]{3,24})$/i);
+  if (recipientMatch) {
+    return userSuggestions.map((fuzzLogin) => ({
+      value: `${recipientMatch[1]}${fuzzLogin}`,
+      label: fuzzLogin,
+      kind: 'user',
+    }));
+  }
+
+  const argumentMatch = input.match(/^(help|open|theme|language|lang|fuzzvision|darkmode|refill)\s+(.*)$/i);
+  if (argumentMatch) {
+    const [command, partial] = [argumentMatch[1].toLowerCase(), argumentMatch[2].toLowerCase()];
+    return (ARGUMENT_COMPLETIONS[command] || [])
+      .filter((completion) => completion.toLowerCase().startsWith(partial))
+      .map((completion) => ({
+        value: `${argumentMatch[1]} ${completion}`,
+        label: completion,
+        kind: 'argument',
+      }));
+  }
+
+  const query = input.toLowerCase();
+  if (!query) return [];
+  return COMMAND_COMPLETIONS
+    .filter((completion) => completion.match.startsWith(query))
+    .map((completion) => ({ ...completion, kind: 'command' }));
+}
 
 function isEditableTarget(target) {
   return target instanceof HTMLElement && (
@@ -108,6 +181,7 @@ export default function UserConsole() {
   const { user, isAuthenticated, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const isMobileOrTablet = isMobileOrTabletDevice();
   const { theme, setTheme } = useTheme();
   const { lang, setLang } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
@@ -118,11 +192,44 @@ export default function UserConsole() {
   ]);
   const [busy, setBusy] = useState(false);
   const [paymentRequestId, setPaymentRequestId] = useState('');
+  const [userSuggestions, setUserSuggestions] = useState([]);
+  const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(0);
   const panelRef = useRef(null);
   const inputRef = useRef(null);
   const outputRef = useRef(null);
   const interactionRef = useRef(null);
   const [bounds, setBounds] = useState(getInitialBounds);
+  const recipientQuery = getRecipientQuery(input);
+  const autocompleteSuggestions = getAutocompleteSuggestions(input, userSuggestions);
+
+  useEffect(() => {
+    setSelectedSuggestionIndex(0);
+  }, [input]);
+
+  useEffect(() => {
+    if (!isOpen || recipientQuery.length < 2) {
+      setUserSuggestions([]);
+      return undefined;
+    }
+
+    let stale = false;
+    const timeout = setTimeout(() => {
+      api.get('/api/console/users/suggestions', { params: { q: recipientQuery } })
+        .then((result) => {
+          if (!stale) setUserSuggestions(Array.isArray(result?.users) ? result.users : []);
+        })
+        .catch((error) => {
+          if (stale) return;
+          setUserSuggestions([]);
+          console.error('[console] Fuzz Login suggestions failed:', error);
+        });
+    }, 250);
+
+    return () => {
+      stale = true;
+      clearTimeout(timeout);
+    };
+  }, [isOpen, recipientQuery]);
 
   const closeConsole = useCallback(async () => {
     if (document.fullscreenElement === panelRef.current) {
@@ -203,7 +310,7 @@ export default function UserConsole() {
   }, [bounds, handlePointerMove, isFullscreen, stopPointerInteraction]);
 
   useEffect(() => {
-    if (location.pathname.startsWith('/admin')) return undefined;
+    if (isMobileOrTablet || location.pathname.startsWith('/admin')) return undefined;
 
     const handleKeyDown = (event) => {
       if (event.key !== '`' && event.key !== '~' && event.code !== 'Backquote') return;
@@ -221,7 +328,7 @@ export default function UserConsole() {
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [closeConsole, isOpen, location.pathname]);
+  }, [closeConsole, isMobileOrTablet, isOpen, location.pathname]);
 
   useEffect(() => {
     if (!isAuthenticated) setIsOpen(false);
@@ -254,6 +361,24 @@ export default function UserConsole() {
   const appendOutput = useCallback((text, extra = {}) => {
     setHistory((items) => [...items, { type: 'output', text, ...extra }]);
   }, []);
+
+  const handleInputKeyDown = (event) => {
+    if (!autocompleteSuggestions.length) return;
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const suggestion = autocompleteSuggestions[selectedSuggestionIndex] || autocompleteSuggestions[0];
+      setInput(suggestion.value);
+      setSelectedSuggestionIndex(0);
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setSelectedSuggestionIndex((index) => (index + 1) % autocompleteSuggestions.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setSelectedSuggestionIndex((index) => (
+        index - 1 + autocompleteSuggestions.length
+      ) % autocompleteSuggestions.length);
+    }
+  };
 
   const toggleFullscreen = async () => {
     try {
@@ -464,7 +589,7 @@ export default function UserConsole() {
     }
   };
 
-  if (!isAuthenticated || location.pathname.startsWith('/admin')) return null;
+  if (!isAuthenticated || isMobileOrTablet || location.pathname.startsWith('/admin')) return null;
   if (!isOpen) {
     return (
       <button
@@ -590,6 +715,54 @@ export default function UserConsole() {
         ))}
       </div>
 
+      {autocompleteSuggestions.length > 0 && (
+        <div
+          id="user-console-suggestions"
+          role="listbox"
+          aria-label="Console suggestions"
+          style={{
+            maxHeight: 160,
+            overflowY: 'auto',
+            background: '#1b100d',
+            borderTop: '1px solid #593026',
+          }}
+        >
+          {autocompleteSuggestions.map((suggestion, index) => (
+            <button
+              key={`${suggestion.kind}:${suggestion.value}`}
+              type="button"
+              role="option"
+              aria-selected={index === selectedSuggestionIndex}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setInput(suggestion.value);
+                setSelectedSuggestionIndex(0);
+                inputRef.current?.focus();
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                width: '100%',
+                gap: '0.65rem',
+                padding: '0.5rem 1rem',
+                color: index === selectedSuggestionIndex ? '#f5eeee' : '#cbbdb9',
+                textAlign: 'left',
+                background: index === selectedSuggestionIndex ? '#32150f' : 'transparent',
+                border: 0,
+                borderBottom: '1px solid #3c211a',
+                font: 'inherit',
+                cursor: 'pointer',
+              }}
+            >
+              <span aria-hidden="true" style={{ color: suggestion.kind === 'user' ? '#f0b44d' : '#43b581' }}>
+                {suggestion.kind === 'user' ? '@' : '›'}
+              </span>
+              <span>{suggestion.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <form onSubmit={(event) => { event.preventDefault(); executeCommand(input); }} style={{
         display: 'flex',
         alignItems: 'center',
@@ -602,10 +775,16 @@ export default function UserConsole() {
         <input
           ref={inputRef}
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            setInput(event.target.value);
+            setSelectedSuggestionIndex(0);
+          }}
+          onKeyDown={handleInputKeyDown}
           disabled={busy}
           autoComplete="off"
           spellCheck="false"
+          aria-autocomplete="list"
+          aria-controls="user-console-suggestions"
           aria-label="Console command"
           placeholder={busy ? 'Working…' : 'Enter a command…'}
           style={{

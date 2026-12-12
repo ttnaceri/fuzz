@@ -323,6 +323,33 @@ async function ensurePaymentRequestMetadata(db) {
 }
 
 // User Library
+userApp.get('/console/users/suggestions', requireAuth, async (c) => {
+  const prefix = c.req.query('q')?.trim() || '';
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(prefix)) return c.json({ users: [] });
+
+  try {
+    const user = c.get('user');
+    const matches = await c.env.DB.prepare(`
+      SELECT fuzz_login FROM users
+      WHERE id != ?
+        AND COALESCE(role, 'user') != 'banned'
+        AND fuzz_login IS NOT NULL
+        AND length(fuzz_login) > 0
+        AND lower(substr(fuzz_login, 1, length(?))) = lower(?)
+      ORDER BY lower(fuzz_login)
+      LIMIT 8
+    `).bind(user.id, prefix, prefix).all();
+    return c.json({
+      users: (matches.results || [])
+        .map((match) => match.fuzz_login)
+        .filter((fuzzLogin) => typeof fuzzLogin === 'string'),
+    });
+  } catch (error) {
+    console.error('[user suggestions] Could not load Fuzz Login matches:', error?.message || error);
+    return c.json({ error: 'Fuzz Login tavsiyalarini olib bo‘lmadi' }, 500);
+  }
+});
+
 userApp.get('/users/:userId/library', async (c) => {
   try {
     const library = await c.env.DB.prepare(`

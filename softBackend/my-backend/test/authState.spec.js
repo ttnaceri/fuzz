@@ -29,6 +29,16 @@ describe('versioned authentication sessions', () => {
     await expect(verifyToken(token, env)).resolves.toMatchObject({ sub: 'user-1', ver: 4 });
   });
 
+  it('accepts multiple concurrent sessions for the same account version', async () => {
+    const env = { JWT_SECRET: 'test-jwt-secret' };
+    const db = createDb(4);
+    const firstToken = await createUserSessionToken(db, env, 'user-1', 60);
+    const secondToken = await createUserSessionToken(db, env, 'user-1', 120);
+
+    await expect(verifyToken(firstToken, env)).resolves.toMatchObject({ sub: 'user-1', ver: 4 });
+    await expect(verifyToken(secondToken, env)).resolves.toMatchObject({ sub: 'user-1', ver: 4 });
+  });
+
   it('does not issue a session for a missing account', async () => {
     await expect(createUserSessionToken(createDb(null), { JWT_SECRET: 'test-jwt-secret' }, 'missing', 60))
       .rejects.toThrow('Cannot create a session for a missing user');

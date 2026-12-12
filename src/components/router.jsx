@@ -48,7 +48,6 @@ import ApiResalePage from './pages/ApiResalePage.jsx';
 // --- AUTH PAGES ---
 import LoginPage from './pages/LoginPage.jsx';
 import QrScannerPage from './pages/QrScannerPage.jsx';
-import QrScanPage from './pages/QrScanPage.jsx';
 import QrAuthPage from './pages/QrAuthPage.jsx';
 import RegisterTelegramPage from './pages/RegisterTelegramPage.jsx';
 import RegisterConfirmPage from './pages/RegisterConfirmPage.jsx';
@@ -163,7 +162,7 @@ export const router = createBrowserRouter([
       { path: 'settings', element: <ProtectedRoute><SettingsPage /></ProtectedRoute> },
       { path: 'security', element: <ProtectedRoute><SecurityPage /></ProtectedRoute> },
       
-      { path: 'qr-scan', element: <ProtectedRoute><QrScanPage /></ProtectedRoute> },
+      { path: 'qr-scan', element: <Navigate to="/qr-scanner" replace /> },
       { path: 'qr-auth', element: <QrAuthPage /> },
       { path: 'wallet/history', element: <ProtectedRoute><Navigate to="/purchases" replace /></ProtectedRoute> },
       { path: 'wallet/topup', element: <ProtectedRoute><WalletTopUpPage /></ProtectedRoute> },

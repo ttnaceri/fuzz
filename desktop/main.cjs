@@ -24,6 +24,7 @@ const {
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
 const {
+  isFuzzVisionExitInput,
   registerFuzzVisionShortcuts,
   unregisterFuzzVisionShortcuts,
 } = require('./fuzz-vision-shortcuts.cjs');
@@ -475,6 +476,15 @@ function createMainWindow(initialMode = 'login') {
     }
   });
   window.webContents.on('before-input-event', (event, input) => {
+    if (window === mainWindow && fuzzVisionMode && isFuzzVisionExitInput(input)) {
+      event.preventDefault();
+      try {
+        setFuzzVisionMode(false);
+      } catch (error) {
+        console.error('[desktop] Could not exit Fuzz Vision from keyboard:', error);
+      }
+      return;
+    }
     if (
       shouldBlockDeveloperToolsShortcut(input)
       || shouldBlockReloadOrFullscreenShortcut(input)

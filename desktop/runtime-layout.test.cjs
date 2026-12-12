@@ -12,6 +12,7 @@ const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
 const { createMp4Response, resolveByteRange } = require('./media-response.cjs');
 const {
+  isFuzzVisionExitInput,
   registerFuzzVisionShortcuts,
   unregisterFuzzVisionShortcuts,
 } = require('./fuzz-vision-shortcuts.cjs');
@@ -73,6 +74,15 @@ test('registers both Fuzz Vision exit shortcuts and unregisters the active ones'
   assert.deepEqual(active, ['Control+F1', 'Control+Alt+F1']);
   unregisterFuzzVisionShortcuts(globalShortcut, active);
   assert.deepEqual(unregistered, active);
+});
+
+test('exits Fuzz Vision from Ctrl+F1 or Escape in the focused window', () => {
+  assert.equal(isFuzzVisionExitInput({ type: 'keyDown', key: 'F1', control: true }), true);
+  assert.equal(isFuzzVisionExitInput({ type: 'keyDown', key: 'F1', control: true, alt: true }), true);
+  assert.equal(isFuzzVisionExitInput({ type: 'keyDown', key: 'Escape' }), true);
+  assert.equal(isFuzzVisionExitInput({ type: 'keyUp', key: 'F1', control: true }), false);
+  assert.equal(isFuzzVisionExitInput({ type: 'keyDown', key: 'F1' }), false);
+  assert.equal(isFuzzVisionExitInput({ type: 'keyDown', key: 'F1', control: true, shift: true }), false);
 });
 
 test('keeps the available Fuzz Vision shortcut if the other is already in use', () => {

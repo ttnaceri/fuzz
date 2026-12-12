@@ -12,12 +12,21 @@ android {
     namespace 'com.fuzz.client'
     compileSdk 35
 
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
     defaultConfig {
         applicationId 'com.fuzz.client'
         minSdk 23
         targetSdk 35
         versionCode providers.gradleProperty('versionCode').getOrElse('1').toInteger()
         versionName providers.gradleProperty('versionName').getOrElse('0.3.66')
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
     }
 
     signingConfigs {

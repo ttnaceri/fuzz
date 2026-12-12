@@ -20,7 +20,11 @@ async function getGameReferenceTables(db) {
   const references = [];
 
   for (const { name } of tables.results || []) {
-    if (name === LEGACY_GAME_ID_TABLE || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+    if (
+      name === LEGACY_GAME_ID_TABLE
+      || name.startsWith('_cf_')
+      || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+    ) continue;
     const columns = await db.prepare(`PRAGMA table_info(${quoteIdentifier(name)})`).all();
     if ((columns.results || []).some((column) => column.name === 'game_id')) {
       references.push(name);

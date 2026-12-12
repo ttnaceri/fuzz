@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from '../src/utils/gameIds.js';
 
-function createDb({ games = [], references = {} } = {}) {
+function createDb({ games = [], references = {}, systemTables = [] } = {}) {
   const tables = {
     games: games.map((game) => ({ ...game })),
     ...Object.fromEntries(
@@ -27,10 +27,13 @@ function createDb({ games = [], references = {} } = {}) {
         async all() {
           if (sql.includes('PRAGMA table_info')) {
             const table = sql.match(/PRAGMA table_info\(?\"?([A-Za-z_][A-Za-z0-9_]*)\"?\)?/)?.[1];
+            if (table.startsWith('_cf_')) {
+              throw new Error('D1 does not allow introspection of Cloudflare internal tables');
+            }
             return { results: (columns[table] || []).map((name) => ({ name })) };
           }
           if (sql.includes("SELECT name FROM sqlite_master")) {
-            return { results: Object.keys(tables).map((name) => ({ name })) };
+            return { results: [...Object.keys(tables), ...systemTables].map((name) => ({ name })) };
           }
           if (sql.includes('SELECT id FROM games ORDER BY id')) {
             return { results: tables.games.map(({ id }) => ({ id })) };
@@ -104,6 +107,12 @@ function createDb({ games = [], references = {} } = {}) {
 }
 
 describe('numeric game IDs', () => {
+  it('skips Cloudflare internal tables that D1 does not allow introspecting', async () => {
+    const { db } = createDb({ systemTables: ['_cf_KV'] });
+
+    await expect(ensureNumericGameIds(db)).resolves.toBeUndefined();
+  });
+
   it('replaces legacy IDs and migrates every game_id reference', async () => {
     const legacyId = 'e4d38724-19f2-4c12-a77f-2a267b19468c';
     const { db, tables, aliases } = createDb({

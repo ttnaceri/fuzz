@@ -210,7 +210,7 @@ export default function UserConsole() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [input, setInput] = useState('');
   const [history, setHistory] = useState([
-    { type: 'output', text: t('consoleUi.initial') },
+    { type: 'output', text: 'Fuzz Console · Type "help" to see available commands.' },
   ]);
   const [busy, setBusy] = useState(false);
   const [paymentRequestId, setPaymentRequestId] = useState('');
@@ -412,7 +412,7 @@ export default function UserConsole() {
         setIsFullscreen((current) => !current);
       }
     } catch (error) {
-      appendOutput(`${t('consoleUi.fullscreenError')}: ${error.message}`);
+      appendOutput(`Fullscreen could not be changed: ${error.message}`);
     }
   };
 
@@ -427,11 +427,9 @@ export default function UserConsole() {
     if (helpMatch) {
       const topic = helpMatch[1]?.trim().toLowerCase().replace(/^\/+/, '');
       if (topic) {
-        appendOutput(HELP[topic]
-          ? t(`consoleUi.help.${topic}`)
-          : `${t('consoleUi.helpUnavailable')}: "${topic}".`);
+        appendOutput(HELP[topic] || `No help is available for "${topic}".`);
       } else {
-        appendOutput(`${t('consoleUi.helpCommands')}: ${Object.keys(HELP).join(', ')}\n\n${t('consoleUi.refillHint')}: <XXXX> <50000>`);
+        appendOutput(`Commands:\n${Object.keys(HELP).join(', ')}\n\nAfter "refill card", enter: <last 4 digits> <amount in UZS>`);
       }
       return;
     }
@@ -444,14 +442,14 @@ export default function UserConsole() {
         }));
       });
       if (result?.success) {
-        appendOutput(result.enabled ? t('consoleUi.fuzzVisionEnabled') : t('consoleUi.fuzzVisionDisabled'));
+        appendOutput(`Fuzz Vision ${result.enabled ? 'enabled' : 'disabled'}.`);
       } else {
-        appendOutput(`${t('consoleUi.error')}: ${result?.error || t('consoleUi.fuzzVisionFailed')}`);
+        appendOutput(`Error: ${result?.error || 'Could not change Fuzz Vision mode.'}`);
       }
       return;
     }
     if (normalized === 'fuzzvision' || normalized.startsWith('fuzzvision ')) {
-      appendOutput(t('consoleUi.fuzzVisionUsage'));
+      appendOutput('Usage: fuzzvision <true|false>');
       return;
     }
     if (normalized === 'clear' || normalized === 'cls') {
@@ -462,15 +460,15 @@ export default function UserConsole() {
     if (darkModeMatch) {
       const theme = darkModeMatch[1] === 'true' ? 'dark' : 'light';
       setTheme(theme);
-      appendOutput(theme === 'dark' ? t('consoleUi.darkModeEnabled') : t('consoleUi.lightModeEnabled'));
+      appendOutput(`${theme === 'dark' ? 'Dark mode' : 'Light mode'} enabled.`);
       return;
     }
     if (normalized === 'darkmode' || normalized.startsWith('darkmode ')) {
-      appendOutput(t('consoleUi.darkModeUsage'));
+      appendOutput('Usage: darkmode <true|false>');
       return;
     }
     if (normalized === 'theme') {
-      appendOutput(`${t('consoleUi.themeStatus')}: ${theme}`);
+      appendOutput(`Theme: ${theme}`);
       return;
     }
     const themeMatch = normalized.match(/^theme\s+(dark|light|toggle)$/);
@@ -479,25 +477,25 @@ export default function UserConsole() {
         ? theme === 'dark' ? 'light' : 'dark'
         : themeMatch[1];
       setTheme(nextTheme);
-      appendOutput(`${t('consoleUi.themeSet')}: ${nextTheme}.`);
+      appendOutput(`Theme set to ${nextTheme}.`);
       return;
     }
     if (normalized.startsWith('theme ')) {
-      appendOutput(t('consoleUi.themeUsage'));
+      appendOutput('Usage: theme <dark|light|toggle>');
       return;
     }
     if (normalized === 'language' || normalized === 'lang') {
-      appendOutput(`${t('consoleUi.languageStatus')}: ${lang}. ${t('consoleUi.languageUsage')}.`);
+      appendOutput(`Language: ${lang}. Use "language uz|ru|en" to change it.`);
       return;
     }
     const languageMatch = normalized.match(/^(?:language|lang)\s+(uz|ru|en)$/);
     if (languageMatch) {
       setLang(languageMatch[1]);
-      appendOutput(`${t('consoleUi.languageSet')}: ${languageMatch[1]}.`);
+      appendOutput(`Language set to ${languageMatch[1]}.`);
       return;
     }
     if (normalized.startsWith('language ') || normalized.startsWith('lang ')) {
-      appendOutput(t('consoleUi.languageUsage'));
+      appendOutput('Usage: language <uz|ru|en>');
       return;
     }
     if (normalized === 'balance') {
@@ -506,9 +504,9 @@ export default function UserConsole() {
         const result = await api.get('/api/auth/me');
         const balance = Number(result?.user?.balance);
         if (!Number.isFinite(balance)) throw new Error('Balance response was invalid.');
-        appendOutput(`${t('consoleUi.balanceLabel')}: $${balance.toFixed(2)} Fuzz.`);
+        appendOutput(`Balance: $${balance.toFixed(2)} Fuzz.`);
       } catch (error) {
-        appendOutput(`${t('consoleUi.error')}: ${error.message}`);
+        appendOutput(`Error: ${error.message}`);
       } finally {
         setBusy(false);
         inputRef.current?.focus();
@@ -517,10 +515,10 @@ export default function UserConsole() {
     }
     if (normalized === 'profile') {
       appendOutput([
-        `${t('consoleUi.profileUsername')}: ${user?.username || '—'}`,
-        `${t('consoleUi.profileFuzzLogin')}: ${user?.fuzz_login || '—'}`,
-        `${t('consoleUi.profileRole')}: ${user?.role || '—'}`,
-        `${t('consoleUi.profileEmail')}: ${user?.email || '—'}`,
+        `Username: ${user?.username || '—'}`,
+        `Fuzz Login: ${user?.fuzz_login || '—'}`,
+        `Role: ${user?.role || '—'}`,
+        `Email: ${user?.email || '—'}`,
       ].join('\n'));
       return;
     }
@@ -531,16 +529,16 @@ export default function UserConsole() {
           `/api/users/${encodeURIComponent(user.id)}/${normalized}`,
         );
         if (!Array.isArray(games) || games.length === 0) {
-          appendOutput(normalized === 'library' ? t('consoleUi.emptyLibrary') : t('consoleUi.emptyWishlist'));
+          appendOutput(`Your ${normalized} is empty.`);
         } else {
           const listedGames = games.slice(0, 20).map((game) => `• ${game.title || game.id}`);
           const remaining = games.length - listedGames.length;
           appendOutput(
-            `${normalized === 'library' ? t('consoleUi.libraryLabel') : t('consoleUi.wishlistLabel')} (${games.length}):\n${listedGames.join('\n')}${remaining ? `\n… and ${remaining} more` : ''}`,
+            `${normalized === 'library' ? 'Library' : 'Wishlist'} (${games.length}):\n${listedGames.join('\n')}${remaining ? `\n… and ${remaining} more` : ''}`,
           );
         }
       } catch (error) {
-        appendOutput(`${t('consoleUi.error')}: ${error.message}`);
+        appendOutput(`Error: ${error.message}`);
       } finally {
         setBusy(false);
         inputRef.current?.focus();
@@ -551,7 +549,7 @@ export default function UserConsole() {
     if (openMatch) {
       const page = OPENABLE_PAGES[openMatch[1]];
       if (!page) {
-        appendOutput(`${t('consoleUi.unknownPage')}: "${openMatch[1]}". Use "help open" for available pages.`);
+        appendOutput(`Unknown page "${openMatch[1]}". Use "help open" for available pages.`);
         return;
       }
       await closeConsole();
@@ -559,31 +557,31 @@ export default function UserConsole() {
       return;
     }
     if (normalized === 'open' || normalized.startsWith('open ')) {
-      appendOutput(t('consoleUi.openUsage'));
+      appendOutput('Usage: open <page_name>');
       return;
     }
     if (normalized === '/logout' || normalized === 'logout') {
-      appendOutput(t('consoleUi.signingOut'));
+      appendOutput('Signing out…');
       await closeConsole();
       await logout();
       navigate('/login', { replace: true });
       return;
     }
     if (normalized === 'notifications') {
-      appendOutput(t('consoleUi.notificationsUnavailable'));
+      appendOutput('Bildirishnomalar tarixi hozircha mavjud emas: bu versiyada bildirishnomalar saqlanmaydi.');
       return;
     }
     if (normalized === 'download status' || normalized === 'downloads') {
-      appendOutput(t('consoleUi.downloadsUnavailable'));
+      appendOutput('Fuzz boshqarayotgan faol yuklab olish yo‘q. Yuklab olish menejeri hozircha mavjud emas, shuning uchun progress va tarix kuzatilmaydi.');
       return;
     }
     if (normalized === 'download' || normalized.startsWith('download ')) {
-      appendOutput(t('consoleUi.downloadUsage'));
+      appendOutput('Usage: download status');
       return;
     }
     if (/^\/?set(?:\s|$)/i.test(command)) {
       if (!window.fuzzDesktop?.setInstallCommand) {
-        appendOutput(t('consoleUi.localInstallOnly'));
+        appendOutput('Bu buyruq faqat Fuzz Desktop’dagi faol Local install uchun ishlaydi.');
         return;
       }
       setBusy(true);
@@ -591,7 +589,7 @@ export default function UserConsole() {
         const result = await window.fuzzDesktop.setInstallCommand(command);
         appendOutput(result.message);
       } catch (error) {
-        appendOutput(`${t('consoleUi.error')}: ${error.message}`);
+        appendOutput(`Xato: ${error.message}`);
       } finally {
         setBusy(false);
         inputRef.current?.focus();
@@ -602,7 +600,6 @@ export default function UserConsole() {
     try {
       const result = await api.post('/api/console/command', {
         command,
-        language: lang,
         requestId: normalized === 'cancel' ? paymentRequestId : undefined,
       });
 
@@ -613,7 +610,7 @@ export default function UserConsole() {
           .join('\n');
         appendOutput(`${result.message}\n\n${cardDetails}`);
       } else {
-        const message = [result?.message || t('consoleUi.commandComplete'), result?.deliveryWarning]
+        const message = [result?.message || 'Command completed.', result?.deliveryWarning]
           .filter(Boolean)
           .join('\n');
         appendOutput(message, {
@@ -624,7 +621,7 @@ export default function UserConsole() {
       if (result?.type === 'payment_request') setPaymentRequestId(result.requestId);
       if (normalized === 'cancel') setPaymentRequestId('');
     } catch (error) {
-      appendOutput(`${t('consoleUi.error')}: ${error.message}`);
+      appendOutput(`Error: ${error.message}`);
     } finally {
       setBusy(false);
       inputRef.current?.focus();
@@ -678,22 +675,22 @@ export default function UserConsole() {
           <button
             type="button"
             onClick={toggleFullscreen}
-            aria-label={isFullscreen ? t('consoleUi.exitFullscreen') : t('consoleUi.fullscreen')}
-            title={isFullscreen ? t('consoleUi.exitFullscreen') : t('consoleUi.fullscreen')}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
             style={toolbarButtonStyle}
           >
             <i className={`fa-solid ${isFullscreen ? 'fa-compress' : 'fa-expand'}`} />
-            <span style={{ marginLeft: '0.45rem' }}>{t('consoleUi.fullscreen')}</span>
+            <span style={{ marginLeft: '0.45rem' }}>Fullscreen</span>
           </button>
           <button
             type="button"
             onClick={closeConsole}
-            aria-label={t('consoleUi.close')}
-            title={t('consoleUi.close')}
+            aria-label="Close console"
+            title="Close"
             style={{ ...toolbarButtonStyle, color: '#ed7770' }}
           >
             <i className="fa-solid fa-xmark" />
-            <span style={{ marginLeft: '0.35rem' }}>{t('consoleUi.close')}</span>
+            <span style={{ marginLeft: '0.35rem' }}>Close</span>
           </button>
         </div>
       </header>
@@ -723,7 +720,7 @@ export default function UserConsole() {
               {item.text}
               {item.url && (
                 <a href={item.url} target="_blank" rel="noopener noreferrer" style={{ display: 'block', marginTop: '0.55rem', color: '#f0b44d', textDecoration: 'underline' }}>
-                  {t('consoleUi.paymentLink')}
+                  Open Telegram payment
                 </a>
               )}
             </span>

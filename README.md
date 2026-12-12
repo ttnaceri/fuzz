@@ -30,40 +30,6 @@ Game archives are downloaded from the admin-configured HTTP(S) URL; Fuzz stores 
 archive bytes. Local installs support `.zip`, `.rar`, and `.7z` archives and let the user choose an
 `.exe` or `.lnk` launcher. Web installs continue to create a Fuzz shortcut.
 
-### Game results, presence, and Break Menu notes
-
-Web games running inside Fuzz's game player can report a result to the parent window without
-receiving the user's Fuzz token. Send a `postMessage` to the exact parent origin with this payload:
-
-```js
-window.parent.postMessage({
-  type: 'fuzz:game-result',
-  resultId: crypto.randomUUID(),
-  score: 1200,
-  outcome: 'win',
-  durationSeconds: 240,
-  details: { level: 3 },
-}, 'https://fuzz-tau.vercel.app');
-```
-
-Fuzz validates the iframe origin and saves the result for the authenticated user through the Worker
-API. `resultId` is an idempotency key; reuse it when retrying the same result. Scores are client
-reported and are not anti-cheat verified. The game player also sends an authenticated presence
-heartbeat every 30 seconds; the admin dashboard counts distinct users with a heartbeat in the last
-90 seconds. New result, presence, and Telegram-note rate-limit tables are created by the Worker when
-first needed.
-
-The Break Menu Notepad remains local unless the user chooses **Send to Telegram** and confirms.
-Delivery requires a linked Telegram ID, the configured Worker `BOT_TOKEN`, and that the user has
-started the Fuzz bot. Console API replies use the selected `uz`, `ru`, or `en` language.
-
-Vercel serves the web frontend. The Android APK is a WebView wrapper for that hosted site, so its
-UI changes become available after the website is deployed; it does not contain a separate backend.
-The Windows installer bundles the frontend build, while the Worker API must be deployed separately
-with `wrangler deploy`. GitHub's `v*` release workflow rebuilds the Windows installer and Android
-wrapper from the tagged source; publishing an APK signed for updates still requires the configured
-Android signing secrets.
-
 To run the desktop client locally, build the website first with `npm run build`, then run `npm run desktop`.
 To produce `FuzzSetup.exe`, run these commands from PowerShell:
 

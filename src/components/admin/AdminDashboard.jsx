@@ -8,7 +8,6 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState({
     users: 0,
     activeUsers: 0,
-    currentlyPlaying: 0,
     games: 0,
     bundles: 0,
     events: 0,
@@ -45,7 +44,6 @@ export default function AdminDashboard() {
   const cards = [
     { label: t('admin.totalUsers') || 'Foydalanuvchilar', value: stats.users, icon: 'fa-users', color: '#43b581' },
     { label: t('admin.activeUsers') || 'Faol foydalanuvchilar (5 daqiqa)', value: stats.activeUsers, icon: 'fa-user-clock', color: '#43b581' },
-    { label: t('admin.currentlyPlaying') || 'Hozir o‘yin o‘ynayotganlar', value: stats.currentlyPlaying, icon: 'fa-gamepad', color: '#f0b44d' },
     { label: t('admin.totalGames') || "O'yinlar", value: stats.games, icon: 'fa-gamepad', color: '#f0b44d' },
     { label: t('admin.totalBundles') || "Bundle'lar", value: stats.bundles, icon: 'fa-box-open', color: '#8a1200' },
     { label: t('admin.totalEvents') || "Eventlar", value: stats.events, icon: 'fa-calendar', color: '#43b581' },

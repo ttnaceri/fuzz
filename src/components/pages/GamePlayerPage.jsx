@@ -78,11 +78,8 @@ function NetworkSpeedChart({ samples }) {
 // ==========================================
 // BREAK MENU KOMPONENTI
 // ==========================================
-function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, telegramLinked, onReturn, onClose }) {
-  const { t } = useLanguage();
+function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, onReturn, onClose }) {
   const [time, setTime] = useState(new Date().toLocaleTimeString());
-  const [noteSending, setNoteSending] = useState(false);
-  const [noteFeedback, setNoteFeedback] = useState('');
   const latestNetwork = networkSamples[networkSamples.length - 1] || readNetworkSample();
 
   useEffect(() => {
@@ -94,22 +91,6 @@ function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, telegramLinked, 
   const handleNoteChange = (e) => {
     setNotes(e.target.value);
     localStorage.setItem('fuzz_notes', e.target.value);
-    setNoteFeedback('');
-  };
-
-  const sendNoteToTelegram = async () => {
-    if (!telegramLinked || !notes.trim() || noteSending) return;
-    if (!window.confirm(t('breakMenu.noteConfirm'))) return;
-    setNoteSending(true);
-    setNoteFeedback('');
-    try {
-      await api.post('/api/account/game-notes/telegram', { text: notes });
-      setNoteFeedback(t('breakMenu.noteSent'));
-    } catch (error) {
-      setNoteFeedback(error.message || t('breakMenu.noteFailed'));
-    } finally {
-      setNoteSending(false);
-    }
   };
 
   const [timerSeconds, setTimerSeconds] = useState(0);
@@ -170,17 +151,6 @@ function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, telegramLinked, 
         <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', display: 'flex', flexDirection: 'column' }}>
           <h3 style={{ margin: '0 0 1rem 0', color: '#b9a6a2', fontSize: '1rem', textTransform: 'uppercase' }}><i className="fa-solid fa-pen"></i> Notepad</h3>
           <textarea value={notes} onChange={handleNoteChange} placeholder="Bu yerga eslatma yozing..." style={{ flex: 1, minHeight: '150px', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px', padding: '0.5rem', resize: 'vertical', fontFamily: 'monospace' }} />
-          <button
-            type="button"
-            onClick={sendNoteToTelegram}
-            disabled={!telegramLinked || !notes.trim() || noteSending}
-            style={{ marginTop: '0.75rem', padding: '0.6rem 0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: telegramLinked && notes.trim() && !noteSending ? 'pointer' : 'not-allowed', opacity: telegramLinked && notes.trim() && !noteSending ? 1 : 0.55 }}
-          >
-            {noteSending ? t('breakMenu.noteSending') : t('breakMenu.noteSend')}
-          </button>
-          <p role="status" aria-live="polite" style={{ minHeight: '1.2em', margin: '0.5rem 0 0', color: noteFeedback ? '#43b581' : '#b9a6a2', fontSize: '0.85rem' }}>
-            {noteFeedback || (!telegramLinked ? t('breakMenu.noteTelegramRequired') : '')}
-          </p>
         </div>
 
         <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', display: 'flex', flexDirection: 'column', gridColumn: '1 / -1' }}>
@@ -602,80 +572,6 @@ export default function GamePlayerPage() {
   }, [gameUrl, id, t]);
 
   useEffect(() => {
-    if (!gameUrl || !iframeRef.current) return undefined;
-    let gameOrigin;
-    try {
-      gameOrigin = new URL(gameUrl).origin;
-    } catch (originError) {
-      console.error('[GamePlayer] Could not validate game result origin:', originError);
-      return undefined;
-    }
-
-    const handleGameResult = async (event) => {
-      if (event.source !== iframeRef.current?.contentWindow || event.origin !== gameOrigin) return;
-      const request = event.data;
-      if (
-        request?.type !== 'fuzz:game-result' ||
-        typeof request.resultId !== 'string' ||
-        request.resultId.length > 64
-      ) return;
-
-      try {
-        const result = await api.post(`/api/games/${encodeURIComponent(id)}/results`, {
-          resultId: request.resultId,
-          score: request.score,
-          outcome: request.outcome,
-          durationSeconds: request.durationSeconds,
-          details: request.details,
-        });
-        event.source.postMessage({
-          type: 'fuzz:game-result:response',
-          resultId: request.resultId,
-          success: true,
-          duplicate: Boolean(result?.duplicate),
-        }, gameOrigin);
-      } catch (resultError) {
-        event.source.postMessage({
-          type: 'fuzz:game-result:response',
-          resultId: request.resultId,
-          success: false,
-          error: resultError.message || t('common.error'),
-        }, gameOrigin);
-      }
-    };
-
-    window.addEventListener('message', handleGameResult);
-    return () => window.removeEventListener('message', handleGameResult);
-  }, [gameUrl, id, t]);
-
-  useEffect(() => {
-    if (!gameUrl) return undefined;
-    const sessionId = crypto.randomUUID();
-    const endpoint = `/api/games/${encodeURIComponent(id)}/sessions`;
-    const heartbeat = () => {
-      void api.post(`${endpoint}/heartbeat`, { sessionId })
-        .catch((heartbeatError) => {
-          console.error('[GamePlayer] Could not update active game session:', heartbeatError);
-        });
-    };
-    const closeSession = () => {
-      void api.delete(`${endpoint}/${encodeURIComponent(sessionId)}`, { keepalive: true })
-        .catch((closeError) => {
-          console.error('[GamePlayer] Could not close active game session:', closeError);
-        });
-    };
-
-    heartbeat();
-    const interval = setInterval(heartbeat, 30_000);
-    window.addEventListener('pagehide', closeSession);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('pagehide', closeSession);
-      closeSession();
-    };
-  }, [gameUrl, id]);
-
-  useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isBreakMenuOpen) {
         setIsBreakMenuOpen(false);
@@ -871,7 +767,6 @@ export default function GamePlayerPage() {
             secondsPlayed={secondsPlayed}
             networkSamples={networkSamples}
             gameLoadMs={gameLoadMs}
-            telegramLinked={Boolean(user?.telegram_id)}
             onReturn={handleReturn}
             onClose={() => {
               setIsBreakMenuOpen(false);

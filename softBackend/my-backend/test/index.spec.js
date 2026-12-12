@@ -25,3 +25,27 @@ describe("Worker fallback", () => {
 		expect(await response.text()).toMatchInlineSnapshot(`"404 Not Found"`);
 	});
 });
+
+describe("download speed test endpoint", () => {
+	it("returns an uncached binary sample within the supported size limit", async () => {
+		const response = await worker.fetch(
+			new Request("https://fuzz.test/fuzz/api/speed-test?bytes=65536"),
+			env,
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Cache-Control")).toContain("no-store");
+		expect((await response.arrayBuffer()).byteLength).toBe(65536);
+	});
+
+	it("rejects samples outside the supported size limit", async () => {
+		const response = await worker.fetch(
+			new Request("https://fuzz.test/fuzz/api/speed-test?bytes=1024"),
+			env,
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(400);
+	});
+});

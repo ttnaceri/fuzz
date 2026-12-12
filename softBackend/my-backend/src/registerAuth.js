@@ -8,6 +8,7 @@ import {
   ensureFuzzSecureSchema,
   generateFuzzSecureSecret,
 } from './utils/fuzzSecure.js';
+import { findIgnoredUser } from './utils/ignoredUsers.js';
 
 const REGISTRATION_TTL_MS = 15 * 60 * 1000;
 const TELEGRAM_LINK_TTL_MS = 5 * 60 * 1000;
@@ -106,6 +107,9 @@ app.post('/auth/register/start', async (c) => {
     const normalizedTelegramId = String(telegramId || '').trim();
     if (!/^\d{6,15}$/.test(normalizedTelegramId)) {
       return c.json({ error: 'Noto‘g‘ri Telegram ID' }, 400);
+    }
+    if (await findIgnoredUser(c.env.DB, { telegramId: normalizedTelegramId })) {
+      return c.json({ error: 'Bu Telegram akkaunt ro‘yxatdan o‘ta olmaydi' }, 403);
     }
 
     const existing = await c.env.DB.prepare('SELECT id FROM users WHERE telegram_id = ?')
@@ -259,6 +263,12 @@ app.post('/auth/register/complete', async (c) => {
       return c.json({ error: 'Parol kamida 10 belgi bo‘lib, harf va raqamni o‘z ichiga olishi kerak' }, 400);
     }
     if (password !== confirmPassword) return c.json({ error: 'Parollar mos kelmadi' }, 400);
+    if (await findIgnoredUser(c.env.DB, {
+      email: normalizedEmail,
+      telegramId: challenge.telegram_id,
+    })) {
+      return c.json({ error: 'Bu akkaunt ro‘yxatdan o‘ta olmaydi' }, 403);
+    }
     const existing = await c.env.DB.prepare(`
       SELECT id FROM users
       WHERE lower(fuzz_login) = lower(?) OR lower(email) = lower(?) OR telegram_id = ?

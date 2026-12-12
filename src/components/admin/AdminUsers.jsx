@@ -14,6 +14,8 @@ export default function AdminUsers() {
   const [actionLoading, setActionLoading] = useState(false);
   const { success, error: toastError } = useToast();
   const { t } = useLanguage();
+  const cellStyle = { padding: '0.55rem 0.5rem', fontSize: '0.8rem', verticalAlign: 'top', overflowWrap: 'anywhere' };
+  const headerCellStyle = { ...cellStyle, color: '#b9a6a2', fontWeight: 600 };
 
   const issueActivationCode = async (user) => {
     try {
@@ -82,7 +84,7 @@ export default function AdminUsers() {
   useEffect(() => { loadUsers(); }, []);
 
   return (
-    <div style={{ maxWidth: 1400 }}>
+    <div style={{ maxWidth: 1120 }}>
       <h1 style={{ color: '#f5eeee', marginBottom: '1.5rem' }}>{t('admin.users') || 'Foydalanuvchilar'}</h1>
 
       {activationCode && (
@@ -97,27 +99,37 @@ export default function AdminUsers() {
 
       {loading ? <p style={{ color: '#b9a6a2' }}>Yuklanmoqda...</p> : (
         <div style={{ backgroundColor: '#241411', borderRadius: '8px', border: '1px solid #48201a', overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <table style={{ width: '100%', minWidth: 960, tableLayout: 'fixed', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <colgroup>
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '14%' }} />
+              <col style={{ width: '19%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '13%' }} />
+              <col style={{ width: '11%' }} />
+            </colgroup>
             <thead style={{ backgroundColor: '#19100e', color: '#b9a6a2' }}>
               <tr>
-                <th style={{ padding: '1rem' }}>Username</th>
-                <th style={{ padding: '1rem' }}>{t('admin.fuzzLogin')}</th>
-                <th style={{ padding: '1rem' }}>Email</th>
-                <th style={{ padding: '1rem' }}>Telegram ID</th>
-                <th style={{ padding: '1rem' }}>Role</th>
-                <th style={{ padding: '1rem' }}>Balance</th>
-                <th style={{ padding: '1rem' }}>{t('admin.fuzzSecure')}</th>
-                <th style={{ padding: '1rem' }}>Amal</th>
+                <th style={headerCellStyle}>Username</th>
+                <th style={headerCellStyle}>{t('admin.fuzzLogin')}</th>
+                <th style={headerCellStyle}>Email</th>
+                <th style={headerCellStyle}>Telegram ID</th>
+                <th style={headerCellStyle}>Role</th>
+                <th style={headerCellStyle}>Balance</th>
+                <th style={headerCellStyle}>{t('admin.fuzzSecure')}</th>
+                <th style={headerCellStyle}>Amal</th>
               </tr>
             </thead>
             <tbody>
               {users.map(u => (
                 <tr key={u.id} style={{ borderTop: '1px solid #48201a', color: '#f5eeee' }}>
-                  <td style={{ padding: '1rem' }}>{u.username}</td>
-                  <td style={{ padding: '1rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
-                  <td style={{ padding: '1rem' }}>{u.email}</td>
-                  <td style={{ padding: '1rem' }}>{u.telegram_id || '—'}</td>
-                  <td style={{ padding: '1rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>
+                  <td style={cellStyle}>{u.username}</td>
+                  <td style={cellStyle}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
+                  <td style={cellStyle}>{u.email}</td>
+                  <td style={cellStyle}>{u.telegram_id || '—'}</td>
+                  <td style={{ ...cellStyle, color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>
                     {u.custom_role_name || u.role}
                     {u.role === 'banned' && (
                       <small style={{ display: 'block', marginTop: '0.35rem', color: '#b9a6a2' }}>
@@ -127,8 +139,8 @@ export default function AdminUsers() {
                       </small>
                     )}
                   </td>
-                  <td style={{ padding: '1rem', color: '#43b581' }}>${u.balance}</td>
-                  <td style={{ padding: '1rem', color: u.secure_enabled_at ? '#43b581' : '#f0b44d' }}>
+                  <td style={{ ...cellStyle, color: '#43b581' }}>${u.balance}</td>
+                  <td style={{ ...cellStyle, color: u.secure_enabled_at ? '#43b581' : '#f0b44d' }}>
                     {u.secure_enabled_at ? t('admin.secureEnabled') : t('admin.secureNotEnabled')}
                     {u.secure_enabled_at && (
                       <button
@@ -141,8 +153,8 @@ export default function AdminUsers() {
                       </button>
                     )}
                   </td>
-                  <td style={{ padding: '1rem' }}>
-                    <Link to="/admin/edit-user" style={{ color: '#f0b44d', textDecoration: 'none' }}>
+                  <td style={cellStyle}>
+                    <Link to="/admin/edit-user" style={{ color: '#f0b44d', textDecoration: 'none', overflowWrap: 'anywhere' }}>
                       <i className="fa-solid fa-pen"></i> Tahrirlash
                     </Link>
                     {u.needs_activation ? (

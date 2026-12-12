@@ -9,6 +9,7 @@ import { verifyToken } from '../utils/jwt.js';
 import { ensureFuzzLoginSchema } from '../utils/fuzzLogin.js';
 import { ensureFuzzSecureSchema, restoreExpiredUserBan } from '../utils/fuzzSecure.js';
 import { ensureAuthStateSchema } from '../utils/authState.js';
+import { ensureIgnoredUsersSchema, findIgnoredUser } from '../utils/ignoredUsers.js';
 
 export const ROLE_PERMISSION_KEYS = [
   'view_dashboard',
@@ -150,6 +151,7 @@ export async function getAuthUser(c) {
     await ensureFuzzLoginSchema(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
     await ensureAuthStateSchema(c.env.DB);
+    await ensureIgnoredUsersSchema(c.env.DB);
     let user = await c.env.DB.prepare(`
       SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         users.balance, users.telegram_id, users.language, users.created_at,
@@ -167,6 +169,9 @@ export async function getAuthUser(c) {
       || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (!banState || banState.role === 'banned') return null;
+    const canManageUsers = isAdminRole(user.role)
+      || parseRolePermissions(user.custom_role_permissions).includes('manage_users');
+    if (!canManageUsers && await findIgnoredUser(c.env.DB, user)) return null;
     if (banState.role !== user.role || banState.role_id !== user.role_id) {
       user = await c.env.DB.prepare(`
         SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,

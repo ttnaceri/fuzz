@@ -4,7 +4,12 @@ import { createToken, verifyToken } from './utils/jwt.js';
 import { createUserSessionToken } from './utils/authState.js';
 import { hashPassword, verifyPassword } from './utils/password.js';
 import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
-import { ensureFuzzSecureSchema, restoreExpiredUserBan } from './utils/fuzzSecure.js';
+import {
+  createFuzzSecureChallenge,
+  ensureFuzzSecureSchema,
+  generateFuzzSecureSecret,
+  restoreExpiredUserBan,
+} from './utils/fuzzSecure.js';
 import { ensureFuzzLoginSchema } from './utils/fuzzLogin.js';
 
 const QR_TTL_MS = 2 * 60 * 1000;
@@ -21,6 +26,7 @@ const publicUser = (u) => ({
   roleId: u.role_id || null,
   permissions: parseRolePermissions(u.custom_role_permissions),
   balance: round2(u.balance || 0),
+  secure_enabled: Boolean(u.secure_secret),
 });
 
 export const SESSION_MODES = ['my_device', 'fuzz_client', 'guest', 'single_use'];
@@ -170,15 +176,25 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
         expiresAt: banState.ban_expires_at || null,
       }, 403);
     }
-    if (!user.secure_secret) {
-      return c.json({
-        error: 'QR orqali kirishdan oldin parol bilan kirib Fuzz Secure sozlamasini yakunlang',
-        code: 'FUZZ_SECURE_SETUP_REQUIRED',
-      }, 403);
-    }
     if (needsRehash) {
       await c.env.DB.prepare('UPDATE users SET password = ? WHERE id = ?')
         .bind(await hashPassword(password), user.id).run();
+    }
+
+    let setupChallenge = null;
+    if (!user.secure_secret) {
+      await c.env.DB.prepare(`
+        UPDATE users SET secure_first_login_completed = 1
+        WHERE id = ? AND COALESCE(secure_first_login_completed, 0) = 0
+      `).bind(user.id).run();
+      setupChallenge = await createFuzzSecureChallenge({
+        db: c.env.DB,
+        env: c.env,
+        userId: user.id,
+        purpose: 'enroll',
+        mode: 'my_device',
+        secret: generateFuzzSecureSecret(),
+      });
     }
 
     const ttlSeconds = Math.max(1, Math.ceil((Number(challenge.expires_at) - Date.now()) / 1000));
@@ -191,6 +207,11 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
       approvalToken,
       user: { id: user.id, username: user.username },
       expiresAt: challenge.expires_at,
+      ...(setupChallenge ? {
+        secureSetupRequired: true,
+        setupToken: setupChallenge.token,
+        setupExpiresAt: setupChallenge.expiresAt,
+      } : {}),
     });
   } catch (error) {
     console.error('[qr-auth] Password approval failed:', error?.message || error);

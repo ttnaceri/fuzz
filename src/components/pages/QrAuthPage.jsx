@@ -4,17 +4,21 @@ import useAuth from '../hooks/useAuth.js';
 import { storage } from '../utils/storage.js';
 import { config } from '../config/config.js';
 import { useLanguage } from '../context/useLanguage.js';
+import { api } from '../services/api.js';
+import useToast from '../hooks/useToast.js';
+import { generateSecureCode } from '../utils/fuzzSecureCode.js';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 
 export default function QrAuthPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { user, loading } = useAuth();
+  const { user, loading, setSession } = useAuth();
   const { t } = useLanguage();
+  const { success: toastSuccess, error: toastError } = useToast();
   const token = params.get('token') || '';
 
-  const [state, setState] = useState('confirm'); // confirm | guest_hours | pending_code | sending | approved | rejected | error
+  const [state, setState] = useState('confirm'); // confirm | secure_setup | secure_setup_recovery | guest_hours | pending_code | sending | approved | rejected | error
   const [errorMsg, setErrorMsg] = useState('');
   const [showCheck, setShowCheck] = useState(false);
   const [guestHours, setGuestHours] = useState(1);
@@ -25,9 +29,15 @@ export default function QrAuthPage() {
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [secureSetupRequired, setSecureSetupRequired] = useState(false);
+  const [secureSetupToken, setSecureSetupToken] = useState('');
+  const [secureSetupInfo, setSecureSetupInfo] = useState(null);
+  const [secureSetupCode, setSecureSetupCode] = useState('');
+  const [secureSetupError, setSecureSetupError] = useState('');
+  const [secureSetupSubmitting, setSecureSetupSubmitting] = useState(false);
+  const [secureRecoveryCodes, setSecureRecoveryCodes] = useState([]);
 
   const hasSessionToken = Boolean(storage.getAuth()?.token || storage.getAuthSession()?.token);
-  const canApprove = hasSessionToken || Boolean(approvalToken);
+  const canApprove = (hasSessionToken && user?.secure_enabled === true) || Boolean(approvalToken);
 
   useEffect(() => {
     if (state !== 'approved') return;
@@ -35,6 +45,28 @@ export default function QrAuthPage() {
     const t2 = setTimeout(() => navigate('/', { replace: true }), 2600);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [state, navigate]);
+
+  useEffect(() => {
+    if (!secureSetupInfo?.secret) return undefined;
+    let active = true;
+    const updateCode = async () => {
+      try {
+        const nextCode = await generateSecureCode(secureSetupInfo.secret, Date.now());
+        if (active) {
+          setSecureSetupCode(nextCode);
+          setSecureSetupError('');
+        }
+      } catch (error) {
+        if (active) setSecureSetupError(error?.message || t('auth.secureCodeUnavailable'));
+      }
+    };
+    updateCode();
+    const timer = setInterval(updateCode, 1000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [secureSetupInfo?.secret, t]);
 
   const getJwt = () => storage.getAuth()?.token || storage.getAuthSession()?.token;
 
@@ -68,19 +100,66 @@ export default function QrAuthPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setSecureSetupRequired(data?.code === 'FUZZ_SECURE_SETUP_REQUIRED');
-        if (data?.code === 'FUZZ_SECURE_SETUP_REQUIRED') setErrorMsg(`${data.error}. ${t('auth.qrSecureSetupHint')}`);
-        else setErrorMsg(data?.error || `HTTP ${res.status}`);
+        setErrorMsg(data?.error || `HTTP ${res.status}`);
         setState('confirm');
         return;
+      }
+      let setupInfo = null;
+      if (data.secureSetupRequired) {
+        if (!data.setupToken) throw new Error(t('auth.qrPasswordError'));
+        setupInfo = await api.post('/api/auth/secure/setup-info', { setupToken: data.setupToken });
       }
       setApprovalToken(data.approvalToken);
       setApprovalUsername(data.user?.username || loginUsername);
       setLoginPassword('');
-      setSecureSetupRequired(false);
-      setState('confirm');
+      setSecureSetupToken(data.setupToken || '');
+      setSecureSetupInfo(setupInfo);
+      setSecureSetupCode('');
+      setSecureSetupError('');
+      setSecureSetupRequired(Boolean(data.secureSetupRequired));
+      setState(data.secureSetupRequired ? 'secure_setup' : 'confirm');
     } catch (error) {
       setErrorMsg(error.message || t('auth.qrPasswordError'));
       setState('confirm');
+    }
+  };
+
+  const copySecureSetupCode = async () => {
+    if (!secureSetupCode) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API is unavailable');
+      await navigator.clipboard.writeText(secureSetupCode);
+      toastSuccess(t('auth.secureCodeCopied'));
+    } catch {
+      toastError(t('auth.secureCodeCopyFailed'));
+    }
+  };
+
+  const completeSecureSetup = async () => {
+    if (!secureSetupToken || !secureSetupCode || secureSetupSubmitting) return;
+    setSecureSetupSubmitting(true);
+    setSecureSetupError('');
+    try {
+      const result = await api.post('/api/auth/secure/enroll', {
+        setupToken: secureSetupToken,
+        code: secureSetupCode,
+      });
+      if (!result?.token || !result?.user) throw new Error(t('auth.secureChallengeError'));
+      setSession(result.user, result.token, result.mode || 'my_device');
+      setSecureSetupToken('');
+      setSecureSetupInfo(null);
+      setSecureSetupCode('');
+      if (result.recoveryCodes?.length) {
+        setSecureRecoveryCodes(result.recoveryCodes);
+        setState('secure_setup_recovery');
+      } else {
+        setSecureSetupRequired(false);
+        setState('confirm');
+      }
+    } catch (error) {
+      setSecureSetupError(error?.message || t('auth.secureChallengeError'));
+    } finally {
+      setSecureSetupSubmitting(false);
     }
   };
 
@@ -233,6 +312,46 @@ export default function QrAuthPage() {
             <span style={{ flex: 1 }}>{state === 'sending' ? t('auth.signingIn') : t('auth.qrPasswordSubmit')}</span>
           </button>
         </form>
+      </div>
+    );
+  }
+
+  if (state === 'secure_setup') {
+    return (
+      <div style={box}>
+        <i className="fa-solid fa-shield-halved" style={{ fontSize: '2.5rem', color: '#f0b44d' }} />
+        <h3 style={{ margin: '1rem 0 0.5rem' }}>{t('auth.secureSetupTitle')}</h3>
+        <p style={{ color: '#b9a6a2', fontSize: '0.9rem' }}>{t('auth.qrSecureSetupInlineInfo')}</p>
+        {secureSetupError && (
+          <div role="alert" style={{ margin: '1rem 0', padding: '0.8rem', borderRadius: 4, border: '1px solid #ed5555', color: '#ed5555', background: 'rgba(237,85,85,0.1)', fontSize: '0.85rem' }}>
+            {secureSetupError}
+          </div>
+        )}
+        <button type="button" onClick={copySecureSetupCode} disabled={!secureSetupCode} aria-label={t('auth.secureCodeTapToCopy')} title={t('auth.secureCodeTapToCopy')} style={{ border: 0, padding: 0, background: 'transparent', cursor: secureSetupCode ? 'pointer' : 'default', color: '#f0b44d', fontSize: '2.5rem', letterSpacing: '0.35em', fontVariantNumeric: 'tabular-nums' }}>
+          {secureSetupCode || '------'}
+        </button>
+        <p style={{ color: '#92746d', fontSize: '0.8rem', marginTop: '0.5rem' }}>{t('auth.secureCodeTapToCopy')}</p>
+        <button type="button" onClick={completeSecureSetup} disabled={!secureSetupCode || secureSetupSubmitting} style={{ ...primary, marginTop: '1rem' }}>
+          <i className={secureSetupSubmitting ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-shield-halved'} />
+          <span style={{ flex: 1 }}>{secureSetupSubmitting ? t('common.loading') : t('auth.qrSecureSetupEnable')}</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (state === 'secure_setup_recovery') {
+    return (
+      <div style={box}>
+        <i className="fa-solid fa-key" style={{ fontSize: '2.5rem', color: '#f0b44d' }} />
+        <h3 style={{ margin: '1rem 0 0.5rem' }}>{t('auth.recoveryCodesTitle')}</h3>
+        <p style={{ color: '#b9a6a2', fontSize: '0.9rem' }}>{t('auth.recoveryCodesDescription')}</p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', padding: '1rem', background: '#100b0a', borderRadius: 6 }}>
+          {secureRecoveryCodes.map((recoveryCode) => <code key={recoveryCode} style={{ color: '#f0b44d' }}>{recoveryCode}</code>)}
+        </div>
+        <button type="button" onClick={() => { setSecureRecoveryCodes([]); setSecureSetupRequired(false); setState('confirm'); }} style={{ ...primary, marginTop: '1rem' }}>
+          <i className="fa-solid fa-check" />
+          <span style={{ flex: 1 }}>{t('auth.recoveryCodesSaved')}</span>
+        </button>
       </div>
     );
   }

@@ -149,6 +149,7 @@ const publicUser = (u) => ({
   roleId: u.role_id || null,
   permissions: parseRolePermissions(u.permissions || u.custom_role_permissions),
   balance: round2(u.balance || 0),
+  secure_enabled: Boolean(u.secure_secret),
 });
 
 const BANNED_WORDS = ['fuck', 'xxx', 'porn', 'sex', 'shit', 'bitch'];
@@ -786,7 +787,11 @@ app.post('/fuzz/api/auth/secure/enroll', async (c) => {
     }
     return c.json({
       token,
-      user: publicUser({ ...user, fuzz_login: user.fuzz_login || fuzzLogin }),
+      user: publicUser({
+        ...user,
+        fuzz_login: user.fuzz_login || fuzzLogin,
+        secure_secret: result.challenge.pending_secret,
+      }),
       recoveryCodes,
       mode: result.challenge.mode,
       ttlSeconds,

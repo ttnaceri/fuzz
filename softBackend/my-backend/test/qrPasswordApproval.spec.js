@@ -13,6 +13,7 @@ function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure
     password: null,
     role: 'user',
     secure_secret: secureSecret,
+    secure_first_login_completed: 0,
     ban_expires_at: null,
   };
   const challenge = { token: QR_TOKEN, status: 'pending', expires_at: expiresAt, auth_attempts: 0 };
@@ -117,7 +118,7 @@ describe('password approval for QR login', () => {
     expect(challenge.status).toBe('approved');
   });
 
-  it('rejects invalid credentials, expired challenges, and accounts without Fuzz Secure', async () => {
+  it('rejects invalid credentials and expired challenges', async () => {
     const invalid = createDb();
     invalid.user.password = await hashPassword('correct-password');
     const badPassword = await post(invalid.db, '/auth/qr/password-approve', {
@@ -137,14 +138,28 @@ describe('password approval for QR login', () => {
     });
     expect(expiredQr.status).toBe(410);
 
+  });
+
+  it('starts Fuzz Secure enrollment after password approval when no secret exists', async () => {
     const unconfigured = createDb({ secureSecret: null });
     unconfigured.user.password = await hashPassword('correct-password');
-    const noSecure = await post(unconfigured.db, '/auth/qr/password-approve', {
+    const response = await post(unconfigured.db, '/auth/qr/password-approve', {
       token: QR_TOKEN,
       fuzzLogin: unconfigured.user.fuzz_login,
       password: 'correct-password',
     });
-    expect(noSecure.status).toBe(403);
-    expect((await noSecure.json()).code).toBe('FUZZ_SECURE_SETUP_REQUIRED');
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.approvalToken).toBeTruthy();
+    expect(result.secureSetupRequired).toBe(true);
+    expect(result.setupToken).toBeTruthy();
+    expect(unconfigured.statements.some(({ sql }) => sql.includes('secure_first_login_completed = 1'))).toBe(true);
+
+    const deniedUntilSetup = await post(unconfigured.db, '/auth/qr/approve', {
+      token: QR_TOKEN,
+      mode: 'fuzz_client',
+    }, result.approvalToken);
+    expect(deniedUntilSetup.status).toBe(401);
   });
 });

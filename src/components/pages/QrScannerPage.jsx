@@ -6,6 +6,7 @@ import useAuth from '../hooks/useAuth.js';
 import { api } from '../services/api.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { isMobileDevice } from '../utils/device.js';
+import { generateSecureCode } from '../utils/fuzzSecureCode.js';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 const ALLOWED_ORIGINS = new Set([
@@ -33,41 +34,6 @@ function parseFuzzQrPayload(raw) {
   return { type: 'login', token };
 }
 
-const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-
-function decodeBase32(secret) {
-  const bytes = [];
-  let bits = 0;
-  let value = 0;
-  for (const character of secret) {
-    value = (value << 5) | BASE32.indexOf(character);
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-  }
-  return new Uint8Array(bytes);
-}
-
-async function generateSecureCode(secret, timestamp) {
-  const counter = BigInt(Math.floor(timestamp / 30000));
-  const message = new Uint8Array(8);
-  let remaining = counter;
-  for (let index = 7; index >= 0; index -= 1) {
-    message[index] = Number(remaining & 255n);
-    remaining >>= 8n;
-  }
-  const key = await crypto.subtle.importKey('raw', decodeBase32(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
-  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, message));
-  const offset = digest[digest.length - 1] & 15;
-  const value = ((digest[offset] & 127) << 24)
-    | (digest[offset + 1] << 16)
-    | (digest[offset + 2] << 8)
-    | digest[offset + 3];
-  return String(value % 1000000).padStart(6, '0');
-}
-
 export default function QrScannerPage() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -85,10 +51,11 @@ export default function QrScannerPage() {
   const [localSecureCode, setLocalSecureCode] = useState('');
   const [accountSecureCode, setAccountSecureCode] = useState(null);
   const [accountSecureError, setAccountSecureError] = useState('');
-  const [showAccountCode, setShowAccountCode] = useState(false);
+  const [accountSecureSetupRequired, setAccountSecureSetupRequired] = useState(false);
+  const [showAccountCode, setShowAccountCode] = useState(true);
 
   useEffect(() => {
-    setShowAccountCode(Boolean(user?.id));
+    setShowAccountCode(true);
   }, [user?.id]);
 
   useEffect(() => {
@@ -220,10 +187,15 @@ export default function QrScannerPage() {
         if (!active) return;
         setAccountSecureCode(result);
         setAccountSecureError('');
+        setAccountSecureSetupRequired(false);
         timer = setTimeout(refresh, Math.max(1000, result.expiresAt - Date.now() + 100));
       } catch (codeError) {
         if (!active) return;
-        setAccountSecureError(codeError?.message || t('auth.secureCodeUnavailable'));
+        const setupRequired = codeError?.status === 409;
+        setAccountSecureSetupRequired(setupRequired);
+        setAccountSecureError(setupRequired
+          ? t('auth.secureCodeSetupRequired')
+          : codeError?.message || t('auth.secureCodeUnavailable'));
         timer = setTimeout(refresh, 5000);
       }
     };
@@ -300,8 +272,18 @@ export default function QrScannerPage() {
           </button>
           {showAccountCode && (
             <div aria-live="polite" style={{ textAlign: 'center', marginTop: '0.8rem' }}>
-              {!user ? <p style={{ color: '#b9a6a2' }}>{t('auth.secureCodeLoginRequired')}</p> : accountSecureError ? (
-                <p style={{ color: '#ed5555' }}>{accountSecureError}</p>
+              {!user ? (
+                <>
+                  <p style={{ color: '#b9a6a2' }}>{t('auth.secureCodeLoginRequired')}</p>
+                  <Link to="/login" state={{ from: '/qr-scanner' }} style={{ color: '#f0b44d' }}>{t('auth.secureCodeLoginAction')}</Link>
+                </>
+              ) : accountSecureError ? (
+                <>
+                  <p style={{ color: accountSecureSetupRequired ? '#b9a6a2' : '#ed5555' }}>{accountSecureError}</p>
+                  {accountSecureSetupRequired && (
+                    <Link to="/login" state={{ from: '/qr-scanner' }} style={{ color: '#f0b44d' }}>{t('auth.secureCodeSetupAction')}</Link>
+                  )}
+                </>
               ) : (
                 <button type="button" onClick={() => copySecureCode(accountSecureCode?.code)} disabled={!accountSecureCode?.code} aria-label={t('auth.secureCodeTapToCopy')} title={t('auth.secureCodeTapToCopy')} style={{ border: 0, padding: 0, background: 'transparent', cursor: accountSecureCode?.code ? 'pointer' : 'default', fontSize: '2rem', letterSpacing: '0.3em', color: '#f0b44d', fontVariantNumeric: 'tabular-nums' }}>
                   {accountSecureCode?.code || '------'}

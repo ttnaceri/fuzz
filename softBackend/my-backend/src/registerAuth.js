@@ -1,14 +1,12 @@
 import { Hono } from 'hono';
 import { hashPassword } from './utils/password.js';
 import { createOpaqueToken, hashOpaqueToken } from './utils/oneTimeTokens.js';
-import { createRecoveryCodes, recoveryCodeStatements } from './utils/recoveryCodes.js';
 import { createUserSessionToken } from './utils/authState.js';
 import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import {
   encryptFuzzSecureSecret,
   ensureFuzzSecureSchema,
   generateFuzzSecureSecret,
-  verifyFuzzSecureCode,
 } from './utils/fuzzSecure.js';
 
 const REGISTRATION_TTL_MS = 15 * 60 * 1000;
@@ -237,12 +235,10 @@ app.post('/auth/register/complete', async (c) => {
       confirmEmail,
       password,
       confirmPassword,
-      secureCode,
     } = await c.req.json();
     const challenge = await getRegistrationSession(c.env.DB, sessionToken);
     if (!challenge) return c.json({ error: 'Ro‘yxatdan o‘tish sessiyasi eskirgan' }, 410);
     if (!challenge.verified_at) return c.json({ error: 'Avval Telegramni tasdiqlang' }, 403);
-    if (!challenge.pending_secret) return c.json({ error: 'Avval Fuzz Secure sozlamasini boshlang' }, 403);
 
     const normalizedUsername = typeof username === 'string' ? username.trim() : '';
     const normalizedFuzzLogin = typeof fuzzLogin === 'string' ? fuzzLogin.trim() : '';
@@ -263,32 +259,21 @@ app.post('/auth/register/complete', async (c) => {
       return c.json({ error: 'Parol kamida 10 belgi bo‘lib, harf va raqamni o‘z ichiga olishi kerak' }, 400);
     }
     if (password !== confirmPassword) return c.json({ error: 'Parollar mos kelmadi' }, 400);
-    if (!/^\d{6}$/.test(String(secureCode || ''))) {
-      return c.json({ error: 'Fuzz Secure kodi 6 xonali bo‘lishi kerak' }, 400);
-    }
-
     const existing = await c.env.DB.prepare(`
       SELECT id FROM users
       WHERE lower(fuzz_login) = lower(?) OR lower(email) = lower(?) OR telegram_id = ?
     `).bind(normalizedFuzzLogin, normalizedEmail, challenge.telegram_id).first();
     if (existing) return c.json({ error: 'Fuzz Login, email yoki Telegram ID band' }, 409);
 
-    const { decryptFuzzSecureSecret } = await import('./utils/fuzzSecure.js');
-    const secret = await decryptFuzzSecureSecret(challenge.pending_secret, c.env);
-    if (!(await verifyFuzzSecureCode(secret, String(secureCode)))) {
-      return c.json({ error: 'Fuzz Secure kodi noto‘g‘ri' }, 401);
-    }
-
     const id = crypto.randomUUID();
     const passwordHash = await hashPassword(password);
-    const recoveryCodes = createRecoveryCodes();
     const now = Date.now();
     const claimId = crypto.randomUUID();
     await ensureAuthStateSchema(c.env.DB);
     const challengeClaim = await c.env.DB.prepare(`
       UPDATE registration_challenges SET used_at = ?
       WHERE id = ? AND session_token_hash = ? AND verified_at IS NOT NULL
-        AND pending_secret IS NOT NULL AND used_at IS NULL AND expires_at > ?
+        AND used_at IS NULL AND expires_at > ?
       RETURNING telegram_id, pending_secret
     `).bind(claimId, challenge.id, await hashOpaqueToken(sessionToken), now).first();
     if (!challengeClaim) return c.json({ error: 'Ro‘yxatdan o‘tish sessiyasi eskirgan yoki ishlatilgan' }, 410);
@@ -296,8 +281,9 @@ app.post('/auth/register/complete', async (c) => {
     const statements = [
       c.env.DB.prepare(`
         INSERT INTO users
-          (id, fuzz_login, username, email, password, role, telegram_id, secure_secret, secure_enabled_at)
-        SELECT ?, ?, ?, ?, ?, 'user', ?, ?, ?
+          (id, fuzz_login, username, email, password, role, telegram_id,
+            secure_secret, secure_enabled_at, secure_first_login_completed)
+        SELECT ?, ?, ?, ?, ?, 'user', ?, NULL, NULL, 1
         WHERE EXISTS (
           SELECT 1 FROM registration_challenges WHERE id = ? AND used_at = ?
         )
@@ -308,8 +294,6 @@ app.post('/auth/register/complete', async (c) => {
         normalizedEmail,
         passwordHash,
         challengeClaim.telegram_id,
-        challengeClaim.pending_secret,
-        now,
         challenge.id,
         claimId,
       ),
@@ -318,7 +302,6 @@ app.post('/auth/register/complete', async (c) => {
         SELECT ?, ?, 'account_registered', NULL, ?
         WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)
       `).bind(crypto.randomUUID(), id, now, id),
-      ...(await recoveryCodeStatements(c.env.DB, id, recoveryCodes, now)),
       c.env.DB.prepare('DELETE FROM registration_challenges WHERE id = ? AND used_at = ?')
         .bind(challenge.id, claimId),
     ];
@@ -331,7 +314,6 @@ app.post('/auth/register/complete', async (c) => {
     return c.json({
       token,
       user: { id, fuzz_login: normalizedFuzzLogin, username: normalizedUsername, email: normalizedEmail, telegram_id: challengeClaim.telegram_id, role: 'user' },
-      recoveryCodes,
       mode: 'my_device',
       ttlSeconds: CREATE_SESSION_TTL_SECONDS,
     }, 201);

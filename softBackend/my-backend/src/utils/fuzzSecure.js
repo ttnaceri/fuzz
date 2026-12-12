@@ -13,6 +13,7 @@ export async function ensureFuzzSecureSchema(db) {
       for (const [column, definition] of [
         ['secure_secret', 'TEXT'],
         ['secure_enabled_at', 'INTEGER'],
+        ['secure_first_login_completed', 'INTEGER NOT NULL DEFAULT 0'],
         ['ban_reason', 'TEXT'],
         ['ban_expires_at', 'INTEGER'],
         ['ban_previous_role', 'TEXT'],

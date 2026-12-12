@@ -21,6 +21,7 @@ function createDb(challenge, userOverrides = {}) {
     role_id: null,
     balance: 0,
     secure_secret: null,
+    secure_first_login_completed: 1,
     auth_version: 0,
     ban_expires_at: null,
     ...userOverrides,
@@ -44,7 +45,8 @@ function createDb(challenge, userOverrides = {}) {
             return { results: [
               'id', 'username', 'fuzz_login', 'email', 'telegram_id', 'role', 'role_id',
               'balance', 'secure_secret', 'secure_enabled_at', 'auth_version',
-              'security_restricted_until', 'ban_reason', 'ban_expires_at',
+              'secure_first_login_completed', 'security_restricted_until', 'last_seen_at',
+              'ban_reason', 'ban_expires_at',
               'ban_previous_role', 'ban_previous_role_id',
             ].map((name) => ({ name })) };
           }
@@ -52,6 +54,7 @@ function createDb(challenge, userOverrides = {}) {
         },
         async first() {
           if (sql.includes('FROM fuzz_secure_challenges')) return challenge;
+          if (sql.includes('LEFT JOIN roles')) return user;
           if (sql.includes('FROM users WHERE id = ?') && sql.includes('auth_version')) return user;
           if (sql.includes('SELECT users.*')) return user;
           if (sql.includes('SELECT id FROM users WHERE lower(fuzz_login)')) return null;
@@ -78,6 +81,28 @@ function createDb(challenge, userOverrides = {}) {
 }
 
 describe('Telegram Secure reset enrollment', () => {
+  it('accepts a first-login session without Secure and rejects it before first login', async () => {
+    const env = { JWT_SECRET };
+    const { db, user } = createDb(null);
+    env.DB = db;
+    const sessionToken = await createToken({ sub: USER_ID, ver: user.auth_version }, env, 900);
+
+    const firstLoginContext = createExecutionContext();
+    const firstLoginResponse = await worker.fetch(new Request('https://fuzz.test/fuzz/api/auth/me', {
+      headers: { Authorization: `Bearer ${sessionToken}` },
+    }), env, firstLoginContext);
+    await waitOnExecutionContext(firstLoginContext);
+    expect(firstLoginResponse.status).toBe(200);
+
+    user.secure_first_login_completed = 0;
+    const pendingContext = createExecutionContext();
+    const pendingResponse = await worker.fetch(new Request('https://fuzz.test/fuzz/api/auth/me', {
+      headers: { Authorization: `Bearer ${sessionToken}` },
+    }), env, pendingContext);
+    await waitOnExecutionContext(pendingContext);
+    expect(pendingResponse.status).toBe(401);
+  });
+
   it('rejects legacy recovery tokens as authenticated sessions', async () => {
     const env = { JWT_SECRET };
     const { db, user } = createDb(null);

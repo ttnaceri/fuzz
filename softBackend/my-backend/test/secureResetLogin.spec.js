@@ -38,7 +38,8 @@ function createDb(challenge) {
             return { results: [
               'id', 'username', 'fuzz_login', 'email', 'telegram_id', 'balance',
               'password', 'auth_version', 'security_restricted_until', 'secure_secret',
-              'secure_enabled_at', 'ban_reason', 'ban_expires_at', 'ban_previous_role',
+              'secure_enabled_at', 'secure_first_login_completed', 'role_id', 'last_seen_at',
+              'ban_reason', 'ban_expires_at', 'ban_previous_role',
               'ban_previous_role_id',
             ].map((name) => ({ name })) };
           }
@@ -48,8 +49,8 @@ function createDb(challenge) {
           if (sql.includes('FROM secure_reset_challenges')) {
             return this.args[0] === challenge.request_token_hash ? challenge : null;
           }
-          if (sql.includes('FROM users WHERE id = ?') && sql.includes('auth_version')) return user;
-          if (sql.includes('FROM users WHERE id = ?')) return user;
+          if (sql.includes('LEFT JOIN roles')) return user;
+          if (sql.includes('SELECT auth_version FROM users')) return { auth_version: user.auth_version };
           return null;
         },
       };
@@ -58,6 +59,9 @@ function createDb(challenge) {
     async batch(batchStatements) {
       const result = batchStatements.map((statement) => {
         statements.push({ sql: statement.sql, args: statement.args });
+        if (statement.sql.includes('UPDATE users SET secure_secret = NULL')) {
+          user.auth_version = statement.args[0];
+        }
         return { meta: { changes: 1 } };
       });
       return result;
@@ -195,7 +199,7 @@ describe('Telegram Fuzz Secure recovery login', () => {
     expect(telegramRequest.text).toMatch(/<code>\d{5}<\/code>/);
   });
 
-  it('resets Secure after a valid code and returns a new enrollment challenge', async () => {
+  it('resets Secure after a valid code and returns an authenticated session', async () => {
     const challenge = await makeChallenge();
     const { db, statements } = createDb(challenge);
     const response = await postVerify(db);
@@ -203,27 +207,18 @@ describe('Telegram Fuzz Secure recovery login', () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
-      secureSetupRequired: true,
-      expiresAt: expect.any(Number),
-      user: {
-        id: 'user-1',
-        fuzz_login: 'fuzzuser',
-        username: 'display-name',
-      },
+      token: expect.any(String),
+      mode: 'my_device',
+      user: { id: 'user-1', fuzz_login: 'fuzzuser', username: 'display-name' },
     });
-    const payload = await verifyToken(body.setupToken, { JWT_SECRET });
-    expect(payload).toMatchObject({
-      sub: 'user-1',
-      purpose: 'fuzz_secure_setup',
-    });
-    expect(payload.exp).toBeGreaterThan(payload.iat);
-    expect(body.token).toBeUndefined();
+    const payload = await verifyToken(body.token, { JWT_SECRET });
+    expect(payload).toMatchObject({ sub: 'user-1', ver: 1 });
+    expect(payload.purpose).toBeUndefined();
     expect(statements.some(({ sql }) => /UPDATE users SET secure_secret = NULL/i.test(sql))).toBe(true);
+    expect(statements.some(({ sql }) => /secure_first_login_completed = 1/i.test(sql))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('DELETE FROM fuzz_recovery_codes'))).toBe(true);
     expect(statements.some(({ sql }) => typeof sql === 'string' && sql.includes("'fuzz_secure_reset'"))).toBe(true);
-    const enrollment = statements.find(({ sql }) => sql.includes('INSERT INTO fuzz_secure_challenges'));
-    expect(enrollment?.args[2]).toBe('enroll');
-    expect(enrollment?.args[5]).toBeTruthy();
+    expect(statements.some(({ sql }) => sql.includes('INSERT INTO fuzz_secure_challenges'))).toBe(false);
   });
 
   it('rejects an incorrect code without creating a session', async () => {

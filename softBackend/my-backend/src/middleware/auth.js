@@ -154,6 +154,7 @@ export async function getAuthUser(c) {
       SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         users.balance, users.telegram_id, users.language, users.created_at,
         users.auth_version,
+        users.secure_first_login_completed,
         CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,
         users.ban_reason, users.ban_expires_at, users.ban_previous_role,
         roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
@@ -162,14 +163,15 @@ export async function getAuthUser(c) {
       WHERE users.id = ?
     `).bind(payload.sub).first();
 
-    if (!user || !user.secure_enabled || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
+    if (!user || !Number(user.secure_first_login_completed)
+      || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (!banState || banState.role === 'banned') return null;
     if (banState.role !== user.role || banState.role_id !== user.role_id) {
       user = await c.env.DB.prepare(`
         SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
           users.balance, users.telegram_id, users.language, users.created_at,
-          users.auth_version,
+          users.auth_version, users.secure_first_login_completed,
           CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,
           users.ban_reason, users.ban_expires_at, users.ban_previous_role,
           roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
@@ -177,7 +179,8 @@ export async function getAuthUser(c) {
         LEFT JOIN roles ON roles.id = users.role_id
         WHERE users.id = ?
       `).bind(payload.sub).first();
-      if (!user || !user.secure_enabled || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
+      if (!user || !Number(user.secure_first_login_completed)
+        || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
     }
 
     return {

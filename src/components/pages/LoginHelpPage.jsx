@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
 import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
@@ -37,8 +36,6 @@ const primaryButtonStyle = {
   cursor: 'pointer',
 };
 
-const FUZZ_LOGIN_PATTERN = /^[a-zA-Z0-9_]{3,24}$/;
-
 export default function LoginHelpPage() {
   const { t } = useLanguage();
   const { setSession } = useAuth();
@@ -54,10 +51,6 @@ export default function LoginHelpPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [fuzzLogin, setFuzzLogin] = useState('');
   const [telegramId, setTelegramId] = useState('');
-  const [secureSetup, setSecureSetup] = useState(null);
-  const [secureSetupInfo, setSecureSetupInfo] = useState(null);
-  const [newFuzzLogin, setNewFuzzLogin] = useState('');
-  const [recoveryCodes, setRecoveryCodes] = useState([]);
   const [hackedIdentifier, setHackedIdentifier] = useState('');
   const [telegramContact, setTelegramContact] = useState('');
   const [loading, setLoading] = useState(false);
@@ -65,7 +58,7 @@ export default function LoginHelpPage() {
 
   const showError = (error) => {
     let message = error?.message || t('common.error');
-    if (error?.status === 401 && ['secure-code', 'secure-setup'].includes(step)) message = t('auth.secureCodeInvalid');
+    if (error?.status === 401 && step === 'secure-code') message = t('auth.secureCodeInvalid');
     else if (error?.status === 429 && step === 'secure-telegram') message = t('auth.secureResetRateLimited');
     else if (error?.status === 503 && step === 'secure-telegram') message = t('auth.secureResetDeliveryError');
     else if (error?.status === 410) message = t('auth.secureCodeExpired');
@@ -155,43 +148,12 @@ export default function LoginHelpPage() {
     setLoading(true);
     try {
       const result = await api.post('/api/auth/secure-reset/verify', { requestToken, code });
-      if (!result?.secureSetupRequired || !result?.setupToken || !result?.user) {
+      if (!result?.token || !result?.user) {
         throw new Error(t('auth.secureChallengeError'));
       }
-      const setupInfo = await api.post('/api/auth/secure/setup-info', { setupToken: result.setupToken });
-      setSecureSetup(result);
-      setSecureSetupInfo(setupInfo);
-      setNewFuzzLogin(result.user.fuzz_login || '');
-      setCode('');
-      setStep('secure-setup');
-    } catch (error) {
-      showError(error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const completeSecureReset = async (event) => {
-    event.preventDefault();
-    if (!secureSetup?.user?.fuzz_login && !FUZZ_LOGIN_PATTERN.test(newFuzzLogin.trim())) {
-      showError(new Error(t('auth.fuzzLoginFormat')));
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await api.post('/api/auth/secure/enroll', {
-        setupToken: secureSetup.setupToken,
-        code,
-        ...(!secureSetup.user.fuzz_login ? { fuzzLogin: newFuzzLogin.trim() } : {}),
-      });
-      if (!result?.token || !result?.user) throw new Error(t('auth.secureChallengeError'));
       setSession(result.user, result.token, result.mode || 'my_device');
       success(t('auth.loginSuccess'));
-      if (result.recoveryCodes?.length) {
-        setRecoveryCodes(result.recoveryCodes);
-      } else {
-        navigate('/', { replace: true });
-      }
+      navigate('/', { replace: true });
     } catch (error) {
       showError(error);
     } finally {
@@ -314,54 +276,6 @@ export default function LoginHelpPage() {
           </form>
         )}
         {step === 'secure-code' && renderCodeForm(verifySecureReset, true)}
-        {step === 'secure-setup' && secureSetup && (
-          <form onSubmit={completeSecureReset}>
-            <p style={{ color: '#b9a6a2', lineHeight: 1.5 }}>{t('auth.secureSetupInfo')}</p>
-            {secureSetupInfo && (
-              <div style={{ display: 'grid', justifyItems: 'center', gap: '0.75rem', margin: '1rem 0' }}>
-                <div style={{ padding: '0.75rem', background: '#fff', borderRadius: 8 }}>
-                  <QRCodeSVG
-                    value={`otpauth://totp/Fuzz:${encodeURIComponent(secureSetupInfo.username)}?secret=${secureSetupInfo.secret}&issuer=Fuzz&algorithm=SHA1&digits=6&period=30`}
-                    size={180}
-                  />
-                </div>
-                <code style={{ color: '#f0b44d', wordBreak: 'break-all', textAlign: 'center' }}>{secureSetupInfo.secret}</code>
-              </div>
-            )}
-            {!secureSetup.user.fuzz_login && (
-              <>
-                <label htmlFor="secure-reset-fuzz-login" className="form-label">{t('auth.fuzzLoginLabel')}</label>
-                <input
-                  id="secure-reset-fuzz-login"
-                  value={newFuzzLogin}
-                  onChange={(event) => setNewFuzzLogin(event.target.value)}
-                  autoComplete="username"
-                  minLength={3}
-                  maxLength={24}
-                  pattern="[A-Za-z0-9_]{3,24}"
-                  required
-                  style={{ ...inputStyle, marginBottom: '0.5rem' }}
-                />
-                <small style={{ display: 'block', marginBottom: '1rem', color: '#b9a6a2' }}>{t('auth.fuzzLoginFormat')}</small>
-              </>
-            )}
-            <label htmlFor="secure-reset-new-code" className="form-label">{t('auth.secureCode')}</label>
-            <input
-              id="secure-reset-new-code"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-              style={{ ...inputStyle, marginBottom: '1rem', textAlign: 'center', letterSpacing: '0.4rem' }}
-              required
-            />
-            <button type="submit" disabled={loading || code.length !== 6} style={primaryButtonStyle}>
-              {loading ? t('common.loading') : t('auth.secureEnable')}
-            </button>
-          </form>
-        )}
         {step === 'hacked' && (
           <form onSubmit={submitHackedReport}>
             <label htmlFor="hacked-identifier" className="form-label">{t('auth.loginHelpHackedContact')}</label>
@@ -379,20 +293,6 @@ export default function LoginHelpPage() {
           <Link to="/login" style={{ color: '#b9a6a2', textDecoration: 'underline' }}>{t('auth.backToLogin')}</Link>
         </div>
       </section>
-      {recoveryCodes.length > 0 && (
-        <div role="dialog" aria-modal="true" aria-labelledby="secure-reset-recovery-codes-title" style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,0.72)', display: 'grid', placeItems: 'center', padding: '1rem' }}>
-          <section style={{ width: 'min(100%, 440px)', background: '#1d110e', border: '1px solid #593026', borderRadius: 10, padding: '1.5rem', color: '#f5eeee' }}>
-            <h2 id="secure-reset-recovery-codes-title" style={{ color: '#f0b44d', fontSize: '1.1rem' }}>{t('auth.recoveryCodesTitle')}</h2>
-            <p style={{ color: '#b9a6a2' }}>{t('auth.recoveryCodesDescription')}</p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', padding: '1rem', background: '#100b0a', borderRadius: 6 }}>
-              {recoveryCodes.map((recoveryCode) => <code key={recoveryCode} style={{ textAlign: 'center', color: '#f0b44d' }}>{recoveryCode}</code>)}
-            </div>
-            <button type="button" onClick={() => { setRecoveryCodes([]); navigate('/', { replace: true }); }} style={{ ...primaryButtonStyle, marginTop: '1rem' }}>
-              {t('auth.recoveryCodesSaved')}
-            </button>
-          </section>
-        </div>
-      )}
     </div>
   );
 }

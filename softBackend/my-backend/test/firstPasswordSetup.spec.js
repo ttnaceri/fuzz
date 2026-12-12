@@ -62,6 +62,7 @@ function createClaimDb(row, user) {
         async first() {
           if (sql.includes('SELECT first_password_codes.*')) return row;
           if (sql.includes('SELECT users.*')) return user;
+          if (sql.includes('SELECT auth_version FROM users')) return { auth_version: user.auth_version || 0 };
           return null;
         },
         async all() {
@@ -69,7 +70,8 @@ function createClaimDb(row, user) {
             return { results: [
               { name: 'id' }, { name: 'username' }, { name: 'fuzz_login' },
               { name: 'role' }, { name: 'role_id' }, { name: 'secure_secret' },
-              { name: 'secure_enabled_at' }, { name: 'auth_version' },
+              { name: 'secure_enabled_at' }, { name: 'secure_first_login_completed' },
+              { name: 'auth_version' },
               { name: 'security_restricted_until' },
             ] };
           }
@@ -182,6 +184,7 @@ describe('admin-created first-password setup', () => {
       email: 'new@example.com',
       role: 'user',
       balance: 0,
+      auth_version: 0,
     };
     const { db, statements } = createClaimDb(row, user);
     const requestBody = { fuzzLogin: 'new_login', activationCode, newPassword: 'a-strong-password1' };
@@ -190,9 +193,10 @@ describe('admin-created first-password setup', () => {
     const result = await response.json();
 
     expect(response.status).toBe(200);
-    expect(result).toMatchObject({ secureRequired: true, secureSetupRequired: true });
-    expect(result.setupToken).toBeTruthy();
-    expect(result.token).toBeUndefined();
+    expect(result.token).toBeTruthy();
+    expect(result.user).toMatchObject({ id: 'internal-id', username: 'new-user' });
+    expect(result.secureRequired).toBeUndefined();
+    expect(statements.some(({ sql }) => sql.includes('secure_first_login_completed = 1'))).toBe(true);
     expect(statements.some(({ sql }) => sql.includes('SET used_at = ?') && sql.includes('used_at IS NULL'))).toBe(true);
 
     const replay = await postWorker('/fuzz/api/auth/first-password', requestBody, db);

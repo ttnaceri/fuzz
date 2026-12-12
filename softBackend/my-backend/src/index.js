@@ -160,6 +160,32 @@ const isNameValid = (name) => {
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
 
 async function createSecureLoginChallenges(db, env, user, mode, guestHours) {
+  if (!Number(user.secure_first_login_completed || 0)) {
+    const claimed = await db.prepare(`
+      UPDATE users SET secure_first_login_completed = 1
+      WHERE id = ? AND COALESCE(secure_first_login_completed, 0) = 0
+    `).bind(user.id).run();
+    if (claimed?.meta?.changes === 1) {
+      const ttlSeconds = getSessionTtlSeconds(mode, guestHours);
+      const token = await createUserSessionToken(db, env, user.id, ttlSeconds);
+      return {
+        token,
+        user: publicUser(user),
+        mode,
+        ttlSeconds,
+      };
+    }
+
+    const currentSecurityState = await db.prepare(`
+      SELECT secure_secret, secure_first_login_completed FROM users WHERE id = ?
+    `).bind(user.id).first();
+    if (!currentSecurityState) throw new Error('Cannot load user security state');
+    user = { ...user, ...currentSecurityState };
+    if (!Number(user.secure_first_login_completed || 0)) {
+      throw new Error('Could not claim the initial login');
+    }
+  }
+
   const loginChallenge = await createFuzzSecureChallenge({
     db,
     env,

@@ -38,6 +38,7 @@ function publicRoom(room) {
 export class MultiplayerRooms {
   constructor(state) {
     this.state = state;
+    this.messageTimes = new WeakMap();
   }
 
   async fetch(request) {
@@ -316,6 +317,15 @@ export class MultiplayerRooms {
   async webSocketMessage(socket, message) {
     const attachment = socket.deserializeAttachment();
     if (!attachment) return socket.close(1011, 'Invalid connection');
+    const now = Date.now();
+    const messageTimes = this.messageTimes.get(socket) || [];
+    const recentMessages = messageTimes.filter((timestamp) => now - timestamp < 1000);
+    if (recentMessages.length >= 20) {
+      socket.send(JSON.stringify({ type: 'error', error: 'Xabar yuborish tezligi chegaradan oshdi' }));
+      return;
+    }
+    recentMessages.push(now);
+    this.messageTimes.set(socket, recentMessages);
     const text = typeof message === 'string' ? message : new TextDecoder().decode(message);
     if (text.length > MAX_MESSAGE_LENGTH) {
       socket.send(JSON.stringify({ type: 'error', error: 'Xabar hajmi chegaradan oshdi' }));

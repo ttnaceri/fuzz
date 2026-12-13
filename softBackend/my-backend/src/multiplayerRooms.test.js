@@ -151,4 +151,20 @@ describe('MultiplayerRooms', () => {
     expect(match.matched).toBe(false);
     expect(match.room.id).not.toBe(room.id);
   });
+
+  it('limits WebSocket message bursts per connection', async () => {
+    const { service } = createRoomService();
+    const sent = [];
+    const socket = {
+      deserializeAttachment: () => ({ roomId: 'room-1', playerId: 'player-one' }),
+      send: (message) => sent.push(JSON.parse(message)),
+    };
+
+    for (let index = 0; index < 21; index += 1) {
+      await service.webSocketMessage(socket, JSON.stringify({ type: 'ping' }));
+    }
+
+    expect(sent).toHaveLength(21);
+    expect(sent[20]).toMatchObject({ type: 'error' });
+  });
 });

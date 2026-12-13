@@ -14,6 +14,8 @@ export default function AdminDashboard() {
     totalBalance: 0,   // Userlarning umumiy balansi
     totalStars: 0,     // Jami olingan Stars
     totalStarsUsd: 0,  // Stars orqali kelgan pul ($ da)
+    playingNow: 0,
+    playingByGame: [],
   });
   const [loading, setLoading] = useState(true);
 
@@ -44,6 +46,7 @@ export default function AdminDashboard() {
   const cards = [
     { label: t('admin.totalUsers') || 'Foydalanuvchilar', value: stats.users, icon: 'fa-users', color: '#43b581' },
     { label: t('admin.activeUsers') || 'Faol foydalanuvchilar (5 daqiqa)', value: stats.activeUsers, icon: 'fa-user-clock', color: '#43b581' },
+    { label: t('admin.playingNow'), value: stats.playingNow, icon: 'fa-gamepad', color: '#43b581' },
     { label: t('admin.totalGames') || "O'yinlar", value: stats.games, icon: 'fa-gamepad', color: '#f0b44d' },
     { label: t('admin.totalBundles') || "Bundle'lar", value: stats.bundles, icon: 'fa-box-open', color: '#8a1200' },
     { label: t('admin.totalEvents') || "Eventlar", value: stats.events, icon: 'fa-calendar', color: '#43b581' },
@@ -69,6 +72,14 @@ export default function AdminDashboard() {
               <div style={{ color: '#b9a6a2', fontSize: '0.9rem' }}>{card.label}</div>
               <i className={`fa-solid ${card.icon}`} style={{ color: card.color, fontSize: '1.2rem' }}></i>
             </div>
+            {stats.playingByGame.length > 0 && (
+              <section aria-label={t('admin.playingNow')} style={{ backgroundColor: '#241411', padding: '1rem 1.5rem', borderRadius: '8px', border: '1px solid #48201a', marginBottom: '2rem', color: '#b9a6a2' }}>
+                <strong style={{ color: '#43b581' }}>{t('admin.playingNow')}</strong>
+                {stats.playingByGame.map((game) => (
+                  <span key={game.gameId} style={{ marginLeft: '1rem' }}>ID {game.gameId}: {game.count}</span>
+                ))}
+              </section>
+            )}
             <div style={{ color: card.color, fontSize: '2rem', fontWeight: 'bold' }}>
               {loading ? '...' : card.value}
             </div>

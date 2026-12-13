@@ -49,6 +49,8 @@ userApp.use('/promocodes/*', requireAuth, requireSecurityCooldown);
 userApp.use('/wishlist', requireAuth);
 userApp.use('/wishlist/*', requireAuth);
 userApp.use('/games/track-time', requireAuth);
+userApp.use('/games/sessions/*', requireAuth);
+userApp.use('/notepad/telegram', requireAuth);
 userApp.use('/gifts/*', requireAuth, requireSecurityCooldown);
 userApp.use('/payment-request', requireAuth, requireSecurityCooldown);
 userApp.use('/auth/fuzz-login', requireAuth);
@@ -826,6 +828,161 @@ userApp.post('/games/track-time', async (c) => {
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
 });
 
+async function ensureGameSessionSchema(db) {
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS game_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      game_id TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'single-player',
+      status TEXT NOT NULL DEFAULT 'active',
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      last_heartbeat_at INTEGER NOT NULL,
+      played_seconds INTEGER NOT NULL DEFAULT 0,
+      version TEXT,
+      result TEXT,
+      score INTEGER NOT NULL DEFAULT 0
+    )
+  `).run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_game_sessions_active ON game_sessions(status, last_heartbeat_at, game_id)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_game_sessions_user ON game_sessions(user_id, game_id, started_at)').run();
+}
+
+userApp.post('/games/sessions/start', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    await ensureGameSessionSchema(c.env.DB);
+    const body = await c.req.json();
+    const gameId = await resolveGameId(c.env.DB, body?.gameId);
+    if (!gameId) return c.json({ error: 'Game ID noto‘g‘ri' }, 400);
+    const game = await c.env.DB.prepare('SELECT price, discount FROM games WHERE id = ?').bind(gameId).first();
+    if (!game) return c.json({ error: 'O‘yin topilmadi' }, 404);
+    if (Number(game.price) > 0 && Number(game.discount) < 100 && !isAdminRole(user.role)) {
+      const owned = await c.env.DB.prepare(
+        'SELECT 1 AS owned FROM user_library WHERE user_id = ? AND game_id = ?'
+      ).bind(user.id, gameId).first();
+      if (!owned) return c.json({ error: 'Bu o‘yinni avval sotib oling' }, 403);
+    }
+    const now = Date.now();
+    const idempotencyKey = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!/^[0-9a-f-]{36}$/i.test(idempotencyKey)) return c.json({ error: 'Session ID noto‘g‘ri' }, 400);
+    await c.env.DB.prepare(`
+      INSERT INTO game_sessions (id, user_id, game_id, mode, status, started_at, last_heartbeat_at, version)
+      VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING
+    `).bind(idempotencyKey, user.id, gameId,
+      ['single-player', 'multiplayer'].includes(body?.mode) ? body.mode : 'single-player',
+      now, now,
+      typeof body?.version === 'string' ? body.version.slice(0, 32) : null).run();
+    const session = await c.env.DB.prepare('SELECT user_id, game_id FROM game_sessions WHERE id = ?')
+      .bind(idempotencyKey).first();
+    if (!session || session.user_id !== user.id || String(session.game_id) !== String(gameId)) {
+      return c.json({ error: 'Session ID avval ishlatilgan' }, 409);
+    }
+    return c.json({ success: true, sessionId: idempotencyKey });
+  } catch (error) {
+    return c.json({ error: 'O‘yin sessiyasini boshlab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/games/sessions/heartbeat', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    await ensureGameSessionSchema(c.env.DB);
+    const body = await c.req.json();
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return c.json({ error: 'Session ID noto‘g‘ri' }, 400);
+    const now = Date.now();
+    const result = await c.env.DB.prepare(`
+      UPDATE game_sessions
+      SET last_heartbeat_at = ?,
+          played_seconds = MIN(played_seconds + MAX(0, MIN(90, CAST((? - last_heartbeat_at) / 1000 AS INTEGER))), 21600)
+      WHERE id = ? AND user_id = ? AND status = 'active'
+    `).bind(now, now, sessionId, user.id).run();
+    return c.json({ success: true, updated: Number(result?.meta?.changes || 0) > 0 });
+  } catch (error) {
+    return c.json({ error: 'Heartbeat yuborib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/games/sessions/end', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    await ensureGameSessionSchema(c.env.DB);
+    const body = await c.req.json();
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return c.json({ error: 'Session ID noto‘g‘ri' }, 400);
+    const scoreInput = Number(body?.score);
+    if (!Number.isSafeInteger(scoreInput) || scoreInput < 0 || scoreInput > 2_147_483_647) {
+      return c.json({ error: 'Score noto‘g‘ri' }, 400);
+    }
+    if (body?.result != null && !['victory', 'defeat', 'abandoned'].includes(body.result)) {
+      return c.json({ error: 'Natija turi noto‘g‘ri' }, 400);
+    }
+    const now = Date.now();
+    const result = await c.env.DB.prepare(`
+      UPDATE game_sessions
+      SET status = 'ended', ended_at = ?, last_heartbeat_at = ?,
+          played_seconds = MIN(played_seconds + MAX(0, MIN(90, CAST((? - last_heartbeat_at) / 1000 AS INTEGER))), 21600),
+          score = ?, result = ?
+      WHERE id = ? AND user_id = ? AND status = 'active'
+    `).bind(now, now, now, scoreInput, body?.result || 'abandoned',
+      sessionId, user.id).run();
+    return c.json({ success: true, updated: Number(result?.meta?.changes || 0) > 0 });
+  } catch (error) {
+    return c.json({ error: 'O‘yin sessiyasini yopib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/notepad/telegram', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    if (!user) return c.json({ error: 'Avtorizatsiya kerak' }, 401);
+    if (!user.telegram_id) return c.json({ error: 'Telegram akkaunti ulanmagan' }, 400);
+    const body = await c.req.json();
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!text) return c.json({ error: 'Xabar bo‘sh bo‘lmasligi kerak' }, 400);
+    if (text.length > 4000) return c.json({ error: 'Xabar 4000 belgidan oshmasligi kerak' }, 400);
+    if (!c.env.BOT_TOKEN) return c.json({ error: 'Telegram bot sozlanmagan' }, 503);
+    await c.env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS telegram_note_send_limits (
+        user_id TEXT PRIMARY KEY,
+        last_sent_at INTEGER NOT NULL
+      )
+    `).run();
+    const now = Date.now();
+    const rateLimit = await c.env.DB.prepare(`
+      INSERT INTO telegram_note_send_limits (user_id, last_sent_at) VALUES (?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET last_sent_at = excluded.last_sent_at
+      WHERE telegram_note_send_limits.last_sent_at <= ?
+    `).bind(user.id, now, now - 30_000).run();
+    if (Number(rateLimit?.meta?.changes || 0) === 0) {
+      return c.json({ error: 'Yuborish limiti: 30 soniyadan keyin urinib ko‘ring' }, 429);
+    }
+
+    const response = await fetch(`https://api.telegram.org/bot${c.env.BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: String(user.telegram_id),
+        text,
+      }),
+    });
+    const telegramResult = await response.json().catch(() => null);
+    if (!response.ok || telegramResult?.ok !== true) {
+      if (response.status === 429) return c.json({ error: 'Telegram limitiga yetildi; keyinroq urinib ko‘ring' }, 429);
+      return c.json({ error: telegramResult?.description ? 'Telegram xabarni qabul qilmadi' : 'Telegramga yuborib bo‘lmadi' }, 502);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    return c.json({ error: 'Telegramga yuborishda tarmoq xatosi' }, 502);
+  }
+});
+
 // Public Games (Filterlar bilan)
 userApp.get('/games', async (c) => {
   try {
@@ -978,6 +1135,7 @@ userApp.post('/console/command', async (c) => {
 
     const body = await c.req.json();
     const command = String(body?.command || '').trim();
+    const locale = ['uz', 'ru', 'en'].includes(body?.locale) ? body.locale : (['uz', 'ru', 'en'].includes(me.language) ? me.language : 'uz');
     if (!command || command.length > 200) {
       return c.json({ error: 'Buyruq bo‘sh yoki juda uzun' }, 400);
     }
@@ -985,7 +1143,11 @@ userApp.post('/console/command', async (c) => {
     const normalized = command.toLowerCase();
     if (normalized === 'status') {
       return c.json({
-        message: `Account status: Active\nNext payment: No scheduled payment`,
+        message: locale === 'uz'
+          ? `Akkaunt holati: Faol\nKeyingi to‘lov: Rejalashtirilmagan`
+          : locale === 'ru'
+            ? `Статус аккаунта: Активен\nСледующий платеж: Не запланирован`
+            : `Account status: Active\nNext payment: No scheduled payment`,
       });
     }
 

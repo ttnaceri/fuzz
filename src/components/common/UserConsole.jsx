@@ -573,6 +573,7 @@ export default function UserConsole() {
     try {
       const result = await api.post('/api/console/command', {
         command,
+        locale: lang,
         requestId: normalized === 'cancel' ? paymentRequestId : undefined,
       });
 

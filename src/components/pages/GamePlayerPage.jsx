@@ -5,6 +5,7 @@ import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { playNotificationSound } from '../hooks/useSound.js';
 import { isMobileDevice } from '../utils/device.js';
+import { config } from '../config/config.js';
 
 const NETWORK_SAMPLE_INTERVAL_MS = 2000;
 const NETWORK_HISTORY_SIZE = 30;
@@ -78,9 +79,11 @@ function NetworkSpeedChart({ samples }) {
 // ==========================================
 // BREAK MENU KOMPONENTI
 // ==========================================
-function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, onReturn, onClose }) {
+function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, onReturn, onClose, t }) {
   const [time, setTime] = useState(new Date().toLocaleTimeString());
   const latestNetwork = networkSamples[networkSamples.length - 1] || readNetworkSample();
+  const [telegramSending, setTelegramSending] = useState(false);
+  const [telegramStatus, setTelegramStatus] = useState('');
 
   useEffect(() => {
     const interval = setInterval(() => setTime(new Date().toLocaleTimeString()), 1000);
@@ -151,6 +154,27 @@ function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, onReturn, onClos
         <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', display: 'flex', flexDirection: 'column' }}>
           <h3 style={{ margin: '0 0 1rem 0', color: '#b9a6a2', fontSize: '1rem', textTransform: 'uppercase' }}><i className="fa-solid fa-pen"></i> Notepad</h3>
           <textarea value={notes} onChange={handleNoteChange} placeholder="Bu yerga eslatma yozing..." style={{ flex: 1, minHeight: '150px', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px', padding: '0.5rem', resize: 'vertical', fontFamily: 'monospace' }} />
+          <button
+            type="button"
+            disabled={telegramSending || !notes.trim()}
+            onClick={async () => {
+              if (!window.confirm(t('breakMenu.telegramConfirm'))) return;
+              setTelegramSending(true);
+              setTelegramStatus('');
+              try {
+                await api.post('/api/notepad/telegram', { text: notes });
+                setTelegramStatus(t('breakMenu.telegramSent'));
+              } catch (sendError) {
+                setTelegramStatus(sendError.message || t('breakMenu.telegramFailed'));
+              } finally {
+                setTelegramSending(false);
+              }
+            }}
+            style={{ marginTop: '0.75rem', backgroundColor: '#43b581', color: '#102018', border: 'none', borderRadius: '4px', padding: '0.65rem 0.9rem', fontWeight: 'bold', cursor: 'pointer' }}
+          >
+            {telegramSending ? t('breakMenu.telegramSending') : t('breakMenu.telegramSend')}
+          </button>
+          {telegramStatus && <div role="status" style={{ marginTop: '0.5rem', color: telegramStatus.includes('yuborildi') ? '#43b581' : '#ed5555', fontSize: '0.82rem' }}>{telegramStatus}</div>}
         </div>
 
         <div style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', display: 'flex', flexDirection: 'column', gridColumn: '1 / -1' }}>
@@ -394,6 +418,16 @@ export default function GamePlayerPage() {
       setGameLoadMs(Math.round(performance.now() - gameLoadStartedAtRef.current));
       gameLoadStartedAtRef.current = null;
     }
+    try {
+      const target = iframeRef.current?.contentWindow;
+      const origin = new URL(gameUrl).origin;
+      target?.postMessage({
+        type: 'fuzz:identity',
+        profile: { id: user?.id || null, nickname: user?.username || null },
+      }, origin);
+    } catch (identityError) {
+      console.error('[GamePlayer] Could not send public game identity:', identityError);
+    }
     if (overlayNoticeShownRef.current === id) return;
     overlayNoticeShownRef.current = id;
     if (isDesktopApp) {
@@ -548,10 +582,37 @@ export default function GamePlayerPage() {
           case 'rooms:ticket':
             if (!roomId || roomId.length > 128) throw new Error('Room ID noto‘g‘ri');
             data = await api.post(`${basePath}/rooms/${encodeURIComponent(roomId)}/ticket`);
+            {
+              const apiOrigin = config.apiBaseUrl.replace(/\/+$/, '').replace(/\/fuzz$/i, '');
+              const wsOrigin = apiOrigin.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+              data.websocketUrl = `${wsOrigin}/fuzz/api/games/${encodeURIComponent(id)}/multiplayer/connect?ticket=${encodeURIComponent(data.ticket)}`;
+            }
             break;
           case 'rooms:state':
             if (!roomId || roomId.length > 128) throw new Error('Room ID noto‘g‘ri');
             data = await api.get(`${basePath}/rooms/${encodeURIComponent(roomId)}/state`);
+            break;
+          case 'fuzz:session:start':
+            data = await api.post('/api/games/sessions/start', {
+              gameId: id,
+              sessionId: request.sessionId,
+              mode: request.mode,
+              version: request.version,
+            });
+            break;
+          case 'fuzz:session:heartbeat':
+            data = await api.post('/api/games/sessions/heartbeat', {
+              sessionId: request.sessionId,
+              secondsDelta: request.secondsDelta,
+            });
+            break;
+          case 'fuzz:session:end':
+            data = await api.post('/api/games/sessions/end', {
+              sessionId: request.sessionId,
+              result: request.result,
+              score: request.score,
+              secondsDelta: request.secondsDelta,
+            });
             break;
           default:
             return;
@@ -575,6 +636,19 @@ export default function GamePlayerPage() {
     window.addEventListener('message', handleMultiplayerRequest);
     return () => window.removeEventListener('message', handleMultiplayerRequest);
   }, [gameUrl, id, t]);
+
+  useEffect(() => {
+    if (!gameUrl || !iframeRef.current) return;
+    try {
+      const origin = new URL(gameUrl).origin;
+      iframeRef.current.contentWindow?.postMessage({
+        type: 'fuzz:break-menu',
+        paused: isBreakMenuOpen,
+      }, origin);
+    } catch (pauseError) {
+      console.error('[GamePlayer] Could not synchronize game pause state:', pauseError);
+    }
+  }, [gameUrl, isBreakMenuOpen]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -772,6 +846,7 @@ export default function GamePlayerPage() {
             secondsPlayed={secondsPlayed}
             networkSamples={networkSamples}
             gameLoadMs={gameLoadMs}
+            t={t}
             onReturn={handleReturn}
             onClose={() => {
               setIsBreakMenuOpen(false);

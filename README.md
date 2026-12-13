@@ -10,6 +10,30 @@ code shown at sign-in, using an authenticator app. Keep the backend
 administrators to reset affected users' Fuzz Secure enrollment. Admins can apply permanent or
 time-limited bans with a reason; bans block authenticated API sessions until lifted or expired.
 
+## Web game integration
+
+The Fuzz game-player iframe bridge accepts multiplayer requests only from the loaded game's
+origin and never exposes the Fuzz bearer token to that iframe. Configure that exact origin in
+**Admin → Multiplayer backends** for the game. The signed-in Fuzz account supplies room identity;
+the game must not submit an arbitrary account ID. The Battle Face bridge sends only public profile
+fields (ID and nickname) for display and keeps its single-player mode available when the backend is offline.
+
+Apply the backend D1 migration before deploying the Worker:
+
+```powershell
+cd softBackend/my-backend
+npx wrangler d1 migrations apply fuzz-db --remote
+npx wrangler deploy
+```
+
+`BOT_TOKEN` is an existing Worker secret used for the explicitly confirmed Break Menu
+Notepad-to-Telegram action; keep it in Cloudflare Worker secrets and never in Vite environment
+variables or the repository. Telegram sends are limited to one per account every 30 seconds.
+Game-session `score` and outcome are client-reported telemetry, not anti-cheat-verified results.
+Active-player counts use distinct authenticated users with a heartbeat in the last 90 seconds;
+this is not a historical player count. Offline sessions remain local and are not represented as
+server-confirmed statistics.
+
 ## Quick start
 
 ```powershell

@@ -147,6 +147,17 @@ adminApp.get('/admin/stats', async (c) => {
     
     // ✅ YANGILANDI: Endi to'lovlar emas, userlarning umumiy balansi olinadi
     const totalBalance = await c.env.DB.prepare("SELECT SUM(balance) as sum FROM users").first();
+    const cutoff = Date.now() - 90_000;
+    const global = await c.env.DB.prepare(
+      "SELECT COUNT(DISTINCT user_id) AS c FROM game_sessions WHERE status = 'active' AND last_heartbeat_at >= ?"
+    ).bind(cutoff).first();
+    const byGame = await c.env.DB.prepare(
+      `SELECT game_id, COUNT(DISTINCT user_id) AS c
+       FROM game_sessions
+       WHERE status = 'active' AND last_heartbeat_at >= ?
+       GROUP BY game_id ORDER BY c DESC`
+    ).bind(cutoff).all();
+    const playingByGame = (byGame.results || []).map((row) => ({ gameId: String(row.game_id), count: row.c }));
     
     return c.json({
       users: usersCount?.c || 0,
@@ -154,6 +165,8 @@ adminApp.get('/admin/stats', async (c) => {
       bundles: bundlesCount?.c || 0,
       events: eventsCount?.c || 0,
       activeUsers: activeUsersCount?.c || 0,
+      playingNow: global?.c || 0,
+      playingByGame,
       totalBalance: round2(totalBalance?.sum || 0), // Nomini totalBalance ga o'zgartirdik
     });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }

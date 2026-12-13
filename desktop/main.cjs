@@ -10,6 +10,7 @@ const {
   shell,
 } = require('electron');
 const { execFile } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -82,6 +83,7 @@ let updateReadyForInstall = false;
 let updatePromptVisible = false;
 let lastUpdateCheckAt = 0;
 const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const desktopSessionId = randomUUID();
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
 app.setPath('userData', path.join(runtimeRoot, 'config', 'electron'));
@@ -163,6 +165,11 @@ async function startApplication() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.on('fuzz:get-session-id', (event) => {
+    assertTrustedFrame(event);
+    event.returnValue = desktopSessionId;
+  });
+
   ipcMain.on('fuzz:splash-close', (event) => {
     if (BrowserWindow.fromWebContents(event.sender) !== splashWindow) return;
     app.quit();
@@ -246,9 +253,11 @@ function registerIpcHandlers() {
 
   ipcMain.handle('fuzz:close-game-window', (event) => {
     assertTrustedFrame(event);
-    if (BrowserWindow.fromWebContents(event.sender) !== gameWindow) {
-      throw new Error('Only the game player window can close itself.');
+    const senderWindow = BrowserWindow.fromWebContents(event.sender);
+    if (senderWindow !== mainWindow && senderWindow !== gameWindow) {
+      throw new Error('Only Fuzz windows can close the game player.');
     }
+    if (!gameWindow || gameWindow.isDestroyed()) return false;
     gameWindow.close();
     return true;
   });

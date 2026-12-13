@@ -29,7 +29,7 @@ function createDb() {
             return { results: [{ name: 'supports_mods' }] };
           }
           if (sql === 'PRAGMA table_info(creator_assets)') {
-            return { results: [{ name: 'file_name' }] };
+            return { results: [{ name: 'file_name' }, { name: 'file_data' }] };
           }
           return { results: [] };
         },

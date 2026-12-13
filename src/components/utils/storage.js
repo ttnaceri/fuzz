@@ -6,6 +6,13 @@ import { STORAGE_KEYS } from './constants.js';
 const isBrowser = typeof window !== 'undefined';
 const hasLocal = isBrowser && !!window.localStorage;
 const hasSession = isBrowser && !!window.sessionStorage;
+let cachedDesktopSessionId = '';
+
+function getDesktopSessionId() {
+  if (!isBrowser || !window.fuzzDesktop?.getSessionId) return '';
+  if (!cachedDesktopSessionId) cachedDesktopSessionId = window.fuzzDesktop.getSessionId();
+  return cachedDesktopSessionId;
+}
 
 // ==========================================
 // localStorage (doimiy — brauzer yopilsa ham qoladi)
@@ -71,9 +78,30 @@ export const storage = {
   clearAuth: () => removeItem(STORAGE_KEYS.auth),
 
   // Auth — vaqtinchalik (sessionStorage) — Fuzz Client uchun
-  getAuthSession: () => getSessionItem(STORAGE_KEYS.auth, null),
-  setAuthSession: (v) => setSessionItem(STORAGE_KEYS.auth, v),
-  clearAuthSession: () => removeSessionItem(STORAGE_KEYS.auth),
+  getAuthSession: () => {
+    if (!isBrowser || !window.fuzzDesktop) return getSessionItem(STORAGE_KEYS.auth, null);
+    const auth = getItem(STORAGE_KEYS.authSession, null);
+    if (!auth) return null;
+    if (auth.desktopSessionId !== getDesktopSessionId()) {
+      removeItem(STORAGE_KEYS.authSession);
+      return null;
+    }
+    return auth;
+  },
+  setAuthSession: (value) => {
+    if (!isBrowser || !window.fuzzDesktop) {
+      setSessionItem(STORAGE_KEYS.auth, value);
+      return;
+    }
+    setItem(STORAGE_KEYS.authSession, {
+      ...value,
+      desktopSessionId: getDesktopSessionId(),
+    });
+  },
+  clearAuthSession: () => {
+    removeSessionItem(STORAGE_KEYS.auth);
+    removeItem(STORAGE_KEYS.authSession);
+  },
 
   // Cart
   getCart: () => getItem(STORAGE_KEYS.cart, []),

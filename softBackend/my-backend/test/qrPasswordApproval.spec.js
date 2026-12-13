@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import qrApp from '../src/qrAuth.js';
+import qrApp, { getSessionTtlSeconds } from '../src/qrAuth.js';
 import { hashPassword } from '../src/utils/password.js';
 
 const JWT_SECRET = 'test-secret-for-qr-password-approval';
@@ -87,6 +87,16 @@ async function post(db, path, body, token) {
 }
 
 describe('password approval for QR login', () => {
+  it('uses persistent durations for My Device and Fuzz Client and expires Rent Sessions at the selected time', () => {
+    const tenYears = 60 * 60 * 24 * 365 * 10;
+
+    expect(getSessionTtlSeconds('my_device')).toBe(tenYears);
+    expect(getSessionTtlSeconds('fuzz_client')).toBe(tenYears);
+    expect(getSessionTtlSeconds('guest', 6)).toBe(6 * 60 * 60);
+    expect(getSessionTtlSeconds('guest', 0)).toBe(60 * 60);
+    expect(getSessionTtlSeconds('guest', 100)).toBe(72 * 60 * 60);
+  });
+
   it('issues a QR-bound approval credential and allows it to approve that QR only', async () => {
     const { db, challenge, user } = createDb();
     user.password = await hashPassword('correct-password');
@@ -140,7 +150,7 @@ describe('password approval for QR login', () => {
 
   });
 
-  it('starts Fuzz Secure enrollment after password approval when no secret exists', async () => {
+  it('allows QR approval without requiring Fuzz Secure enrollment', async () => {
     const unconfigured = createDb({ secureSecret: null });
     unconfigured.user.password = await hashPassword('correct-password');
     const response = await post(unconfigured.db, '/auth/qr/password-approve', {
@@ -152,14 +162,14 @@ describe('password approval for QR login', () => {
 
     expect(response.status).toBe(200);
     expect(result.approvalToken).toBeTruthy();
-    expect(result.secureSetupRequired).toBe(true);
-    expect(result.setupToken).toBeTruthy();
-    expect(unconfigured.statements.some(({ sql }) => sql.includes('secure_first_login_completed = 1'))).toBe(true);
+    expect(result.secureSetupRequired).toBeUndefined();
+    expect(result.setupToken).toBeUndefined();
 
-    const deniedUntilSetup = await post(unconfigured.db, '/auth/qr/approve', {
+    const approvedWithoutSetup = await post(unconfigured.db, '/auth/qr/approve', {
       token: QR_TOKEN,
       mode: 'fuzz_client',
     }, result.approvalToken);
-    expect(deniedUntilSetup.status).toBe(401);
+    expect(approvedWithoutSetup.status).toBe(200);
+    expect(unconfigured.challenge.status).toBe('approved');
   });
 });

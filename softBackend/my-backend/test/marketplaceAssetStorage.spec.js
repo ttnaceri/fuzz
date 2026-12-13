@@ -1,0 +1,47 @@
+import { env } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import {
+  ensureMarketplaceSchema,
+  MARKETPLACE_ASSET_MAX_BYTES,
+  normalizeMarketplaceAssetBytes,
+  readMarketplaceAssetBody,
+} from '../src/utils/marketplace.js';
+
+describe('marketplace D1 asset storage', () => {
+  it('accepts files up to 1.5 MB and rejects larger streamed uploads', async () => {
+    const accepted = new Uint8Array(MARKETPLACE_ASSET_MAX_BYTES);
+    const result = await readMarketplaceAssetBody(new Response(accepted).body);
+    expect(result.byteLength).toBe(MARKETPLACE_ASSET_MAX_BYTES);
+
+    const oversized = new Uint8Array(MARKETPLACE_ASSET_MAX_BYTES + 1);
+    await expect(readMarketplaceAssetBody(new Response(oversized).body))
+      .rejects.toThrow('ASSET_SIZE_LIMIT_EXCEEDED');
+  });
+
+  it('round-trips an uploaded file as a D1 BLOB', async () => {
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS games (
+        id TEXT PRIMARY KEY,
+        supports_mods INTEGER NOT NULL DEFAULT 0,
+        developer_id TEXT
+      )
+    `).run();
+    await ensureMarketplaceSchema(env.DB);
+    const assetKey = crypto.randomUUID();
+    const source = new Uint8Array([0, 1, 127, 128, 255]);
+
+    try {
+      await env.DB.prepare(`
+        INSERT INTO creator_assets (asset_key, owner_id, size_bytes, file_name, file_data)
+        VALUES (?, ?, ?, ?, ?)
+      `).bind(assetKey, 'd1-asset-test', source.byteLength, 'test.zip', source.buffer).run();
+      const stored = await env.DB.prepare(
+        'SELECT file_data FROM creator_assets WHERE asset_key = ?'
+      ).bind(assetKey).first();
+
+      expect(normalizeMarketplaceAssetBytes(stored.file_data)).toEqual(source);
+    } finally {
+      await env.DB.prepare('DELETE FROM creator_assets WHERE asset_key = ?').bind(assetKey).run();
+    }
+  });
+});

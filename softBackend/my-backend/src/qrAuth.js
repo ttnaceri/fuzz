@@ -5,9 +5,7 @@ import { createUserSessionToken } from './utils/authState.js';
 import { hashPassword, verifyPassword } from './utils/password.js';
 import { ensureRoleSchema, getAuthUser, parseRolePermissions } from './middleware/auth.js';
 import {
-  createFuzzSecureChallenge,
   ensureFuzzSecureSchema,
-  generateFuzzSecureSecret,
   restoreExpiredUserBan,
 } from './utils/fuzzSecure.js';
 import { ensureFuzzLoginSchema } from './utils/fuzzLogin.js';
@@ -187,22 +185,6 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
         .bind(await hashPassword(password), user.id).run();
     }
 
-    let setupChallenge = null;
-    if (!user.secure_secret) {
-      await c.env.DB.prepare(`
-        UPDATE users SET secure_first_login_completed = 1
-        WHERE id = ? AND COALESCE(secure_first_login_completed, 0) = 0
-      `).bind(user.id).run();
-      setupChallenge = await createFuzzSecureChallenge({
-        db: c.env.DB,
-        env: c.env,
-        userId: user.id,
-        purpose: 'enroll',
-        mode: 'my_device',
-        secret: generateFuzzSecureSecret(),
-      });
-    }
-
     const ttlSeconds = Math.max(1, Math.ceil((Number(challenge.expires_at) - Date.now()) / 1000));
     const approvalToken = await createToken({
       sub: user.id,
@@ -213,11 +195,6 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
       approvalToken,
       user: { id: user.id, username: user.username },
       expiresAt: challenge.expires_at,
-      ...(setupChallenge ? {
-        secureSetupRequired: true,
-        setupToken: setupChallenge.token,
-        setupExpiresAt: setupChallenge.expiresAt,
-      } : {}),
     });
   } catch (error) {
     console.error('[qr-auth] Password approval failed:', error?.message || error);
@@ -248,7 +225,7 @@ async function getQrApprover(c, qrToken) {
     .bind(payload.sub).first();
   if (!approver) return null;
   const banState = await restoreExpiredUserBan(c.env.DB, approver);
-  if (banState?.role === 'banned' || !approver.secure_secret) return null;
+  if (banState?.role === 'banned') return null;
   return approver;
 }
 
@@ -301,12 +278,6 @@ qrApp.post('/auth/qr/approve', async (c) => {
     if (!TOKEN_RE.test(token || '')) return c.json({ error: "Noto'g'ri QR kod" }, 400);
     const user = await getQrApprover(c, token);
     if (!user) return c.json({ error: 'Tizimga kiring', code: 'AUTH_REQUIRED' }, 401);
-    const secureState = await c.env.DB.prepare('SELECT secure_secret FROM users WHERE id = ?')
-      .bind(user.id).first();
-    if (!secureState?.secure_secret) {
-      return c.json({ error: 'Avval parol bilan kirib, Fuzz Secure sozlamasini yakunlang', code: 'FUZZ_SECURE_REQUIRED' }, 403);
-    }
-
     if (!SESSION_MODES.includes(mode)) return c.json({ error: "Noto'g'ri rejim" }, 400);
 
     // My Device uchun 2 xonali kod yuboramiz

@@ -20,7 +20,11 @@ class QRBoundary extends Component {
 
 const getQrOrigin = () => {
   if (typeof window === 'undefined') return 'https://fuzz-tau.vercel.app';
-  return window.location.origin;
+  if (window.location.protocol === 'https:' && window.location.hostname === 'fuzz-tau.vercel.app') {
+    return window.location.origin;
+  }
+  if (window.location.hostname === 'localhost') return window.location.origin;
+  return 'https://fuzz-tau.vercel.app';
 };
 
 const POLL_INTERVAL_MS = 2000;

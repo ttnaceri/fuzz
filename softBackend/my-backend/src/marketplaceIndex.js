@@ -7,7 +7,9 @@ import {
   ensureMarketplaceSchema,
   getCreatorEligibility,
   MARKETPLACE_ASSET_MAX_BYTES,
+  normalizeMarketplaceAssetBytes,
   normalizeMarketplaceAssetName,
+  readMarketplaceAssetBody,
 } from './utils/marketplace.js';
 import { requireSecurityCooldown } from './userIndex.js';
 
@@ -27,14 +29,12 @@ function readAssetKey(value) {
   return typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value) ? value : '';
 }
 
-async function getOwnedUnlinkedAsset(db, bucket, key, userId) {
+async function getOwnedUnlinkedAsset(db, key, userId) {
   const row = await db.prepare(
-    'SELECT owner_id, is_linked FROM creator_assets WHERE asset_key = ?'
+    'SELECT owner_id, is_linked, file_data IS NOT NULL AS has_file FROM creator_assets WHERE asset_key = ?'
   ).bind(key).first();
-  if (!row || row.owner_id !== userId || Number(row.is_linked)) return null;
-  const object = await bucket.head(key);
-  if (!object || object.customMetadata?.ownerId !== userId) return null;
-  return object;
+  if (!row || row.owner_id !== userId || Number(row.is_linked) || !Number(row.has_file)) return null;
+  return row;
 }
 
 async function requireCurrentConsent(db, userId, type) {
@@ -100,14 +100,12 @@ marketplaceApp.get('/addons', async (c) => {
 
 marketplaceApp.post('/marketplace/assets', requireAuth, async (c) => {
   const user = c.get('user');
-  const bucket = c.env.MARKETPLACE_ASSETS;
-  if (!bucket) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
 
   const asset = normalizeMarketplaceAssetName(new URL(c.req.url).searchParams.get('filename'));
   if (!asset) return c.json({ error: 'Fayl turi qo‘llab-quvvatlanmaydi' }, 415);
   const contentLength = Number(c.req.header('Content-Length'));
   if (Number.isFinite(contentLength) && contentLength > MARKETPLACE_ASSET_MAX_BYTES) {
-    return c.json({ error: 'Fayl hajmi 100 MB dan oshmasligi kerak' }, 413);
+    return c.json({ error: 'Fayl hajmi 1.5 MB dan oshmasligi kerak' }, 413);
   }
   if (!c.req.raw.body) return c.json({ error: 'Yuklash uchun fayl tanlang' }, 400);
 
@@ -126,59 +124,30 @@ marketplaceApp.post('/marketplace/assets', requireAuth, async (c) => {
       return c.json({ error: 'Bir kunda 10 ta fayldan ko‘p yuklash mumkin emas' }, 429);
     }
 
-    let receivedBytes = 0;
-    let exceededSize = false;
-    const limitedStream = c.req.raw.body.pipeThrough(new TransformStream({
-      transform(chunk, controller) {
-        receivedBytes += chunk.byteLength;
-        if (receivedBytes > MARKETPLACE_ASSET_MAX_BYTES) {
-          exceededSize = true;
-          throw new Error('ASSET_SIZE_LIMIT_EXCEEDED');
-        }
-        controller.enqueue(chunk);
-      },
-    }));
+    const fileData = await readMarketplaceAssetBody(c.req.raw.body);
     const assetKey = crypto.randomUUID();
-    const object = await bucket.put(assetKey, limitedStream, {
-      httpMetadata: {
-        contentType: asset.contentType,
-        contentDisposition: 'attachment',
-      },
-      customMetadata: {
-        ownerId: user.id,
-        fileName: asset.fileName,
-      },
-    });
-
-    try {
-      await c.env.DB.prepare(`
-        INSERT INTO creator_assets (asset_key, owner_id, size_bytes, file_name)
-        VALUES (?, ?, ?, ?)
-      `).bind(assetKey, user.id, object?.size || receivedBytes, asset.fileName).run();
-    } catch (error) {
-      await bucket.delete(assetKey);
-      throw error;
-    }
+    await c.env.DB.prepare(`
+      INSERT INTO creator_assets (asset_key, owner_id, size_bytes, file_name, file_data)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(assetKey, user.id, fileData.byteLength, asset.fileName, fileData.buffer).run();
     return c.json({
       assetKey,
       fileName: asset.fileName,
-      sizeBytes: object?.size || receivedBytes,
+      sizeBytes: fileData.byteLength,
     }, 201);
   } catch (error) {
     if (error?.message === 'ASSET_SIZE_LIMIT_EXCEEDED') {
-      return c.json({ error: 'Fayl hajmi 100 MB dan oshmasligi kerak' }, 413);
+      return c.json({ error: 'Fayl hajmi 1.5 MB dan oshmasligi kerak' }, 413);
     }
     console.error('[marketplace] Asset upload failed:', error?.message || error);
-    return c.json({ error: 'Faylni R2 omboriga yuklab bo‘lmadi' }, 500);
+    return c.json({ error: 'Faylni D1 bazasiga saqlab bo‘lmadi' }, 500);
   }
 });
 
 marketplaceApp.get('/marketplace/assets/:key', requireAuth, async (c) => {
   const user = c.get('user');
   const key = readAssetKey(c.req.param('key'));
-  const bucket = c.env.MARKETPLACE_ASSETS;
   if (!key) return c.json({ error: 'Fayl topilmadi' }, 404);
-  if (!bucket) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
 
   try {
     await ensureMarketplaceSchema(c.env.DB);
@@ -199,16 +168,24 @@ marketplaceApp.get('/marketplace/assets/:key', requireAuth, async (c) => {
       return c.json({ error: 'Faylni yuklab olish uchun xarid qiling' }, 403);
     }
 
-    const object = await bucket.get(key);
-    if (!object) return c.json({ error: 'Fayl topilmadi' }, 404);
-    const storedName = normalizeMarketplaceAssetName(object.customMetadata?.fileName);
+    const storedAsset = await c.env.DB.prepare(`
+      SELECT file_data, file_name, size_bytes
+      FROM creator_assets WHERE asset_key = ?
+    `).bind(key).first();
+    if (!storedAsset?.file_data) return c.json({ error: 'Fayl topilmadi' }, 404);
+    const fileData = normalizeMarketplaceAssetBytes(storedAsset.file_data);
+    if (fileData.byteLength !== Number(storedAsset.size_bytes)) {
+      console.error('[marketplace] Stored asset size does not match its metadata:', key);
+      return c.json({ error: 'Fayl ma’lumotlari buzilgan' }, 500);
+    }
+    const storedName = normalizeMarketplaceAssetName(storedAsset.file_name);
     const fileName = storedName?.fileName || 'download.bin';
-    return new Response(object.body, {
+    return new Response(fileData, {
       headers: {
-        'Content-Type': object.httpMetadata?.contentType || 'application/octet-stream',
+        'Content-Type': storedName?.contentType || 'application/octet-stream',
         'Content-Disposition': `attachment; filename="${fileName}"`,
         'X-File-Name': encodeURIComponent(fileName),
-        'Content-Length': String(object.size),
+        'Content-Length': String(fileData.byteLength),
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
       },
@@ -416,7 +393,6 @@ marketplaceApp.post('/creator/consent', requireAuth, async (c) => {
 
 marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => {
   const user = c.get('user');
-  if (!c.env.MARKETPLACE_ASSETS) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
   try {
     await ensureMarketplaceSchema(c.env.DB);
     const eligibilityError = await checkCreatorEligibility(c, user.id);
@@ -440,7 +416,7 @@ marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => 
     }
     if (imageUrl && !/^https?:\/\//i.test(imageUrl)) return c.json({ error: 'Cover URL noto‘g‘ri' }, 400);
 
-    const asset = await getOwnedUnlinkedAsset(c.env.DB, c.env.MARKETPLACE_ASSETS, assetKey, user.id);
+    const asset = await getOwnedUnlinkedAsset(c.env.DB, assetKey, user.id);
     if (!asset) return c.json({ error: 'Yuklangan fayl topilmadi yoki allaqachon ishlatilgan' }, 400);
     const applicationId = crypto.randomUUID();
     await c.env.DB.batch([

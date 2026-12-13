@@ -2,6 +2,7 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authService } from '../services/authService.js';
 import { storage, saveAccount, removeAccount, getSavedAccounts } from '../utils/storage.js';
+import { STORAGE_KEYS } from '../utils/constants.js';
 
 export const AuthContext = createContext(null);
 
@@ -51,6 +52,14 @@ function clearStoredAuth(source, auth) {
       if (auth?.user?.id) removeAccount(auth.user.id);
     }
   }
+  closeDesktopGameWindow();
+}
+
+function closeDesktopGameWindow() {
+  if (!window.fuzzDesktop?.closeGameWindow) return;
+  window.fuzzDesktop.closeGameWindow().catch((error) => {
+    console.error('[desktop] Could not close the game after sign-out:', error);
+  });
 }
 
 export function AuthProvider({ children }) {
@@ -112,6 +121,23 @@ export function AuthProvider({ children }) {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
+  }, [refreshUser]);
+
+  useEffect(() => {
+    const handleAuthStorage = (event) => {
+      if (event.key !== STORAGE_KEYS.auth && event.key !== STORAGE_KEYS.authSession) return;
+      const cached = getStoredAuth();
+      if (!cached?.user) {
+        refreshRequestId.current += 1;
+        setUser(null);
+        closeDesktopGameWindow();
+        return;
+      }
+      setUser(normalizeUser(cached.user));
+      refreshUser().catch(() => {});
+    };
+    window.addEventListener('storage', handleAuthStorage);
+    return () => window.removeEventListener('storage', handleAuthStorage);
   }, [refreshUser]);
 
   const setSession = useCallback((sessionUser, sessionToken, mode = 'local') => {
@@ -213,6 +239,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     refreshRequestId.current += 1;
     try { await authService.logout(); } catch (e) {}
+    closeDesktopGameWindow();
     const currentId = user?.id;
     setUser(null);
     storage.clearAuth();
@@ -222,6 +249,7 @@ export function AuthProvider({ children }) {
 
   const switchAccount = useCallback((accountUser, accountToken) => {
     refreshRequestId.current += 1;
+    closeDesktopGameWindow();
     const normalized = normalizeUser(accountUser);
     setUser(normalized);
     storage.clearAuthSession();
@@ -242,6 +270,7 @@ export function AuthProvider({ children }) {
     const currentUserId = user?.id;
 
     try { await authService.logout(); } catch (e) {}
+    closeDesktopGameWindow();
 
     // 1) Joriy akkauntni ro'yxatdan olib tashlaymiz
     if (currentUserId) {

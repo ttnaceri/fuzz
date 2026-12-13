@@ -844,11 +844,12 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
     ];
 
     if (decision === 'approve' && application.application_type === 'merchant') {
-      const bucket = c.env.MARKETPLACE_ASSETS;
-      if (!bucket) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
-      const asset = await bucket.head(application.asset_key);
-      if (!asset || asset.customMetadata?.ownerId !== application.user_id) {
-        return c.json({ error: 'Mahsulot fayli R2 omborida topilmadi' }, 409);
+      const asset = await c.env.DB.prepare(`
+        SELECT owner_id, file_data IS NOT NULL AS has_file
+        FROM creator_assets WHERE asset_key = ?
+      `).bind(application.asset_key).first();
+      if (!asset || asset.owner_id !== application.user_id || !Number(asset.has_file)) {
+        return c.json({ error: 'Mahsulot fayli D1 bazasida topilmadi' }, 409);
       }
       const itemId = crypto.randomUUID();
       statements.push(c.env.DB.prepare(`
@@ -915,14 +916,6 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
       return c.json({ error: 'So‘rov parallel ravishda ko‘rib chiqilgan bo‘lishi mumkin; ro‘yxatni yangilang' }, 409);
     }
 
-    if (decision === 'reject' && application.asset_key && c.env.MARKETPLACE_ASSETS) {
-      try {
-        await c.env.MARKETPLACE_ASSETS.delete(application.asset_key);
-      } catch (error) {
-        console.error('[admin/creator-applications] Rejected file cleanup failed:', error?.message || error);
-        return c.json({ error: 'Qaror saqlandi, lekin rad etilgan faylni R2 dan o‘chirib bo‘lmadi' }, 500);
-      }
-    }
     return c.json({ success: true, noticeId });
   } catch (error) {
     console.error('[admin/creator-applications] Could not process submission:', error?.message || error);
@@ -959,13 +952,11 @@ adminApp.post('/admin/addons', async (c) => {
     ).bind(String(gameId)).first();
     if (!game) return c.json({ error: 'Bu o‘yin modlarni qo‘llab-quvvatlamaydi' }, 400);
     const storedAsset = await c.env.DB.prepare(`
-      SELECT owner_id, is_linked FROM creator_assets WHERE asset_key = ?
+      SELECT owner_id, is_linked, file_data IS NOT NULL AS has_file
+      FROM creator_assets WHERE asset_key = ?
     `).bind(String(assetKey)).first();
-    const object = c.env.MARKETPLACE_ASSETS
-      ? await c.env.MARKETPLACE_ASSETS.head(String(assetKey))
-      : null;
     if (!storedAsset || storedAsset.owner_id !== user.id || Number(storedAsset.is_linked)
-      || !object || object.customMetadata?.ownerId !== user.id) {
+      || !Number(storedAsset.has_file)) {
       return c.json({ error: 'Mod fayli topilmadi yoki allaqachon ishlatilgan' }, 400);
     }
 
@@ -995,9 +986,6 @@ adminApp.delete('/admin/addons/:id', async (c) => {
     if (!addon) return c.json({ error: 'Add-on topilmadi' }, 404);
     await c.env.DB.prepare('DELETE FROM addons WHERE id = ?').bind(c.req.param('id')).run();
     await c.env.DB.prepare('DELETE FROM creator_assets WHERE asset_key = ?').bind(addon.asset_key).run();
-    if (c.env.MARKETPLACE_ASSETS) {
-      await c.env.MARKETPLACE_ASSETS.delete(addon.asset_key);
-    }
     return c.json({ success: true });
   } catch (error) {
     console.error('[admin/addons] Could not remove add-on:', error?.message || error);

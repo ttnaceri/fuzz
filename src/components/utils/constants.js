@@ -35,6 +35,7 @@ export const ROUTES = {
 
 export const STORAGE_KEYS = {
   auth: 'fuzz.auth',
+  authSession: 'fuzz.auth.session',
   cart: 'fuzz.cart',
   theme: 'fuzz.theme',
   preferences: 'fuzz.preferences',

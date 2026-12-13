@@ -381,7 +381,7 @@
   cursor: pointer;
   display: block;
 }
-.nav-dropdown:hover .nav-dropdown-btn {
+.nav-dropdown.is-open .nav-dropdown-btn {
   background: var(--color-card);
   color: var(--color-text);
 }
@@ -398,8 +398,7 @@
   padding: 0.5rem 0;
   border-radius: 4px;
 }
-.nav-dropdown:hover .nav-dropdown-content,
-.nav-dropdown:focus-within .nav-dropdown-content {
+.nav-dropdown.is-open .nav-dropdown-content {
   display: flex;
 }
 .nav-dropdown--discover .nav-dropdown-content {

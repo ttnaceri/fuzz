@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('fuzzDesktop', {
+  getSessionId: () => ipcRenderer.sendSync('fuzz:get-session-id'),
   controlWindow: (action) => ipcRenderer.invoke('fuzz:window-control', action),
   isWindowMaximized: () => ipcRenderer.invoke('fuzz:is-window-maximized'),
   getStartupSetting: () => ipcRenderer.invoke('fuzz:get-startup-setting'),

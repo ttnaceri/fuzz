@@ -3,7 +3,7 @@ import { api } from '../services/api.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 
-const MAX_FILE_BYTES = 100 * 1024 * 1024;
+const MAX_FILE_BYTES = 1_500_000;
 const ACCEPTED_FILES = '.zip,.7z,.rar,.png,.jpg,.jpeg,.webp';
 
 export default function CreatorAssetUploader({ value, onChange, label, disabled = false }) {

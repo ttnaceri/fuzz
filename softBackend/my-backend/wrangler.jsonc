@@ -33,13 +33,7 @@
 			"database_id": "6f0d45b2-c70c-46ba-b29f-beac16012e4b"
 		}
 	],
-	"r2_buckets": [
-		{
-			"binding": "MARKETPLACE_ASSETS",
-			"bucket_name": "fuzz-marketplace-assets"
-		}
-	],
-	
+
 	// Ochiq sozlamalar. Maxfiy qiymatlar bu yerda EMAS — ular `wrangler secret put` orqali:
 	//   BOT_TOKEN, JWT_SECRET, TELEGRAM_WEBHOOK_SECRET
 	// Lokal ishlash uchun: .dev.vars fayli (gitignore'da)

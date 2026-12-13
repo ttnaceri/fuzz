@@ -4,9 +4,9 @@ const schemaPromises = new WeakMap();
 const CREATOR_AGE_REQUIREMENT_MS = 7 * 24 * 60 * 60 * 1000;
 const CREATOR_TOP_UP_REQUIREMENT_CENTS = 498;
 
-export const MARKETPLACE_ASSET_MAX_BYTES = 100 * 1024 * 1024;
+export const MARKETPLACE_ASSET_MAX_BYTES = 1_500_000;
 export const CREATOR_TERMS_VERSION = '2026-12-13';
-export const CREATOR_PRIVACY_VERSION = '2026-12-13';
+export const CREATOR_PRIVACY_VERSION = '2026-12-14';
 
 const ASSET_TYPES = new Map([
   ['.zip', 'application/zip'],
@@ -27,6 +27,52 @@ export function normalizeMarketplaceAssetName(value) {
     return null;
   }
   return { fileName: safeName, contentType };
+}
+
+export async function readMarketplaceAssetBody(body) {
+  if (!body) throw new Error('ASSET_BODY_REQUIRED');
+
+  const reader = body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MARKETPLACE_ASSET_MAX_BYTES) {
+        try {
+          await reader.cancel();
+        } catch (error) {
+          console.error('[marketplace] Could not cancel oversized asset upload:', error?.message || error);
+        }
+        throw new Error('ASSET_SIZE_LIMIT_EXCEEDED');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+export function normalizeMarketplaceAssetBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (Array.isArray(value) && value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+    return Uint8Array.from(value);
+  }
+  throw new Error('Stored marketplace asset is not a D1 BLOB');
 }
 
 async function ensureColumn(db, table, column, definition) {
@@ -114,6 +160,7 @@ export async function ensureMarketplaceSchema(db) {
           owner_id TEXT NOT NULL,
           size_bytes INTEGER NOT NULL,
           file_name TEXT NOT NULL DEFAULT 'download.bin',
+          file_data BLOB,
           is_linked INTEGER NOT NULL DEFAULT 0,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )`,
@@ -178,6 +225,7 @@ export async function ensureMarketplaceSchema(db) {
       await ensureColumn(db, 'games', 'supports_mods', 'INTEGER NOT NULL DEFAULT 0');
       await ensureColumn(db, 'games', 'developer_id', 'TEXT');
       await ensureColumn(db, 'creator_assets', 'file_name', "TEXT NOT NULL DEFAULT 'download.bin'");
+      await ensureColumn(db, 'creator_assets', 'file_data', 'BLOB');
     })();
     schemaPromises.set(db, migration);
   }

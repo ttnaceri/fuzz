@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
 import useAuth from '../hooks/useAuth.js';
 
 export default function Navigation() {
   const { t } = useLanguage();
   const { user, isAuthenticated, refreshUser } = useAuth();
-  const [isWalletOpen, setIsWalletOpen] = useState(false);
+  const { pathname } = useLocation();
+  const [openDropdown, setOpenDropdown] = useState(null);
   const walletRef = useRef(null);
 
   const balanceNum = user?.balance != null ? Number(user.balance) : null;
@@ -16,19 +17,30 @@ export default function Navigation() {
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (walletRef.current && !walletRef.current.contains(e.target)) {
-        setIsWalletOpen(false);
+        setOpenDropdown((current) => current === 'wallet' ? null : current);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    setOpenDropdown(null);
+  }, [pathname]);
+
   return (
-    <nav className="header__nav" style={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', gap: '0.5rem' }}>
+    <nav
+      className="header__nav"
+      style={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', gap: '0.5rem' }}
+      onMouseLeave={() => setOpenDropdown(null)}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') setOpenDropdown(null);
+      }}
+    >
       
       {/* HOME + DROPDOWN MENU */}
-      <div className="nav-dropdown">
-        <NavLink to="/" end className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }}>
+      <div className={`nav-dropdown${openDropdown === 'home' ? ' is-open' : ''}`} onMouseEnter={() => setOpenDropdown('home')} onFocus={() => setOpenDropdown('home')}>
+        <NavLink to="/" end className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }} onClick={() => setOpenDropdown(null)}>
           {t('nav.home')}
         </NavLink>
 
@@ -42,8 +54,8 @@ export default function Navigation() {
         )}
       </div>
 
-      <div className="nav-dropdown">
-        <NavLink to="/store" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }}>
+      <div className={`nav-dropdown${openDropdown === 'store' ? ' is-open' : ''}`} onMouseEnter={() => setOpenDropdown('store')} onFocus={() => setOpenDropdown('store')}>
+        <NavLink to="/store" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }} onClick={() => setOpenDropdown(null)}>
           {t('nav.store')}
         </NavLink>
         <div className="nav-dropdown-content">
@@ -54,8 +66,8 @@ export default function Navigation() {
         </div>
       </div>
 
-      <div className="nav-dropdown">
-        <NavLink to="/library" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }}>
+      <div className={`nav-dropdown${openDropdown === 'library' ? ' is-open' : ''}`} onMouseEnter={() => setOpenDropdown('library')} onFocus={() => setOpenDropdown('library')}>
+        <NavLink to="/library" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }} onClick={() => setOpenDropdown(null)}>
           {t('nav.library')}
         </NavLink>
         <div className="nav-dropdown-content">
@@ -65,8 +77,8 @@ export default function Navigation() {
         </div>
       </div>
 
-      <div className="nav-dropdown nav-dropdown--discover">
-        <NavLink to="/marketplace" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }}>
+      <div className={`nav-dropdown nav-dropdown--discover${openDropdown === 'discover' ? ' is-open' : ''}`} onMouseEnter={() => setOpenDropdown('discover')} onFocus={() => setOpenDropdown('discover')}>
+        <NavLink to="/marketplace" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }} onClick={() => setOpenDropdown(null)}>
           {t('nav.discover')}
         </NavLink>
         <div className="nav-dropdown-content">
@@ -79,13 +91,13 @@ export default function Navigation() {
       </div>
 
       {/* WALLET + BALANCE */}
-      <div className="nav-dropdown" ref={walletRef} style={{ position: 'relative' }}>
+      <div className={`nav-dropdown${openDropdown === 'wallet' ? ' is-open' : ''}`} ref={walletRef} style={{ position: 'relative' }} onMouseEnter={() => setOpenDropdown((current) => current === 'wallet' ? current : null)}>
         <div
           className="nav-dropdown-btn"
           style={{ cursor: 'pointer', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
           onClick={() => {
             if (isAuthenticated) refreshUser();
-            setIsWalletOpen(!isWalletOpen); // Bosilganda menyuni ochish
+            setOpenDropdown((current) => current === 'wallet' ? null : 'wallet');
           }}
         >
           <i className="fa-solid fa-wallet" style={{ fontSize: '0.9rem' }}></i>
@@ -96,11 +108,11 @@ export default function Navigation() {
         </div>
 
         {/* Menyu ochilganda ko'rinadigan qism */}
-        {isWalletOpen && (
+        {openDropdown === 'wallet' && (
           <div className="nav-dropdown-content" style={{ display: 'flex', flexDirection: 'column' }}>
-            <NavLink to="/wallet/topup" onClick={() => setIsWalletOpen(false)}>{t('wallet.topUp')}</NavLink>
-            <NavLink to="/purchases" onClick={() => setIsWalletOpen(false)}>{t('common.purchases')}</NavLink>
-            <NavLink to="/wallet/refund" onClick={() => setIsWalletOpen(false)}>{t('wallet.refund')}</NavLink>
+            <NavLink to="/wallet/topup" onClick={() => setOpenDropdown(null)}>{t('wallet.topUp')}</NavLink>
+            <NavLink to="/purchases" onClick={() => setOpenDropdown(null)}>{t('common.purchases')}</NavLink>
+            <NavLink to="/wallet/refund" onClick={() => setOpenDropdown(null)}>{t('wallet.refund')}</NavLink>
           </div>
         )}
       </div>

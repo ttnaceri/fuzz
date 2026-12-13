@@ -372,6 +372,9 @@ export default function GamePlayerPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const { t } = useLanguage();
+  const userId = user?.id;
+  const translateRef = useRef(t);
+  translateRef.current = t;
   const navigate = useNavigate();
   const isDesktopApp = Boolean(window.fuzzDesktop);
   const isMobileWeb = !isDesktopApp && isMobileDevice();
@@ -400,6 +403,7 @@ export default function GamePlayerPage() {
   const iframeRef = useRef(null);
   const gameContainerRef = useRef(null);
   const fullscreenContainerRef = useRef(null);
+  const loadedGameRef = useRef({ id: null, userId: null, url: '' });
   const playedSecondsRef = useRef(0);
   const gameLoadStartedAtRef = useRef(null);
   const reportedSecondsRef = useRef(0);
@@ -447,18 +451,20 @@ export default function GamePlayerPage() {
   };
 
   useEffect(() => {
-    if (!user) { navigate('/login'); return; }
+    if (!userId) { navigate('/login'); return; }
     if (!isDesktopApp && !isMobileWeb) return;
 
     if (isDesktopApp && !isStandaloneGameWindow) {
       let active = true;
-      setLoading(true);
+      if (loadedGameRef.current.id !== id || loadedGameRef.current.userId !== userId) {
+        setLoading(true);
+      }
       window.fuzzDesktop.openGameWindow(id)
         .then(() => {
           if (active) navigate('/library', { replace: true });
         })
         .catch((launchError) => {
-          if (active) setError(launchError.message || t('common.error'));
+          if (active) setError(launchError.message || translateRef.current('common.error'));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -467,7 +473,11 @@ export default function GamePlayerPage() {
     }
 
     let active = true;
-    setLoading(true);
+    const isNewGame = loadedGameRef.current.id !== id || loadedGameRef.current.userId !== userId;
+    if (isNewGame) {
+      setLoading(true);
+      setError('');
+    }
     Promise.resolve()
       .then(async () => {
         if (isDesktopApp) {
@@ -485,24 +495,31 @@ export default function GamePlayerPage() {
         const { game_url: url, title } = game;
         if (isDesktopApp) {
           const installed = await window.fuzzDesktop.isGameInstalled(id, title);
-          if (!installed) throw new Error(t('library.notInstalled'));
+          if (!installed) throw new Error(translateRef.current('library.notInstalled'));
         }
-        if (!url) throw new Error(t('common.error'));
+        if (!url) throw new Error(translateRef.current('common.error'));
         if (active) {
           setGameTitle(title || id);
-          gameLoadStartedAtRef.current = performance.now();
-          setGameUrl(url);
+          const sourceChanged = loadedGameRef.current.url !== url;
+          const noCurrentSource = !loadedGameRef.current.url;
+          loadedGameRef.current = { id, userId, url };
+          if (sourceChanged || noCurrentSource) {
+            gameLoadStartedAtRef.current = performance.now();
+            setGameUrl(url);
+          }
         }
       })
       .catch((launchError) => {
-        if (active) setError(launchError.message || t('common.error'));
+        if (active && (loadedGameRef.current.id !== id || loadedGameRef.current.userId !== userId || !loadedGameRef.current.url)) {
+          setError(launchError.message || translateRef.current('common.error'));
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
       });
 
     return () => { active = false; };
-  }, [id, user, navigate, isDesktopApp, isMobileWeb, isStandaloneGameWindow, t]);
+  }, [id, userId, navigate, isDesktopApp, isMobileWeb, isStandaloneGameWindow]);
 
   useEffect(() => {
     if (!isDesktopApp || !gameUrl) return undefined;

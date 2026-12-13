@@ -239,6 +239,19 @@ async function resolveInstalledGameLaunchPath(root, gameId) {
   return resolveInstalledGameShortcut(root, gameId);
 }
 
+async function removeInstalledGame(root, gameId) {
+  const id = String(gameId || '');
+  if (!GAME_ID_PATTERN.test(id)) {
+    throw new Error('A valid game ID is required to remove an installed game.');
+  }
+
+  await Promise.all([
+    fs.rm(path.join(root, 'games', 'installed', id), { recursive: true, force: true }),
+    fs.rm(path.join(root, 'games', 'manifests', `${id}.json`), { force: true }),
+  ]);
+  return true;
+}
+
 async function isGameInstalled(root, gameId, title) {
   try {
     if (await getInstalledGameMode(root, gameId)) return true;
@@ -312,6 +325,7 @@ module.exports = {
   ensureRuntimeLayout,
   getInstalledGameMode,
   isGameInstalled,
+  removeInstalledGame,
   resolveGameLauncherPath,
   resolveInstalledGameLaunchPath,
   resolveLocalGamePaths,

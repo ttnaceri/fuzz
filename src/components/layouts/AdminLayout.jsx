@@ -13,6 +13,8 @@ const ROUTE_PERMISSIONS = {
   '/admin/games': 'manage_games',
   '/admin/all-games': 'manage_games',
   '/admin/new-game': 'manage_games',
+  '/admin/creator-requests': 'manage_games',
+  '/admin/addons': 'manage_games',
   '/admin/categories': 'manage_games',
   '/admin/reviews': 'manage_games',
   '/admin/companies': 'manage_companies',
@@ -32,6 +34,7 @@ const ROUTE_PERMISSIONS = {
   '/admin/backend': 'manage_backend',
   '/admin/multiplayer': 'manage_backend',
   '/admin/telegram': 'manage_telegram',
+  '/admin/telegram-subscriptions': 'super_admin_only',
   '/admin/api': 'manage_api',
   '/admin/api-plans': 'manage_api',
   '/admin/webhooks': 'manage_webhooks',
@@ -55,7 +58,9 @@ export default function AdminLayout() {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const hasFullAccess = user?.role === 'admin' || user?.role === 'super_admin';
   const userPermissions = Array.isArray(user?.permissions) ? user.permissions : [];
-  const hasPermission = (permission) => hasFullAccess || userPermissions.includes(permission);
+  const hasPermission = (permission) => permission === 'super_admin_only'
+    ? user?.role === 'super_admin'
+    : hasFullAccess || userPermissions.includes(permission);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -71,6 +76,8 @@ export default function AdminLayout() {
     { to: '/admin/new-user', permission: 'manage_users', labelKey: 'admin.addUser', icon: 'fa-user-plus' },
     { to: '/admin/edit-user', permission: 'manage_users', labelKey: 'admin.editUser', icon: 'fa-user-pen' },
     { to: '/admin/new-game', permission: 'manage_games', labelKey: 'admin.addGame', icon: 'fa-plus' },
+    { to: '/admin/creator-requests', permission: 'manage_games', labelKey: 'discover.adminRequests', icon: 'fa-file-circle-check' },
+    { to: '/admin/addons', permission: 'manage_games', labelKey: 'discover.adminAddons', icon: 'fa-puzzle-piece' },
     { to: '/admin/all-games', permission: 'manage_games', labelKey: 'admin.allGames', icon: 'fa-gamepad' },
     { to: '/admin/companies', permission: 'manage_companies', labelKey: 'admin.companies', icon: 'fa-building' },
     { to: '/admin/new-company', permission: 'manage_companies', labelKey: 'admin.addCompany', icon: 'fa-plus-square' },
@@ -84,6 +91,7 @@ export default function AdminLayout() {
     { to: '/admin/payment-requests', permission: 'manage_payments', labelKey: 'admin.paymentRequests', icon: 'fa-money-check' },
     { to: '/admin/server', permission: 'manage_backend', labelKey: 'admin.serverStatus', icon: 'fa-server' },
     { to: '/admin/telegram', permission: 'manage_telegram', labelKey: 'admin.telegramSupport', icon: 'fa-paper-plane' },
+    { to: '/admin/telegram-subscriptions', permission: 'super_admin_only', superAdminOnly: true, labelKey: 'telegramSubscriptions.title', icon: 'fa-bell' },
     { to: '/admin/api', permission: 'manage_api', labelKey: 'admin.apiKeys', icon: 'fa-key' },
     { to: '/admin/api-plans', permission: 'manage_api', labelKey: 'admin.apiPlans', icon: 'fa-clock' },
     { to: '/admin/webhooks', permission: 'manage_webhooks', labelKey: 'admin.webhooks', icon: 'fa-link' },

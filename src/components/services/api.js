@@ -48,6 +48,8 @@ function redactRequestBody(body) {
 async function request(method, path, {
   params,
   body,
+  rawBody,
+  responseType = 'json',
   headers = {},
   retryOnNetworkError = false,
   keepalive = false,
@@ -61,7 +63,9 @@ async function request(method, path, {
   if (authToken && !finalHeaders.Authorization) finalHeaders.Authorization = `Bearer ${authToken}`;
   let finalBody;
   
-  if (body !== undefined) {
+  if (rawBody !== undefined) {
+    finalBody = rawBody;
+  } else if (body !== undefined) {
     finalHeaders['Content-Type'] = 'application/json';
     finalBody = JSON.stringify(body);
   }
@@ -95,6 +99,13 @@ async function request(method, path, {
     }
 
     clearTimeout(timeout);
+    if (res.ok && responseType === 'blob') {
+      return {
+        blob: await res.blob(),
+        fileName: decodeURIComponent(res.headers.get('X-File-Name') || ''),
+      };
+    }
+
     const text = await res.text();
     let data = null;
 
@@ -126,8 +137,14 @@ async function request(method, path, {
 export const api = {
   get: (path, opts) => request('GET', path, opts),
   post: (path, body, opts) => request('POST', path, { ...opts, body }),
+  postFile: (path, file) => request('POST', path, {
+    rawBody: file,
+    params: { filename: file.name },
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  }),
   patch: (path, body, opts) => request('PATCH', path, { ...opts, body }),
   put: (path, body, opts) => request('PUT', path, { ...opts, body }),
   delete: (path, opts) => request('DELETE', path, opts),
+  download: (path, opts) => request('GET', path, { ...opts, responseType: 'blob' }),
   isConfigured: () => Boolean(config.apiBaseUrl),
 };

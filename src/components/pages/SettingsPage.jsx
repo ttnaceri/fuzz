@@ -25,6 +25,13 @@ export default function SettingsPage() {
   const [reduceMotion, setReduceMotion] = useState(
     () => getPreferences().reduceMotion === true,
   );
+  const [desktopStartup, setDesktopStartup] = useState({
+    loading: Boolean(window.fuzzDesktop),
+    supported: Boolean(window.fuzzDesktop),
+    enabled: false,
+    error: false,
+  });
+  const [desktopStartupBusy, setDesktopStartupBusy] = useState(false);
   const [mobilePush, setMobilePush] = useState({ loading: true, supported: false, enabled: false });
   const [mobilePushBusy, setMobilePushBusy] = useState(false);
   const [tgStep, setTgStep] = useState(1);
@@ -45,6 +52,20 @@ export default function SettingsPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteLoading, setDeleteLoading] = useState(false);
+
+  useEffect(() => {
+    if (!window.fuzzDesktop) return undefined;
+    let active = true;
+    window.fuzzDesktop.getStartupSetting()
+      .then((setting) => {
+        if (active) setDesktopStartup({ ...setting, loading: false, error: false });
+      })
+      .catch((startupError) => {
+        console.error('[desktop] Could not read startup setting:', startupError);
+        if (active) setDesktopStartup({ loading: false, supported: false, enabled: false, error: true });
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -71,6 +92,20 @@ export default function SettingsPage() {
     setReduceMotion(enabled);
     updatePreferences({ reduceMotion: enabled });
     applyReducedMotionPreference(enabled);
+  };
+
+  const handleDesktopStartupChange = async (event) => {
+    const enabled = event.target.checked;
+    setDesktopStartupBusy(true);
+    try {
+      const savedEnabled = await window.fuzzDesktop.setStartupSetting(enabled);
+      setDesktopStartup((current) => ({ ...current, enabled: savedEnabled }));
+      success(t(savedEnabled ? 'settings.startupEnabled' : 'settings.startupDisabled'));
+    } catch (startupError) {
+      toastError(startupError.message || t('common.error'));
+    } finally {
+      setDesktopStartupBusy(false);
+    }
   };
 
   const handleNotificationVolumeChange = (event) => {
@@ -265,6 +300,29 @@ export default function SettingsPage() {
               : t(mobilePush.enabled ? 'settings.mobilePushDisable' : 'settings.mobilePushEnable')}
           </button>
         </div>
+
+        {window.fuzzDesktop && (
+          <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+            <h3 style={{ color: '#f5eeee', marginBottom: '0.5rem' }}>{t('settings.startupTitle')}</h3>
+            <p style={{ color: '#b9a6a2', lineHeight: 1.5 }}>{t('settings.startupDescription')}</p>
+            {desktopStartup.error ? (
+              <p role="alert" style={{ color: '#ed5555' }}>{t('settings.startupLoadError')}</p>
+            ) : desktopStartup.supported ? (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', cursor: desktopStartupBusy ? 'wait' : 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={desktopStartup.enabled}
+                  onChange={handleDesktopStartupChange}
+                  disabled={desktopStartup.loading || desktopStartupBusy}
+                  style={{ width: '1.1rem', height: '1.1rem', marginTop: '0.15rem', accentColor: '#8a1200' }}
+                />
+                <span>{t('settings.startupEnable')}</span>
+              </label>
+            ) : (
+              <p role="status" style={{ color: '#f0b44d' }}>{t('settings.startupUnsupported')}</p>
+            )}
+          </div>
+        )}
 
         <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
           <h3 style={{ color: '#f5eeee', marginBottom: '1rem' }}>{t('settings.preferences')}</h3>

@@ -10,6 +10,7 @@ const {
 } = require('./game-shortcuts.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
+const { buildFuzzJumpList, normalizeRecentGames } = require('./jump-list.cjs');
 const { createMp4Response, resolveByteRange } = require('./media-response.cjs');
 const {
   isFuzzVisionExitInput,
@@ -21,6 +22,7 @@ const {
   ensureRuntimeLayout,
   getInstalledGameMode,
   isGameInstalled,
+  removeInstalledGame,
   resolveGameLauncherPath,
   resolveInstalledGameLaunchPath,
   resolveLocalGamePaths,
@@ -59,6 +61,33 @@ test('blocks Shift+F1 only while the game player is active', () => {
     shift: true,
     control: true,
   }, true), false);
+});
+
+test('builds a Windows jump list with recent games and Fuzz navigation tasks', () => {
+  const categories = buildFuzzJumpList({
+    executablePath: 'C:\\Fuzz\\Fuzz.exe',
+    appPath: 'C:\\Fuzz\\resources\\app',
+    isPackaged: true,
+    recentGames: [{ id: 'game-1', title: 'Recent Game' }],
+  });
+
+  assert.equal(categories[0].name, 'Recent Games');
+  assert.deepEqual(categories[0].items[0].args, ['--open-game', 'game-1']);
+  assert.deepEqual(categories[1].items.map((item) => item.title), [
+    'Store', 'Library', 'Community', 'Friends', 'Settings',
+  ]);
+  assert.deepEqual(categories[1].items[1].args, ['--open-page', 'library']);
+});
+
+test('normalizes recent games, filters invalid entries, and caps the list at five', () => {
+  const games = normalizeRecentGames([
+    { id: 'one', title: 'One' },
+    { id: 'one', title: 'Duplicate' },
+    { id: '../bad', title: 'Invalid' },
+    ...Array.from({ length: 6 }, (_value, index) => ({ id: `game-${index}`, title: `Game ${index}` })),
+  ]);
+
+  assert.deepEqual(games.map((game) => game.id), ['one', 'game-0', 'game-1', 'game-2', 'game-3']);
 });
 
 test('registers both Fuzz Vision exit shortcuts and unregisters the active ones', () => {
@@ -356,6 +385,29 @@ test('recognizes and resolves local .exe and .lnk launchers while blocking paths
 
     await assert.rejects(resolveGameLauncherPath(gameDirectory, path.join('..', 'outside.exe')), /inside the game folder/);
     await assert.rejects(resolveGameLauncherPath(gameDirectory, 'notes.txt'), /\.exe or \.lnk/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('deletes only the selected installed game and its manifest', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fuzz-delete-installed-game-'));
+  const selectedGame = path.join(root, 'games', 'installed', 'game-123');
+  const otherGame = path.join(root, 'games', 'installed', 'game-456');
+  const manifests = path.join(root, 'games', 'manifests');
+  try {
+    await fs.mkdir(selectedGame, { recursive: true });
+    await fs.mkdir(otherGame, { recursive: true });
+    await fs.mkdir(manifests, { recursive: true });
+    await fs.writeFile(path.join(selectedGame, 'game.exe'), 'selected');
+    await fs.writeFile(path.join(otherGame, 'game.exe'), 'keep');
+    await fs.writeFile(path.join(manifests, 'game-123.json'), '{}');
+
+    assert.equal(await removeInstalledGame(root, 'game-123'), true);
+    await assert.rejects(fs.stat(selectedGame), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(path.join(manifests, 'game-123.json')), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(path.join(otherGame, 'game.exe'), 'utf8'), 'keep');
+    await assert.rejects(removeInstalledGame(root, '../outside'), /valid game ID/);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

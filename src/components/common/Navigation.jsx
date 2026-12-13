@@ -37,6 +37,7 @@ export default function Navigation() {
             <NavLink to="/profile">{t('nav.profile')}</NavLink>
             <NavLink to="/settings">{t('nav.editProfile')}</NavLink>
             <NavLink to="/security">{t('nav.security')}</NavLink>
+            <NavLink to="/notifications">{t('discover.notifications')}</NavLink>
           </div>
         )}
       </div>
@@ -61,6 +62,19 @@ export default function Navigation() {
           <NavLink to="/library">{t('nav.library')}</NavLink>
           <NavLink to="/gifts">{t('gifts.title')}</NavLink>
           <NavLink to="/downloads">{t('common.downloads')}</NavLink>
+        </div>
+      </div>
+
+      <div className="nav-dropdown nav-dropdown--discover">
+        <NavLink to="/marketplace" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }}>
+          {t('nav.discover')}
+        </NavLink>
+        <div className="nav-dropdown-content">
+          <NavLink to="/marketplace">{t('discover.marketplace')}</NavLink>
+          <NavLink to="/merchants">{t('discover.merchants')}</NavLink>
+          <NavLink to="/addons">{t('discover.addons')}</NavLink>
+          <NavLink to="/developer">{t('discover.developer')}</NavLink>
+          <NavLink to="/creator/analytics">{t('discover.creatorAnalytics')}</NavLink>
         </div>
       </div>
 

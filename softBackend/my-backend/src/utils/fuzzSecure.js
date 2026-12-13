@@ -40,6 +40,29 @@ export async function ensureFuzzSecureSchema(db) {
           used_at INTEGER
         )
       `).run();
+      await db.prepare(`
+        CREATE TABLE IF NOT EXISTS user_ban_history (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          banned_at INTEGER NOT NULL,
+          unbanned_at INTEGER
+        )
+      `).run();
+      await db.prepare(`
+        CREATE INDEX IF NOT EXISTS idx_user_ban_history_user
+        ON user_ban_history(user_id, unbanned_at, banned_at)
+      `).run();
+      await db.prepare(`
+        INSERT INTO user_ban_history (id, user_id, banned_at)
+        SELECT lower(hex(randomblob(16))), users.id, ?
+        FROM users
+        WHERE users.role = 'banned'
+          AND NOT EXISTS (
+            SELECT 1 FROM user_ban_history
+            WHERE user_ban_history.user_id = users.id
+              AND user_ban_history.unbanned_at IS NULL
+          )
+      `).bind(Date.now()).run();
       for (const [column, definition] of [
         ['telegram_code_hash', 'TEXT'],
         ['telegram_code_expires_at', 'INTEGER'],
@@ -289,14 +312,22 @@ export async function restoreExpiredUserBan(db, user) {
     || Number(user.ban_expires_at) > Date.now()
   ) return user;
 
-  const result = await db.prepare(`
-    UPDATE users
-    SET role = COALESCE(NULLIF(ban_previous_role, 'banned'), 'user'),
-        role_id = ban_previous_role_id,
-        ban_previous_role = NULL, ban_previous_role_id = NULL,
-        ban_reason = NULL, ban_expires_at = NULL
-    WHERE id = ? AND role = 'banned' AND ban_expires_at IS NOT NULL AND ban_expires_at <= ?
-  `).bind(user.id, Date.now()).run();
+  const now = Date.now();
+  const results = await db.batch([
+    db.prepare(`
+      UPDATE users
+      SET role = COALESCE(NULLIF(ban_previous_role, 'banned'), 'user'),
+          role_id = ban_previous_role_id,
+          ban_previous_role = NULL, ban_previous_role_id = NULL,
+          ban_reason = NULL, ban_expires_at = NULL
+      WHERE id = ? AND role = 'banned' AND ban_expires_at IS NOT NULL AND ban_expires_at <= ?
+    `).bind(user.id, now),
+    db.prepare(`
+      UPDATE user_ban_history SET unbanned_at = ?
+      WHERE user_id = ? AND unbanned_at IS NULL AND changes() = 1
+    `).bind(now, user.id),
+  ]);
+  const result = results?.[0];
   if (result?.meta?.changes === 1) {
     return {
       ...user,
@@ -315,14 +346,22 @@ export async function restoreExpiredUserBan(db, user) {
 }
 
 export async function restoreExpiredUserBans(db, now = Date.now()) {
-  return db.prepare(`
-    UPDATE users
-    SET role = COALESCE(NULLIF(ban_previous_role, 'banned'), 'user'),
-        role_id = ban_previous_role_id,
-        ban_previous_role = NULL, ban_previous_role_id = NULL,
-        ban_reason = NULL, ban_expires_at = NULL
-    WHERE role = 'banned' AND ban_expires_at IS NOT NULL AND ban_expires_at <= ?
-  `).bind(now).run();
+  const results = await db.batch([
+    db.prepare(`
+      UPDATE users
+      SET role = COALESCE(NULLIF(ban_previous_role, 'banned'), 'user'),
+          role_id = ban_previous_role_id,
+          ban_previous_role = NULL, ban_previous_role_id = NULL,
+          ban_reason = NULL, ban_expires_at = NULL
+      WHERE role = 'banned' AND ban_expires_at IS NOT NULL AND ban_expires_at <= ?
+    `).bind(now),
+    db.prepare(`
+      UPDATE user_ban_history SET unbanned_at = ?
+      WHERE unbanned_at IS NULL
+        AND user_id IN (SELECT id FROM users WHERE role != 'banned')
+    `).bind(now),
+  ]);
+  return results?.[0];
 }
 
 export async function banUser(db, userId, { reason, expiresAt }) {
@@ -336,13 +375,24 @@ export async function banUser(db, userId, { reason, expiresAt }) {
   const previousRoleId = target.role === 'banned'
     ? target.ban_previous_role_id
     : target.role_id;
-  const result = await db.prepare(`
-    UPDATE users
-    SET role = 'banned', role_id = NULL, ban_previous_role = ?, ban_previous_role_id = ?,
-        ban_reason = ?, ban_expires_at = ?
-    WHERE id = ?
-  `).bind(previousRole, previousRoleId || null, reason, expiresAt, userId).run();
-  return result?.meta?.changes === 1;
+  const now = Date.now();
+  const results = await db.batch([
+    db.prepare(`
+      UPDATE users
+      SET role = 'banned', role_id = NULL, ban_previous_role = ?, ban_previous_role_id = ?,
+          ban_reason = ?, ban_expires_at = ?
+      WHERE id = ?
+    `).bind(previousRole, previousRoleId || null, reason, expiresAt, userId),
+    db.prepare(`
+      INSERT INTO user_ban_history (id, user_id, banned_at)
+      SELECT ?, ?, ?
+      WHERE changes() = 1 AND NOT EXISTS (
+        SELECT 1 FROM user_ban_history
+        WHERE user_id = ? AND unbanned_at IS NULL
+      )
+    `).bind(crypto.randomUUID(), userId, now, userId),
+  ]);
+  return results?.[0]?.meta?.changes === 1;
 }
 
 export async function unbanUser(db, userId) {
@@ -350,13 +400,20 @@ export async function unbanUser(db, userId) {
   if (!target) return false;
   if (target.role !== 'banned') return false;
 
-  const result = await db.prepare(`
-    UPDATE users
-    SET role = COALESCE(NULLIF(ban_previous_role, 'banned'), 'user'),
-        role_id = ban_previous_role_id,
-        ban_previous_role = NULL, ban_previous_role_id = NULL,
-        ban_reason = NULL, ban_expires_at = NULL
-    WHERE id = ? AND role = 'banned'
-  `).bind(userId).run();
-  return result?.meta?.changes === 1;
+  const now = Date.now();
+  const results = await db.batch([
+    db.prepare(`
+      UPDATE users
+      SET role = COALESCE(NULLIF(ban_previous_role, 'banned'), 'user'),
+          role_id = ban_previous_role_id,
+          ban_previous_role = NULL, ban_previous_role_id = NULL,
+          ban_reason = NULL, ban_expires_at = NULL
+      WHERE id = ? AND role = 'banned'
+    `).bind(userId),
+    db.prepare(`
+      UPDATE user_ban_history SET unbanned_at = ?
+      WHERE user_id = ? AND unbanned_at IS NULL AND changes() = 1
+    `).bind(now, userId),
+  ]);
+  return results?.[0]?.meta?.changes === 1;
 }

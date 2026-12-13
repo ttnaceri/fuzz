@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import userApp from './userIndex.js';
 import adminApp, { getTargetUserManageError } from './adminIndex.js';
+import marketplaceApp from './marketplaceIndex.js';
 import qrApp, { ensureQrTable, getSessionTtlSeconds, SESSION_MODES } from './qrAuth.js';
 import registerAuth, { ensureRegisterTable, verifyRegistrationToken } from './registerAuth.js';
 import resetAuth, { ensureResetTable } from './resetAuth.js';
@@ -43,6 +44,14 @@ import {
 } from './utils/firstPasswordSetup.js';
 import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
+import { ensureMarketplaceSchema } from './utils/marketplace.js';
+import { ensureIgnoredUsersSchema, findIgnoredUserRule } from './utils/ignoredUsers.js';
+import {
+  formatTelegramCurrency,
+  resolveTelegramLanguage,
+  telegramBotText,
+} from './utils/telegramBotText.js';
+import { ensureTelegramSubscriptionsSchema } from './utils/telegramSubscriptions.js';
 import { deleteGame } from './utils/deleteGame.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
 import {
@@ -76,6 +85,7 @@ const corsMiddleware = cors({
   },
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization'],
+  exposeHeaders: ['X-File-Name'],
   credentials: true,
 });
 
@@ -265,6 +275,106 @@ async function answerCallbackQuery(botToken, callbackQueryId, text = null) {
   }
 }
 
+const telegramSupportSchemas = new WeakMap();
+
+async function ensureTelegramSupportSchema(db) {
+  let migration = telegramSupportSchemas.get(db);
+  if (!migration) {
+    migration = db.prepare(`
+      CREATE TABLE IF NOT EXISTS telegram_support_sessions (
+        chat_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `).run();
+    telegramSupportSchemas.set(db, migration);
+  }
+  try {
+    await migration;
+  } catch (error) {
+    telegramSupportSchemas.delete(db);
+    throw error;
+  }
+}
+
+async function getTelegramExchangeRate(db, env, currency) {
+  if (currency === 'USD') return 1;
+  const configuredRate = await db.prepare(`
+    SELECT rate FROM rates
+    WHERE currency = ? COLLATE NOCASE
+    ORDER BY created_at DESC LIMIT 1
+  `).bind(currency).first();
+  const rate = Number(configuredRate?.rate);
+  if (Number.isFinite(rate) && rate > 0) return rate;
+
+  if (currency !== 'UZS' || !env.EXCHANGE_RATE_API_KEY) return null;
+  const response = await fetch(
+    `https://v6.exchangerate-api.com/v6/${env.EXCHANGE_RATE_API_KEY}/latest/USD`,
+  );
+  const data = await response.json();
+  const uzsRate = Number(data?.conversion_rates?.UZS);
+  return response.ok && data?.result === 'success' && Number.isFinite(uzsRate) && uzsRate > 0
+    ? uzsRate
+    : null;
+}
+
+async function getTelegramSubscriptions(db, type = null) {
+  await ensureTelegramSubscriptionsSchema(db);
+  const query = type
+    ? db.prepare(`
+      SELECT chat_id, title, invite_url, subscription_type
+      FROM telegram_subscriptions WHERE subscription_type = ?
+      ORDER BY created_at, title
+    `).bind(type)
+    : db.prepare(`
+      SELECT chat_id, title, invite_url, subscription_type
+      FROM telegram_subscriptions ORDER BY created_at, title
+    `);
+  const result = await query.all();
+  return result.results || [];
+}
+
+async function getTelegramMembership(botToken, chatId, userId) {
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/getChatMember`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, user_id: userId }),
+  });
+  const data = await response.json();
+  if (!response.ok || !data?.ok) {
+    throw new Error(data?.description || `getChatMember failed (${response.status})`);
+  }
+  const member = data.result;
+  return ['creator', 'administrator', 'member'].includes(member?.status)
+    || (member?.status === 'restricted' && member.is_member === true);
+}
+
+async function getMandatoryTelegramSubscriptionStatus(db, botToken, userId) {
+  const subscriptions = await getTelegramSubscriptions(db, 'mandatory');
+  const memberships = await Promise.all(subscriptions.map(async (subscription) => ({
+    subscription,
+    isMember: await getTelegramMembership(botToken, subscription.chat_id, userId),
+  })));
+  return {
+    subscriptions,
+    missing: memberships.filter(({ isMember }) => !isMember).map(({ subscription }) => subscription),
+  };
+}
+
+function telegramSubscriptionButtons(subscriptions, language) {
+  return {
+    inline_keyboard: [
+      ...subscriptions.map((subscription) => [{
+        text: subscription.title,
+        url: subscription.invite_url,
+      }]),
+      [{ text: telegramBotText(language, 'subscriptionCheck'), callback_data: 'subscription_check' }],
+    ],
+  };
+}
+
 // ==========================================
 // HEALTH CHECK
 // ==========================================
@@ -365,6 +475,7 @@ app.get('/fuzz/api/init-db', async (c) => {
     await ensureFuzzLoginSchema(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
     await ensureGameArchiveUrlColumn(c.env.DB);
+    await ensureMarketplaceSchema(c.env.DB);
 
     await c.env.DB.prepare(`
   CREATE TABLE IF NOT EXISTS events (
@@ -579,6 +690,7 @@ app.post('/fuzz/api/auth/login', async (c) => {
     if (!SESSION_MODES.includes(mode)) return c.json({ error: 'Sessiya turi noto‘g‘ri' }, 400);
     await ensureRoleSchema(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
+    await ensureIgnoredUsersSchema(c.env.DB);
     const user = await c.env.DB.prepare(`
       SELECT users.*, roles.name AS custom_role_name, roles.permissions AS custom_role_permissions
       FROM users
@@ -591,6 +703,9 @@ app.post('/fuzz/api/auth/login', async (c) => {
 
     const { ok, needsRehash } = user ? await verifyPassword(password, user.password) : { ok: false };
     if (!user || !ok) return c.json({ error: 'Fuzz Login yoki parol xato' }, 401);
+    if (await findIgnoredUserRule(c.env.DB, user)) {
+      return c.json({ error: 'Akkaunt bloklangan' }, 403);
+    }
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (banState?.role === 'banned') {
       return c.json({
@@ -1455,31 +1570,68 @@ app.post('/fuzz/telegram/webhook', async (c) => {
       const payment = update.message.successful_payment;
       const chatId = update.message.chat.id;
       const parts = String(payment.invoice_payload || '').split('|');
+      const payerAccount = await c.env.DB.prepare(
+        'SELECT language FROM users WHERE telegram_id = ?'
+      ).bind(String(chatId)).first();
+      const language = resolveTelegramLanguage(payerAccount?.language, update.message.from?.language_code);
 
-      if (payment.currency === 'XTR' && parts.length === 3 && parts[0] === 'stars_pay') {
-        if (parts[1] !== String(chatId)) {
-          await sendTelegramMessage(BOT_TOKEN, chatId, "❌ Bu to'lov havolasi boshqa Telegram akkauntga tegishli.");
+      if (payment.currency === 'XTR'
+        && (parts.length === 3 || parts.length === 4)
+        && parts[0] === 'stars_pay') {
+        const recipientTelegramId = parts[1];
+        const amountUsd = Number(parts[2]);
+        const expectedPayerId = parts.length === 3 ? recipientTelegramId : null;
+        const expectedStars = parts.length === 4 ? Number(parts[3]) : null;
+        if (expectedPayerId && expectedPayerId !== String(chatId)) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'invoiceWrongPayer'));
           return c.json({ ok: true });
         }
-        const amountUsd = parseFloat(parts[2]);
-        const user = await c.env.DB.prepare('SELECT * FROM users WHERE telegram_id = ?').bind(chatId.toString()).first();
-        const chargeId = payment.telegram_payment_charge_id || crypto.randomUUID();
-
-        try { await c.env.DB.prepare('ALTER TABLE payments ADD COLUMN charge_id TEXT').run(); } catch { /* bor */ }
-        const dup = await c.env.DB.prepare('SELECT id FROM payments WHERE charge_id = ?').bind(chargeId).first();
-
-        if (user && !dup && amountUsd > 0) {
-          await c.env.DB.batch([
-            c.env.DB.prepare('UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2) WHERE id = ?').bind(amountUsd, user.id),
-            c.env.DB.prepare('INSERT INTO payments (id, user_id, amount_usd, stars_paid, charge_id) VALUES (?, ?, ?, ?, ?)')
-              .bind(crypto.randomUUID(), user.id, amountUsd, payment.total_amount, chargeId),
-          ]);
-          const fresh = await c.env.DB.prepare('SELECT balance FROM users WHERE id = ?').bind(user.id).first();
-          await sendTelegramMessage(
-            BOT_TOKEN, chatId,
-            `✅ To'lov muvaffaqiyatli!\n\nBalansingiz +$${amountUsd} ga to'ldirildi.\nJoriy balans: $${round2(fresh?.balance || 0)}`
-          );
+        if (!Number.isFinite(amountUsd) || amountUsd <= 0
+          || (expectedStars != null && (!Number.isSafeInteger(expectedStars)
+            || expectedStars !== Number(payment.total_amount)))) {
+          console.error('[telegram-payment] Invalid invoice payload or paid Stars amount');
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'paymentFailed'));
+          return c.json({ ok: true });
         }
+
+        const user = await c.env.DB.prepare(
+          'SELECT id, telegram_id, fuzz_login, language FROM users WHERE telegram_id = ?'
+        ).bind(String(recipientTelegramId)).first();
+        const chargeId = payment.telegram_payment_charge_id || crypto.randomUUID();
+        if (!user) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'targetNotFound'));
+          return c.json({ ok: true });
+        }
+
+        try {
+          await c.env.DB.prepare('ALTER TABLE payments ADD COLUMN charge_id TEXT').run();
+        } catch (error) {
+          if (!String(error?.message || error).toLowerCase().includes('duplicate column name')) throw error;
+        }
+        const results = await c.env.DB.batch([
+          c.env.DB.prepare(`
+            INSERT INTO payments (id, user_id, amount_usd, stars_paid, charge_id)
+            SELECT ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (SELECT 1 FROM payments WHERE charge_id = ?)
+          `).bind(crypto.randomUUID(), user.id, amountUsd, payment.total_amount, chargeId, chargeId),
+          c.env.DB.prepare(`
+            UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2)
+            WHERE id = ? AND changes() = 1
+          `).bind(amountUsd, user.id),
+        ]);
+        if (Number(results?.[0]?.meta?.changes || 0) !== 1) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'paymentAlreadyHandled'));
+          return c.json({ ok: true });
+        }
+        if (Number(results?.[1]?.meta?.changes || 0) !== 1) {
+          console.error('[telegram-payment] Payment was recorded but the recipient balance was not updated');
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'paymentFailed'));
+          return c.json({ ok: true });
+        }
+        await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'paymentSuccess', {
+          amount: round2(amountUsd).toFixed(2),
+          recipient: user.fuzz_login || recipientTelegramId,
+        }));
       }
       return c.json({ ok: true });
     }
@@ -1492,6 +1644,20 @@ app.post('/fuzz/telegram/webhook', async (c) => {
       const firstName = from.first_name || 'User';
       const lastName = from.last_name || '';
       const tgUsername = from.username || '';
+      const linkedAccount = c.env.DB ? await c.env.DB.prepare(`
+        SELECT id, balance, language, fuzz_login
+        FROM users WHERE telegram_id = ?
+      `).bind(String(from.id || chatId)).first() : null;
+      const language = resolveTelegramLanguage(linkedAccount?.language, from.language_code);
+      if (linkedAccount && from.username) {
+        try {
+          await ensureIgnoredUsersSchema(c.env.DB);
+          await c.env.DB.prepare('UPDATE users SET telegram_username = ? WHERE id = ?')
+            .bind(`@${String(from.username).toLowerCase()}`, linkedAccount.id).run();
+        } catch (error) {
+          console.error('[telegram-bot] Could not update linked username:', error?.message || error);
+        }
+      }
 
       if (text.startsWith('/start')) {
         const textParts = text.split(' ');
@@ -1503,7 +1669,13 @@ app.post('/fuzz/telegram/webhook', async (c) => {
             await sendTelegramMessage(BOT_TOKEN, chatId, "❌ Noto'g'ri registratsiya havolasi");
             return c.json({ ok: true });
           }
-          const verified = await verifyRegistrationToken(c.env.DB, token, chatId);
+          const verified = await verifyRegistrationToken(
+            c.env.DB,
+            token,
+            chatId,
+            Date.now(),
+            from.username,
+          );
           if (!verified) {
             await sendTelegramMessage(BOT_TOKEN, chatId, "❌ Havola eskirgan yoki ishlatilgan. Saytda qaytadan boshlang.");
             return c.json({ ok: true });
@@ -1518,6 +1690,22 @@ app.post('/fuzz/telegram/webhook', async (c) => {
         }
 
         if (startParam && startParam.startsWith('pay_')) {
+          try {
+            const status = await getMandatoryTelegramSubscriptionStatus(c.env.DB, BOT_TOKEN, from.id || chatId);
+            if (status.missing.length) {
+              await sendTelegramMessage(
+                BOT_TOKEN,
+                chatId,
+                telegramBotText(language, 'subscriptionRequired'),
+                telegramSubscriptionButtons(status.missing, language),
+              );
+              return c.json({ ok: true });
+            }
+          } catch (error) {
+            console.error('[telegram-subscriptions] Could not verify payment-link access:', error?.message || error);
+            await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'subscriptionCheckFailed'));
+            return c.json({ ok: true });
+          }
           const amountUsd = parseFloat(startParam.split('_')[1]);
           const rate = isNaN(amountUsd) ? null : await c.env.DB.prepare(
             'SELECT stars_amount FROM stars_rates WHERE amount_usd = ? ORDER BY created_at DESC LIMIT 1'
@@ -1556,23 +1744,282 @@ app.post('/fuzz/telegram/webhook', async (c) => {
         return c.json({ ok: true });
       }
 
+      const commandMatch = text.trim().match(/^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
+      const commandName = commandMatch?.[1]?.toLowerCase();
+      const argumentsText = commandMatch?.[2]?.trim() || '';
+      const isPrivateChat = update.message.chat?.type === 'private';
+
+      if (['wallet', 'mybalance', 'topup', 'help', 'cancel', 'subscriptions'].includes(commandName) && !isPrivateChat) {
+        await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'privateChatOnly'));
+        return c.json({ ok: true });
+      }
+
+      if (['wallet', 'mybalance', 'topup'].includes(commandName)) {
+        try {
+          const status = await getMandatoryTelegramSubscriptionStatus(c.env.DB, BOT_TOKEN, from.id || chatId);
+          if (status.missing.length) {
+            await sendTelegramMessage(
+              BOT_TOKEN,
+              chatId,
+              telegramBotText(language, 'subscriptionRequired'),
+              telegramSubscriptionButtons(status.missing, language),
+            );
+            return c.json({ ok: true });
+          }
+        } catch (error) {
+          console.error('[telegram-subscriptions] Could not verify mandatory subscriptions:', error?.message || error);
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'subscriptionCheckFailed'));
+          return c.json({ ok: true });
+        }
+      }
+
+      if (commandName === 'subscriptions') {
+        try {
+          const subscriptions = await getTelegramSubscriptions(c.env.DB);
+          if (!subscriptions.length) {
+            await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'subscriptionsEmpty'));
+            return c.json({ ok: true });
+          }
+          const details = subscriptions.map((subscription) => {
+            const type = subscription.subscription_type === 'mandatory'
+              ? 'subscriptionListMandatory'
+              : 'subscriptionListOptional';
+            return `• ${subscription.title} — ${telegramBotText(language, type)}`;
+          }).join('\n');
+          await sendTelegramMessage(
+            BOT_TOKEN,
+            chatId,
+            `${telegramBotText(language, 'subscriptionsTitle')}\n${details}`,
+            {
+              inline_keyboard: subscriptions.map((subscription) => [{
+                text: subscription.title,
+                url: subscription.invite_url,
+              }]),
+            },
+          );
+        } catch (error) {
+          console.error('[telegram-subscriptions] Could not list subscriptions:', error?.message || error);
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'subscriptionCheckFailed'));
+        }
+        return c.json({ ok: true });
+      }
+
+      if (commandName === 'wallet') {
+        if (!linkedAccount) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'notLinked'));
+          return c.json({ ok: true });
+        }
+        const payments = await c.env.DB.prepare(`
+          SELECT amount_usd, stars_paid, created_at
+          FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 5
+        `).bind(linkedAccount.id).all();
+        const recentPayments = (payments.results || []).map((payment) => {
+          const date = new Date(payment.created_at);
+          const formattedDate = Number.isNaN(date.getTime())
+            ? String(payment.created_at || '')
+            : date.toLocaleDateString(language);
+          return telegramBotText(language, 'paymentLine', {
+            amount: round2(payment.amount_usd || 0).toFixed(2),
+            stars: Number(payment.stars_paid || 0) > 0 ? Number(payment.stars_paid) : '—',
+            date: formattedDate,
+          });
+        });
+        const history = recentPayments.length
+          ? recentPayments.join('\n')
+          : telegramBotText(language, 'walletNoPayments');
+        await sendTelegramMessage(
+          BOT_TOKEN,
+          chatId,
+          `${telegramBotText(language, 'walletTitle')}\n${telegramBotText(language, 'walletBalance')}: $${round2(linkedAccount.balance || 0).toFixed(2)}\n\n${telegramBotText(language, 'walletHistory')}:\n${history}`,
+        );
+        return c.json({ ok: true });
+      }
+
+      if (commandName === 'mybalance') {
+        if (!linkedAccount) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'notLinked'));
+          return c.json({ ok: true });
+        }
+        const currency = argumentsText.toUpperCase();
+        if (!/^[A-Z]{3}$/.test(currency) || !['USD', 'UZS', 'EUR'].includes(currency)) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'myBalanceUsage'));
+          return c.json({ ok: true });
+        }
+        let rate = null;
+        try {
+          rate = await getTelegramExchangeRate(c.env.DB, c.env, currency);
+        } catch (error) {
+          console.error('[telegram-bot] Exchange rate lookup failed:', error?.message || error);
+        }
+        if (!rate) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'unsupportedCurrency'));
+          return c.json({ ok: true });
+        }
+        const convertedBalance = Number(linkedAccount.balance || 0) * rate;
+        await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'balanceInCurrency', {
+          balance: formatTelegramCurrency(convertedBalance, currency, language),
+        }));
+        return c.json({ ok: true });
+      }
+
+      if (commandName === 'topup') {
+        const match = argumentsText.match(/^(\d{5,20})\s+(\d{1,6})$/);
+        if (!match) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'topupUsage'));
+          return c.json({ ok: true });
+        }
+        const recipientTelegramId = match[1];
+        const starsAmount = Number(match[2]);
+        if (!Number.isSafeInteger(starsAmount) || starsAmount < 1 || starsAmount > 100000) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'invalidStars'));
+          return c.json({ ok: true });
+        }
+        const recipient = await c.env.DB.prepare(
+          'SELECT id FROM users WHERE telegram_id = ?'
+        ).bind(recipientTelegramId).first();
+        if (!recipient) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'targetNotFound'));
+          return c.json({ ok: true });
+        }
+        const configuredRate = await c.env.DB.prepare(`
+          SELECT amount_usd FROM stars_rates
+          WHERE stars_amount = ? ORDER BY created_at DESC LIMIT 1
+        `).bind(starsAmount).first();
+        const amountUsd = configuredRate
+          ? round2(configuredRate.amount_usd)
+          : round2(starsAmount / 10);
+        if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'invoiceFailure'));
+          return c.json({ ok: true });
+        }
+
+        const invoiceResponse = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/createInvoiceLink`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: `Fuzz Wallet $${amountUsd.toFixed(2)}`,
+            description: `${starsAmount} Telegram Stars for Fuzz account ${recipientTelegramId}`,
+            payload: `stars_pay|${recipientTelegramId}|${amountUsd.toFixed(2)}|${starsAmount}`,
+            provider_token: '',
+            currency: 'XTR',
+            prices: [{ label: `${starsAmount} Telegram Stars`, amount: starsAmount }],
+          }),
+        });
+        const invoiceData = await invoiceResponse.json();
+        if (!invoiceResponse.ok || !invoiceData?.ok || typeof invoiceData.result !== 'string') {
+          console.error('[telegram-bot] Invoice link creation failed:', invoiceData?.description || invoiceResponse.status);
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'invoiceFailure'));
+          return c.json({ ok: true });
+        }
+
+        await sendTelegramMessage(
+          BOT_TOKEN,
+          chatId,
+          telegramBotText(language, 'topupReady', {
+            stars: starsAmount,
+            amount: amountUsd.toFixed(2),
+          }),
+          { inline_keyboard: [[{
+            text: `${starsAmount}⭐ · $${amountUsd.toFixed(2)}`,
+            url: invoiceData.result,
+          }]] },
+        );
+        return c.json({ ok: true });
+      }
+
+      if (commandName === 'help') {
+        const adminIds = String(c.env.ADMIN_IDS || '').split(',').map((id) => id.trim()).filter(Boolean);
+        if (!adminIds.length) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'supportUnavailable'));
+          return c.json({ ok: true });
+        }
+        await ensureTelegramSupportSchema(c.env.DB);
+        const now = Date.now();
+        await c.env.DB.prepare(`
+          INSERT INTO telegram_support_sessions (chat_id, user_id, active, created_at, updated_at)
+          VALUES (?, ?, 1, ?, ?)
+          ON CONFLICT(chat_id) DO UPDATE SET
+            user_id = excluded.user_id, active = 1, updated_at = excluded.updated_at
+        `).bind(String(chatId), String(from.id || chatId), now, now).run();
+        await sendTelegramMessage(
+          BOT_TOKEN,
+          chatId,
+          `${telegramBotText(language, 'helpPrompt')}\n\n${telegramBotText(language, 'helpCommands')}`,
+          { inline_keyboard: [[{
+            text: telegramBotText(language, 'cancel'),
+            callback_data: 'support_cancel',
+          }]] },
+        );
+        return c.json({ ok: true });
+      }
+
+      if (commandName === 'cancel') {
+        await ensureTelegramSupportSchema(c.env.DB);
+        await c.env.DB.prepare(`
+          UPDATE telegram_support_sessions SET active = 0, updated_at = ?
+          WHERE chat_id = ? AND active = 1
+        `).bind(Date.now(), String(chatId)).run();
+        await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'supportCancelled'));
+        return c.json({ ok: true });
+      }
+
+      if (text.startsWith('/')) {
+        await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'unknownCommand'));
+        return c.json({ ok: true });
+      }
+
       if (text && !text.startsWith('/')) {
+        await ensureTelegramSupportSchema(c.env.DB);
+        const supportSession = await c.env.DB.prepare(`
+          SELECT active FROM telegram_support_sessions WHERE chat_id = ?
+        `).bind(String(chatId)).first();
+        if (!Number(supportSession?.active)) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'supportUseHelp'));
+          return c.json({ ok: true });
+        }
+        const adminIds = String(c.env.ADMIN_IDS || '').split(',').map((id) => id.trim()).filter(Boolean);
+        if (!adminIds.length) {
+          await c.env.DB.prepare(`
+            UPDATE telegram_support_sessions SET active = 0, updated_at = ? WHERE chat_id = ?
+          `).bind(Date.now(), String(chatId)).run();
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'supportUnavailable'));
+          return c.json({ ok: true });
+        }
         try {
           await c.env.DB.prepare('INSERT INTO support_messages (id, chat_id, username, message) VALUES (?, ?, ?, ?)')
             .bind(crypto.randomUUID(), chatId.toString(), tgUsername || firstName, text).run();
-        } catch (e) { console.error("Support message saqlashda xato:", e); }
+        } catch (error) {
+          console.error('[telegram-support] Could not store support message:', error?.message || error);
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'supportUnavailable'));
+          return c.json({ ok: true });
+        }
 
-        try {
-          const ADMIN_IDS = c.env.ADMIN_IDS ? c.env.ADMIN_IDS.split(',').map(s => s.trim()) : [];
-          for (const adminId of ADMIN_IDS) {
-            await sendTelegramMessage(
-              BOT_TOKEN, adminId,
-              `📩 Yangi xabar:\n\nKimdan: ${firstName} ${lastName} (@${tgUsername || 'yo\'q'})\nChat ID: ${chatId}\n\nXabar: ${text}`
-            );
-          }
-        } catch (e) { console.error("Adminga bildirishnoma yuborishda xato:", e); }
-
-        await sendTelegramMessage(BOT_TOKEN, chatId, "✅ Xabaringiz qabul qilindi. Admin tez orada javob beradi.");
+        let delivered = 0;
+        for (const adminId of adminIds) {
+          const result = await sendTelegramMessage(
+            BOT_TOKEN,
+            adminId,
+            `New support message\n\nFrom: ${firstName} ${lastName} (@${tgUsername || 'n/a'})\nTelegram ID: ${chatId}\n\n${text}`,
+          );
+          if (result?.ok) delivered += 1;
+          else console.error('[telegram-support] Admin notification failed:', adminId, result?.description || result?.error);
+        }
+        if (!delivered) {
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'supportUnavailable'));
+          return c.json({ ok: true });
+        }
+        await c.env.DB.prepare(`
+          UPDATE telegram_support_sessions SET updated_at = ? WHERE chat_id = ? AND active = 1
+        `).bind(Date.now(), String(chatId)).run();
+        await sendTelegramMessage(
+          BOT_TOKEN,
+          chatId,
+          telegramBotText(language, 'supportReceived'),
+          { inline_keyboard: [[{
+            text: telegramBotText(language, 'cancel'),
+            callback_data: 'support_cancel',
+          }]] },
+        );
         return c.json({ ok: true });
       }
 
@@ -1584,6 +2031,84 @@ app.post('/fuzz/telegram/webhook', async (c) => {
       const callbackQuery = update.callback_query;
       const chatId = callbackQuery.message.chat.id;
       const data = callbackQuery.data;
+
+      if (data === 'subscription_check') {
+        if (callbackQuery.message.chat.type !== 'private'
+          || String(callbackQuery.from.id) !== String(chatId)) {
+          await answerCallbackQuery(BOT_TOKEN, callbackQuery.id);
+          return c.json({ ok: true });
+        }
+        const account = await c.env.DB.prepare(
+          'SELECT language FROM users WHERE telegram_id = ?'
+        ).bind(String(chatId)).first();
+        const language = resolveTelegramLanguage(account?.language, callbackQuery.from.language_code);
+        try {
+          const status = await getMandatoryTelegramSubscriptionStatus(c.env.DB, BOT_TOKEN, chatId);
+          if (!status.missing.length) {
+            await answerCallbackQuery(
+              BOT_TOKEN,
+              callbackQuery.id,
+              telegramBotText(language, 'subscriptionVerified'),
+            );
+            await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'subscriptionVerified'));
+          } else {
+            await answerCallbackQuery(
+              BOT_TOKEN,
+              callbackQuery.id,
+              telegramBotText(language, 'subscriptionMissing'),
+            );
+            await sendTelegramMessage(
+              BOT_TOKEN,
+              chatId,
+              telegramBotText(language, 'subscriptionRequired'),
+              telegramSubscriptionButtons(status.missing, language),
+            );
+          }
+        } catch (error) {
+          console.error('[telegram-subscriptions] Could not verify callback membership:', error?.message || error);
+          await answerCallbackQuery(
+            BOT_TOKEN,
+            callbackQuery.id,
+            telegramBotText(language, 'subscriptionCheckFailed'),
+          );
+          await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'subscriptionCheckFailed'));
+        }
+        return c.json({ ok: true });
+      }
+
+      if (data === 'support_cancel') {
+        if (callbackQuery.message.chat.type !== 'private'
+          || String(callbackQuery.from.id) !== String(chatId)) {
+          await answerCallbackQuery(BOT_TOKEN, callbackQuery.id);
+          return c.json({ ok: true });
+        }
+        await ensureTelegramSupportSchema(c.env.DB);
+        await c.env.DB.prepare(`
+          UPDATE telegram_support_sessions SET active = 0, updated_at = ?
+          WHERE chat_id = ? AND active = 1
+        `).bind(Date.now(), String(chatId)).run();
+        const account = await c.env.DB.prepare(
+          'SELECT language FROM users WHERE telegram_id = ?'
+        ).bind(String(chatId)).first();
+        const language = resolveTelegramLanguage(account?.language, callbackQuery.from.language_code);
+        await answerCallbackQuery(BOT_TOKEN, callbackQuery.id, telegramBotText(language, 'cancel'));
+        try {
+          const result = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              message_id: callbackQuery.message.message_id,
+              reply_markup: { inline_keyboard: [] },
+            }),
+          });
+          if (!result.ok) console.error('[telegram-support] Could not remove the Cancel button:', result.status);
+        } catch (error) {
+          console.error('[telegram-support] Could not remove the Cancel button:', error?.message || error);
+        }
+        await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'supportCancelled'));
+        return c.json({ ok: true });
+      }
 
       if (data.startsWith('lang_')) {
         const lang = data.split('_')[1];
@@ -1668,6 +2193,7 @@ app.post('/fuzz/api/telegram/delete-webhook', async (c) => {
 app.route('/fuzz/api', qrApp);
 app.route('/fuzz/api', userApp);
 app.route('/fuzz/api', adminApp);
+app.route('/fuzz/api', marketplaceApp);
 app.route('/fuzz/api', registerAuth);
 app.route('/fuzz/api', resetAuth);
 app.route('/fuzz/api/auth/secure/mobile-approvals', secureMobileApprovals);

@@ -396,6 +396,11 @@ export default function GamePlayerPage() {
     }
     if (overlayNoticeShownRef.current === id) return;
     overlayNoticeShownRef.current = id;
+    if (isDesktopApp) {
+      window.fuzzDesktop.recordRecentGame({ id, title: gameTitle || id }).catch((error) => {
+        console.error('[GamePlayer] Could not update taskbar recent games:', error);
+      });
+    }
     if (overlayNoticeTimeoutRef.current) {
       clearTimeout(overlayNoticeTimeoutRef.current);
     }

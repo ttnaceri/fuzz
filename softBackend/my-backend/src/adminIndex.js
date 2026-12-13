@@ -33,6 +33,12 @@ import { ensureResetTable } from './resetAuth.js';
 import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
 import { ensureApiResaleSchema } from './utils/apiResale.js';
+import { ensureMarketplaceSchema } from './utils/marketplace.js';
+import {
+  ensureTelegramSubscriptionsSchema,
+  normalizeTelegramSubscription,
+} from './utils/telegramSubscriptions.js';
+import { ensureIgnoredUsersSchema, parseIgnoredUserIdentifiers } from './utils/ignoredUsers.js';
 import {
   banUser,
   ensureFuzzSecureSchema,
@@ -47,6 +53,28 @@ const normalizePermissions = (permissions) => (
   Array.isArray(permissions) ? [...new Set(permissions)] : []
 );
 const permissionsAreValid = (permissions) => permissions.every((permission) => ROLE_PERMISSION_KEYS.includes(permission));
+
+function creatorDecisionText(type, decision, language, note) {
+  const messages = {
+    uz: {
+      merchant: decision === 'approve' ? 'Marketplace mahsulot so‘rovingiz tasdiqlandi.' : 'Marketplace mahsulot so‘rovingiz rad etildi.',
+      developer: decision === 'approve' ? 'O‘yin yuborish so‘rovingiz tasdiqlandi va o‘yin Fuzz’da e’lon qilindi.' : 'O‘yin yuborish so‘rovingiz rad etildi.',
+      note: ' Izoh: ',
+    },
+    ru: {
+      merchant: decision === 'approve' ? 'Ваша заявка на товар для Marketplace одобрена.' : 'Ваша заявка на товар для Marketplace отклонена.',
+      developer: decision === 'approve' ? 'Ваша заявка на игру одобрена, игра опубликована в Fuzz.' : 'Ваша заявка на игру отклонена.',
+      note: ' Комментарий: ',
+    },
+    en: {
+      merchant: decision === 'approve' ? 'Your Marketplace product submission was approved.' : 'Your Marketplace product submission was rejected.',
+      developer: decision === 'approve' ? 'Your game submission was approved and published on Fuzz.' : 'Your game submission was rejected.',
+      note: ' Note: ',
+    },
+  };
+  const copy = messages[language] || messages.uz;
+  return `${copy[type]}${note ? `${copy.note}${note}` : ''}`;
+}
 
 adminApp.get('/admin/support/account-reports', async (c) => {
   try {
@@ -144,6 +172,68 @@ adminApp.get('/admin/payments', async (c) => {
 // ==========================================
 // USERS
 // ==========================================
+adminApp.get('/admin/ignoreds', async (c) => {
+  try {
+    await ensureIgnoredUsersSchema(c.env.DB);
+    const result = await c.env.DB.prepare(`
+      SELECT id, identifier_value, identifier_type, created_at
+      FROM ignored_user_rules ORDER BY created_at DESC
+    `).all();
+    const blockedUsers = await c.env.DB.prepare(`
+      SELECT DISTINCT users.id, users.username, users.fuzz_login, users.email, users.telegram_id,
+        ignored_user_rules.identifier_value AS matched_identifier
+      FROM users
+      JOIN ignored_user_rules ON (
+        (ignored_user_rules.identifier_type = 'telegram_username'
+          AND users.telegram_username = ignored_user_rules.identifier_value)
+        OR (ignored_user_rules.identifier_type = 'email'
+          AND lower(users.email) = ignored_user_rules.identifier_value)
+        OR (ignored_user_rules.identifier_type = 'telegram_id'
+          AND users.telegram_id = ignored_user_rules.identifier_value)
+      )
+      ORDER BY users.username
+    `).all();
+    return c.json({ rules: result.results || [], blockedUsers: blockedUsers.results || [] });
+  } catch (error) {
+    console.error('[admin/ignoreds] Could not load ignore rules:', error?.message || error);
+    return c.json({ error: 'Ignore qoidalarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/ignoreds', async (c) => {
+  try {
+    const body = await c.req.json();
+    const parsed = parseIgnoredUserIdentifiers(body?.values ?? body?.value);
+    if (parsed.error) return c.json({ error: parsed.error }, 400);
+    await ensureIgnoredUsersSchema(c.env.DB);
+    const statements = parsed.identifiers.map((identifier) => c.env.DB.prepare(`
+      INSERT INTO ignored_user_rules (id, identifier_value, identifier_type, created_by)
+      VALUES (?, ?, ?, ?)
+    `).bind(crypto.randomUUID(), identifier.value, identifier.type, c.get('user').id));
+    await c.env.DB.batch(statements);
+    return c.json({ success: true, added: statements.length }, 201);
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(String(error?.message || error))) {
+      return c.json({ error: 'Kiritilgan qiymatlardan biri avval qo‘shilgan.' }, 409);
+    }
+    console.error('[admin/ignoreds] Could not add ignore rules:', error?.message || error);
+    return c.json({ error: 'Ignore qoidalarini qo‘shib bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.delete('/admin/ignoreds/:id', async (c) => {
+  try {
+    await ensureIgnoredUsersSchema(c.env.DB);
+    const result = await c.env.DB.prepare('DELETE FROM ignored_user_rules WHERE id = ?')
+      .bind(c.req.param('id')).run();
+    if (result?.meta?.changes !== 1) return c.json({ error: 'Ignore qoidasi topilmadi' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/ignoreds] Could not remove ignore rule:', error?.message || error);
+    return c.json({ error: 'Ignore qoidasini o‘chirib bo‘lmadi' }, 500);
+  }
+});
+
 adminApp.post('/admin/users/:id/ban', async (c) => {
   try {
     await ensureFuzzSecureSchema(c.env.DB);
@@ -336,6 +426,7 @@ adminApp.get('/admin/users', async (c) => {
     const users = await c.env.DB.prepare(`
       SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at,
+        users.last_seen_at, users.last_login_at,
         users.ban_reason, users.ban_expires_at, users.secure_enabled_at,
         CASE WHEN first_password_codes.user_id IS NOT NULL AND first_password_codes.used_at IS NULL
           THEN 1 ELSE 0 END AS needs_activation
@@ -527,6 +618,7 @@ adminApp.get('/admin/all-games', async (c) => {
     await ensureNumericGameIds(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
     await ensureGameArchiveUrlColumn(c.env.DB);
+    await ensureMarketplaceSchema(c.env.DB);
     const games = await c.env.DB.prepare('SELECT * FROM games').all();
     return c.json({ games: games.results || [] });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
@@ -627,7 +719,8 @@ adminApp.post('/admin/games', async (c) => {
     const id = await generateUniqueGameId(c.env.DB);
     await ensureGameReleaseDateColumn(c.env.DB);
     await ensureGameArchiveUrlColumn(c.env.DB);
-    const { title, price, genre, image, game_url, archive_url, company_id, release_date } = await c.req.json();
+    await ensureMarketplaceSchema(c.env.DB);
+    const { title, price, genre, image, game_url, archive_url, company_id, release_date, supports_mods } = await c.req.json();
     if (!title || !price || !company_id) return c.json({ error: 'Majburiy maydonlarni to\'ldiring!' }, 400);
     let gameUrl;
     let archiveUrl;
@@ -641,8 +734,8 @@ adminApp.post('/admin/games', async (c) => {
       return c.json({ error: 'Web URL yoki arxiv URL dan kamida bittasini kiriting' }, 400);
     }
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
-    await c.env.DB.prepare('INSERT INTO games (id, title, price, genre, image, game_url, archive_url, company_id, available, release_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, title, parseFloat(price), genre || '', safeImage, gameUrl, archiveUrl, company_id, 1, release_date || null).run();
+    await c.env.DB.prepare('INSERT INTO games (id, title, price, genre, image, game_url, archive_url, company_id, available, release_date, supports_mods) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, title, parseFloat(price), genre || '', safeImage, gameUrl, archiveUrl, company_id, 1, release_date || null, supports_mods ? 1 : 0).run();
     return c.json({ message: "O'yin saqlandi!", id }, 201);
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
@@ -651,7 +744,8 @@ adminApp.put('/admin/games/:id', async (c) => {
   try {
     await ensureGameReleaseDateColumn(c.env.DB);
     await ensureGameArchiveUrlColumn(c.env.DB);
-    const { title, price, genre, image, game_url, archive_url, discount, release_date } = await c.req.json();
+    await ensureMarketplaceSchema(c.env.DB);
+    const { title, price, genre, image, game_url, archive_url, discount, release_date, supports_mods } = await c.req.json();
     const gameId = await resolveGameId(c.env.DB, c.req.param('id'));
     const currentGame = await c.env.DB.prepare('SELECT id, title, discount, game_url, archive_url FROM games WHERE id = ?').bind(gameId).first();
     if (!currentGame) return c.json({ error: 'O\'yin topilmadi' }, 404);
@@ -668,8 +762,8 @@ adminApp.put('/admin/games/:id', async (c) => {
     }
     const safeImage = (image && image.length > 2000) ? image.substring(0, 2000) : (image || '');
     const newDiscount = parseInt(discount) || 0;
-    await c.env.DB.prepare('UPDATE games SET title = ?, price = ?, genre = ?, image = ?, game_url = ?, archive_url = ?, discount = ?, release_date = ? WHERE id = ?')
-      .bind(title, parseFloat(price), genre, safeImage, gameUrl, archiveUrl, newDiscount, release_date || null, gameId).run();
+    await c.env.DB.prepare('UPDATE games SET title = ?, price = ?, genre = ?, image = ?, game_url = ?, archive_url = ?, discount = ?, release_date = ?, supports_mods = ? WHERE id = ?')
+      .bind(title, parseFloat(price), genre, safeImage, gameUrl, archiveUrl, newDiscount, release_date || null, supports_mods ? 1 : 0, gameId).run();
 
     if (newDiscount > Number(currentGame.discount || 0) && newDiscount > 0) {
       try {
@@ -691,6 +785,223 @@ adminApp.delete('/admin/games/:id', async (c) => {
   } catch (err) {
     console.error('[admin-delete-game] Failed to delete game:', err);
     return c.json({ error: 'O\'yinni o\'chirishda xatolik: ' + err.message }, 500);
+  }
+});
+
+adminApp.get('/admin/creator-applications', async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const type = c.req.query('type');
+    const applications = await c.env.DB.prepare(`
+      SELECT applications.id, applications.user_id, users.username, users.email,
+        users.language, applications.application_type, applications.title,
+        applications.request_data, applications.asset_key, applications.created_at
+      FROM creator_applications AS applications
+      JOIN users ON users.id = applications.user_id
+      WHERE (? = '' OR applications.application_type = ?)
+      ORDER BY applications.created_at ASC
+      LIMIT 200
+    `).bind(type || '', type || '').all();
+    return c.json({
+      applications: (applications.results || []).map((application) => ({
+        ...application,
+        request_data: JSON.parse(application.request_data),
+      })),
+    });
+  } catch (error) {
+    console.error('[admin/creator-applications] Could not load submissions:', error?.message || error);
+    return c.json({ error: 'Sotuvchi va developer so‘rovlarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const { decision, note } = await c.req.json();
+    if (!['approve', 'reject'].includes(decision)) {
+      return c.json({ error: 'Qaror approve yoki reject bo‘lishi kerak' }, 400);
+    }
+
+    const application = await c.env.DB.prepare(`
+      SELECT applications.*, users.language
+      FROM creator_applications AS applications
+      JOIN users ON users.id = applications.user_id
+      WHERE applications.id = ?
+    `).bind(c.req.param('id')).first();
+    if (!application) return c.json({ error: 'So‘rov topilmadi yoki allaqachon ko‘rib chiqilgan' }, 404);
+
+    const request = JSON.parse(application.request_data);
+    const safeNote = typeof note === 'string' ? note.trim().slice(0, 500) : '';
+    const noticeText = creatorDecisionText(
+      application.application_type,
+      decision,
+      application.language,
+      safeNote,
+    );
+    const noticeId = crypto.randomUUID();
+    const statements = [
+      c.env.DB.prepare('DELETE FROM creator_applications WHERE id = ?').bind(application.id),
+    ];
+
+    if (decision === 'approve' && application.application_type === 'merchant') {
+      const bucket = c.env.MARKETPLACE_ASSETS;
+      if (!bucket) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
+      const asset = await bucket.head(application.asset_key);
+      if (!asset || asset.customMetadata?.ownerId !== application.user_id) {
+        return c.json({ error: 'Mahsulot fayli R2 omborida topilmadi' }, 409);
+      }
+      const itemId = crypto.randomUUID();
+      statements.push(c.env.DB.prepare(`
+        INSERT INTO marketplace_items (
+          id, seller_id, title, description, item_type, game_id,
+          price, image_url, asset_key, status
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active' WHERE changes() = 1
+      `).bind(
+        itemId,
+        application.user_id,
+        request.title,
+        request.description,
+        request.itemType,
+        request.gameId,
+        request.price,
+        request.imageUrl,
+        application.asset_key,
+      ));
+    }
+
+    if (decision === 'approve' && application.application_type === 'developer') {
+      await ensureGameReleaseDateColumn(c.env.DB);
+      await ensureGameArchiveUrlColumn(c.env.DB);
+      const gameId = await generateUniqueGameId(c.env.DB);
+      statements.push(c.env.DB.prepare(`
+        INSERT INTO games (
+          id, title, price, genre, image, game_url, archive_url,
+          company_id, developer_id, available, release_date, supports_mods
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+        WHERE changes() = 1
+      `).bind(
+        gameId,
+        request.title,
+        request.price,
+        request.genre,
+        request.imageUrl,
+        request.gameUrl,
+        request.archiveUrl,
+        request.companyId,
+        application.user_id,
+        request.releaseDate,
+        request.supportsMods ? 1 : 0,
+      ));
+    }
+
+    const publicationIndex = statements.length - 1;
+    statements.push(c.env.DB.prepare(`
+      INSERT INTO creator_notices (id, user_id, notice_type, message)
+      SELECT ?, ?, ?, ? WHERE changes() = 1
+    `).bind(noticeId, application.user_id, `creator_${decision}`, noticeText));
+    if (decision === 'reject') {
+      statements.push(c.env.DB.prepare('DELETE FROM creator_assets WHERE asset_key = ?')
+        .bind(application.asset_key || ''));
+    }
+
+    const results = await c.env.DB.batch(statements);
+    const requestRemoved = Number(results?.[0]?.meta?.changes || 0) === 1;
+    const publicationCreated = decision === 'reject'
+      || Number(results?.[publicationIndex]?.meta?.changes || 0) === 1;
+    const noticeCreated = Number(results?.[publicationIndex + 1]?.meta?.changes || 0) === 1;
+    if (!requestRemoved || !publicationCreated || !noticeCreated) {
+      return c.json({ error: 'So‘rov parallel ravishda ko‘rib chiqilgan bo‘lishi mumkin; ro‘yxatni yangilang' }, 409);
+    }
+
+    if (decision === 'reject' && application.asset_key && c.env.MARKETPLACE_ASSETS) {
+      try {
+        await c.env.MARKETPLACE_ASSETS.delete(application.asset_key);
+      } catch (error) {
+        console.error('[admin/creator-applications] Rejected file cleanup failed:', error?.message || error);
+        return c.json({ error: 'Qaror saqlandi, lekin rad etilgan faylni R2 dan o‘chirib bo‘lmadi' }, 500);
+      }
+    }
+    return c.json({ success: true, noticeId });
+  } catch (error) {
+    console.error('[admin/creator-applications] Could not process submission:', error?.message || error);
+    return c.json({ error: 'So‘rovni ko‘rib chiqib bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.get('/admin/addons', async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const addons = await c.env.DB.prepare(`
+      SELECT addons.id, addons.game_id, games.title AS game_title,
+        addons.title, addons.description, addons.image_url, addons.asset_key,
+        addons.created_at
+      FROM addons JOIN games ON games.id = addons.game_id
+      ORDER BY addons.created_at DESC
+      LIMIT 200
+    `).all();
+    return c.json({ addons: addons.results || [] });
+  } catch (error) {
+    console.error('[admin/addons] Could not load add-ons:', error?.message || error);
+    return c.json({ error: 'Add-ons ro‘yxatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/addons', async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const { gameId, title, description, imageUrl, assetKey } = await c.req.json();
+    const user = c.get('user');
+    if (!gameId || !title || !assetKey) return c.json({ error: 'O‘yin, nom va mod faylini kiriting' }, 400);
+    const game = await c.env.DB.prepare(
+      'SELECT id FROM games WHERE id = ? AND supports_mods = 1'
+    ).bind(String(gameId)).first();
+    if (!game) return c.json({ error: 'Bu o‘yin modlarni qo‘llab-quvvatlamaydi' }, 400);
+    const storedAsset = await c.env.DB.prepare(`
+      SELECT owner_id, is_linked FROM creator_assets WHERE asset_key = ?
+    `).bind(String(assetKey)).first();
+    const object = c.env.MARKETPLACE_ASSETS
+      ? await c.env.MARKETPLACE_ASSETS.head(String(assetKey))
+      : null;
+    if (!storedAsset || storedAsset.owner_id !== user.id || Number(storedAsset.is_linked)
+      || !object || object.customMetadata?.ownerId !== user.id) {
+      return c.json({ error: 'Mod fayli topilmadi yoki allaqachon ishlatilgan' }, 400);
+    }
+
+    const addonId = crypto.randomUUID();
+    await c.env.DB.batch([
+      c.env.DB.prepare(`
+        INSERT INTO addons (id, game_id, title, description, image_url, asset_key)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).bind(addonId, String(gameId), String(title).trim().slice(0, 160),
+        String(description || '').trim().slice(0, 3000), String(imageUrl || '').slice(0, 2048), String(assetKey)),
+      c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
+        .bind(String(assetKey), user.id),
+    ]);
+    return c.json({ success: true, id: addonId }, 201);
+  } catch (error) {
+    console.error('[admin/addons] Could not create add-on:', error?.message || error);
+    return c.json({ error: 'Add-on qo‘shilmadi' }, 500);
+  }
+});
+
+adminApp.delete('/admin/addons/:id', async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const addon = await c.env.DB.prepare(
+      'SELECT asset_key FROM addons WHERE id = ?'
+    ).bind(c.req.param('id')).first();
+    if (!addon) return c.json({ error: 'Add-on topilmadi' }, 404);
+    await c.env.DB.prepare('DELETE FROM addons WHERE id = ?').bind(c.req.param('id')).run();
+    await c.env.DB.prepare('DELETE FROM creator_assets WHERE asset_key = ?').bind(addon.asset_key).run();
+    if (c.env.MARKETPLACE_ASSETS) {
+      await c.env.MARKETPLACE_ASSETS.delete(addon.asset_key);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/addons] Could not remove add-on:', error?.message || error);
+    return c.json({ error: 'Add-on o‘chirilmadi' }, 500);
   }
 });
 
@@ -1276,6 +1587,71 @@ adminApp.get('/admin/server', async (c) => {
 // ==========================================
 // TELEGRAM SUPPORT
 // ==========================================
+adminApp.get('/admin/telegram/subscriptions', async (c) => {
+  try {
+    if (c.get('user')?.role !== 'super_admin') {
+      return c.json({ error: 'Faqat super admin obunalarni boshqara oladi' }, 403);
+    }
+    await ensureTelegramSubscriptionsSchema(c.env.DB);
+    const subscriptions = await c.env.DB.prepare(`
+      SELECT id, chat_id, title, invite_url, subscription_type, created_at
+      FROM telegram_subscriptions
+      ORDER BY CASE subscription_type WHEN 'mandatory' THEN 0 ELSE 1 END, created_at DESC
+    `).all();
+    return c.json({ subscriptions: subscriptions.results || [] });
+  } catch (error) {
+    console.error('[admin/telegram/subscriptions] Could not load subscriptions:', error?.message || error);
+    return c.json({ error: 'Obunalar ro‘yxatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/telegram/subscriptions', async (c) => {
+  try {
+    if (c.get('user')?.role !== 'super_admin') {
+      return c.json({ error: 'Faqat super admin obunalarni boshqara oladi' }, 403);
+    }
+    const { value, error } = normalizeTelegramSubscription(await c.req.json());
+    if (error) return c.json({ error }, 400);
+    await ensureTelegramSubscriptionsSchema(c.env.DB);
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare(`
+      INSERT INTO telegram_subscriptions
+        (id, chat_id, title, invite_url, subscription_type, created_by)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).bind(
+      id,
+      value.chatId,
+      value.title,
+      value.inviteUrl,
+      value.subscriptionType,
+      c.get('user').id,
+    ).run();
+    return c.json({ success: true, id }, 201);
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(String(error?.message || error))) {
+      return c.json({ error: 'Bu Telegram kanal yoki guruh allaqachon qo‘shilgan' }, 409);
+    }
+    console.error('[admin/telegram/subscriptions] Could not add subscription:', error?.message || error);
+    return c.json({ error: 'Obunani qo‘shib bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.delete('/admin/telegram/subscriptions/:id', async (c) => {
+  try {
+    if (c.get('user')?.role !== 'super_admin') {
+      return c.json({ error: 'Faqat super admin obunalarni boshqara oladi' }, 403);
+    }
+    await ensureTelegramSubscriptionsSchema(c.env.DB);
+    const result = await c.env.DB.prepare('DELETE FROM telegram_subscriptions WHERE id = ?')
+      .bind(c.req.param('id')).run();
+    if (result?.meta?.changes !== 1) return c.json({ error: 'Obuna topilmadi' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/telegram/subscriptions] Could not delete subscription:', error?.message || error);
+    return c.json({ error: 'Obunani o‘chirib bo‘lmadi' }, 500);
+  }
+});
+
 adminApp.get('/admin/telegram/users', async (c) => {
   try {
     const users = await c.env.DB.prepare('SELECT id, username, telegram_id, balance, created_at FROM users WHERE telegram_id IS NOT NULL').all();

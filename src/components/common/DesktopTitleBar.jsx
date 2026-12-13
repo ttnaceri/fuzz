@@ -59,7 +59,7 @@ export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzV
           title="Fuzz Vision"
           onClick={enterFuzzVision}
         >
-          <i className="fa-solid fa-expand" aria-hidden="true" />
+          <i className="fa-solid fa-vr-cardboard" aria-hidden="true" />
         </button>
         <button
           type="button"

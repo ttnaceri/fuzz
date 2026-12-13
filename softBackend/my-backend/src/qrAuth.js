@@ -11,6 +11,7 @@ import {
   restoreExpiredUserBan,
 } from './utils/fuzzSecure.js';
 import { ensureFuzzLoginSchema } from './utils/fuzzLogin.js';
+import { ensureIgnoredUsersSchema, findIgnoredUserRule } from './utils/ignoredUsers.js';
 
 const QR_TTL_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -152,6 +153,7 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
     }
 
     await ensureFuzzSecureSchema(c.env.DB);
+    await ensureIgnoredUsersSchema(c.env.DB);
     const user = await c.env.DB.prepare('SELECT * FROM users WHERE fuzz_login = ? COLLATE NOCASE')
       .bind(normalizedFuzzLogin).first();
     const { ok, needsRehash } = user
@@ -166,6 +168,10 @@ qrApp.post('/auth/qr/password-approve', async (c) => {
         return c.json({ error: 'Urinishlar tugadi. Yangi QR kod yarating.', code: 'QR_ATTEMPTS_EXHAUSTED' }, 429);
       }
       return c.json({ error: 'Fuzz Login yoki parol xato' }, 401);
+    }
+
+    if (await findIgnoredUserRule(c.env.DB, user)) {
+      return c.json({ error: 'Akkaunt bloklangan', code: 'ACCOUNT_BLOCKED' }, 403);
     }
 
     const banState = await restoreExpiredUserBan(c.env.DB, user);

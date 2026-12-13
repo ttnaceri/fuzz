@@ -370,6 +370,26 @@ userApp.get('/users/:userId/library', async (c) => {
   } catch (err) { return c.json({ games: [] }); }
 });
 
+userApp.delete('/users/:userId/library/:gameId', async (c) => {
+  try {
+    const user = await getAuthUser(c);
+    const userId = c.req.param('userId');
+    if (user.id !== userId && !isAdminRole(user.role)) {
+      return c.json({ error: 'Ruxsat yo‘q' }, 403);
+    }
+
+    const gameId = await resolveGameId(c.env.DB, c.req.param('gameId'));
+    const result = await c.env.DB.prepare(
+      'DELETE FROM user_library WHERE user_id = ? AND game_id = ?'
+    ).bind(userId, gameId).run();
+    if (result?.meta?.changes !== 1) return c.json({ error: 'O‘yin akkauntda topilmadi' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[user-library] Could not remove game from account:', error?.message || error);
+    return c.json({ error: 'O‘yinni akkauntdan olib tashlab bo‘lmadi' }, 500);
+  }
+});
+
 // O'yin sotib olinganligini tekshirish
 userApp.get('/users/:userId/owns/:gameId', async (c) => {
   try {

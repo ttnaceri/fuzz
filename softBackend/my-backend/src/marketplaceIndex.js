@@ -1,0 +1,550 @@
+import { Hono } from 'hono';
+import { isAdminRole, requireAuth } from './middleware/auth.js';
+import { normalizeGameInstallUrl } from './utils/gameMetadata.js';
+import {
+  CREATOR_PRIVACY_VERSION,
+  CREATOR_TERMS_VERSION,
+  ensureMarketplaceSchema,
+  getCreatorEligibility,
+  MARKETPLACE_ASSET_MAX_BYTES,
+  normalizeMarketplaceAssetName,
+} from './utils/marketplace.js';
+import { requireSecurityCooldown } from './userIndex.js';
+
+const marketplaceApp = new Hono();
+
+function text(value, maxLength) {
+  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+}
+
+function parsePrice(value, { allowFree = false } = {}) {
+  const price = Number(value);
+  if (!Number.isFinite(price) || price < (allowFree ? 0 : 0.01) || price > 100000) return null;
+  return Math.round(price * 100) / 100;
+}
+
+function readAssetKey(value) {
+  return typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value) ? value : '';
+}
+
+async function getOwnedUnlinkedAsset(db, bucket, key, userId) {
+  const row = await db.prepare(
+    'SELECT owner_id, is_linked FROM creator_assets WHERE asset_key = ?'
+  ).bind(key).first();
+  if (!row || row.owner_id !== userId || Number(row.is_linked)) return null;
+  const object = await bucket.head(key);
+  if (!object || object.customMetadata?.ownerId !== userId) return null;
+  return object;
+}
+
+async function requireCurrentConsent(db, userId, type) {
+  return db.prepare(`
+    SELECT 1 AS accepted FROM creator_consents
+    WHERE user_id = ? AND creator_type = ? AND terms_version = ? AND privacy_version = ?
+  `).bind(userId, type, CREATOR_TERMS_VERSION, CREATOR_PRIVACY_VERSION).first();
+}
+
+async function checkCreatorEligibility(c, userId) {
+  const eligibility = await getCreatorEligibility(c.env.DB, userId);
+  if (eligibility.eligible) return null;
+  return c.json({
+    error: 'Sotuvchi yoki dasturchi bo‘lish talablariga hali javob bermaysiz',
+    eligibility,
+  }, 403);
+}
+
+marketplaceApp.get('/marketplace', async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const items = await c.env.DB.prepare(`
+      SELECT items.id, items.seller_id, users.username AS seller_name,
+        items.title, items.description, items.item_type, items.game_id,
+        games.title AS game_title, items.price, items.image_url, items.created_at
+      FROM marketplace_items AS items
+      JOIN users ON users.id = items.seller_id
+      LEFT JOIN games ON games.id = items.game_id
+      WHERE items.status = 'active'
+      ORDER BY items.created_at DESC
+      LIMIT 200
+    `).all();
+    return c.json({ items: items.results || [] });
+  } catch (error) {
+    console.error('[marketplace] Could not load listings:', error?.message || error);
+    return c.json({ error: 'Marketplace e’lonlarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.get('/addons', async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const [addons, games] = await Promise.all([
+      c.env.DB.prepare(`
+        SELECT addons.id, addons.game_id, games.title AS game_title,
+          addons.title, addons.description, addons.image_url, addons.asset_key, addons.created_at
+        FROM addons
+        JOIN games ON games.id = addons.game_id AND games.supports_mods = 1
+        WHERE addons.is_active = 1
+        ORDER BY addons.created_at DESC
+        LIMIT 200
+      `).all(),
+      c.env.DB.prepare(`
+        SELECT id, title FROM games WHERE available = 1 AND supports_mods = 1 ORDER BY title
+      `).all(),
+    ]);
+    return c.json({ addons: addons.results || [], games: games.results || [] });
+  } catch (error) {
+    console.error('[addons] Could not load mods:', error?.message || error);
+    return c.json({ error: 'Add-ons ro‘yxatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/marketplace/assets', requireAuth, async (c) => {
+  const user = c.get('user');
+  const bucket = c.env.MARKETPLACE_ASSETS;
+  if (!bucket) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
+
+  const asset = normalizeMarketplaceAssetName(new URL(c.req.url).searchParams.get('filename'));
+  if (!asset) return c.json({ error: 'Fayl turi qo‘llab-quvvatlanmaydi' }, 415);
+  const contentLength = Number(c.req.header('Content-Length'));
+  if (Number.isFinite(contentLength) && contentLength > MARKETPLACE_ASSET_MAX_BYTES) {
+    return c.json({ error: 'Fayl hajmi 100 MB dan oshmasligi kerak' }, 413);
+  }
+  if (!c.req.raw.body) return c.json({ error: 'Yuklash uchun fayl tanlang' }, 400);
+
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const eligibilityError = await checkCreatorEligibility(c, user.id);
+    if (eligibilityError) return eligibilityError;
+    if (!await requireCurrentConsent(c.env.DB, user.id, 'merchant')) {
+      return c.json({ error: 'Avval sotuvchi shartlarini qabul qiling' }, 403);
+    }
+    const recentUploads = await c.env.DB.prepare(`
+      SELECT COUNT(*) AS count FROM creator_assets
+      WHERE owner_id = ? AND created_at >= datetime('now', '-1 day')
+    `).bind(user.id).first();
+    if (Number(recentUploads?.count || 0) >= 10) {
+      return c.json({ error: 'Bir kunda 10 ta fayldan ko‘p yuklash mumkin emas' }, 429);
+    }
+
+    let receivedBytes = 0;
+    let exceededSize = false;
+    const limitedStream = c.req.raw.body.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        receivedBytes += chunk.byteLength;
+        if (receivedBytes > MARKETPLACE_ASSET_MAX_BYTES) {
+          exceededSize = true;
+          throw new Error('ASSET_SIZE_LIMIT_EXCEEDED');
+        }
+        controller.enqueue(chunk);
+      },
+    }));
+    const assetKey = crypto.randomUUID();
+    const object = await bucket.put(assetKey, limitedStream, {
+      httpMetadata: {
+        contentType: asset.contentType,
+        contentDisposition: 'attachment',
+      },
+      customMetadata: {
+        ownerId: user.id,
+        fileName: asset.fileName,
+      },
+    });
+
+    try {
+      await c.env.DB.prepare(`
+        INSERT INTO creator_assets (asset_key, owner_id, size_bytes, file_name)
+        VALUES (?, ?, ?, ?)
+      `).bind(assetKey, user.id, object?.size || receivedBytes, asset.fileName).run();
+    } catch (error) {
+      await bucket.delete(assetKey);
+      throw error;
+    }
+    return c.json({
+      assetKey,
+      fileName: asset.fileName,
+      sizeBytes: object?.size || receivedBytes,
+    }, 201);
+  } catch (error) {
+    if (error?.message === 'ASSET_SIZE_LIMIT_EXCEEDED') {
+      return c.json({ error: 'Fayl hajmi 100 MB dan oshmasligi kerak' }, 413);
+    }
+    console.error('[marketplace] Asset upload failed:', error?.message || error);
+    return c.json({ error: 'Faylni R2 omboriga yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.get('/marketplace/assets/:key', requireAuth, async (c) => {
+  const user = c.get('user');
+  const key = readAssetKey(c.req.param('key'));
+  const bucket = c.env.MARKETPLACE_ASSETS;
+  if (!key) return c.json({ error: 'Fayl topilmadi' }, 404);
+  if (!bucket) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
+
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const [creatorAsset, marketplaceItem, addon, purchase] = await Promise.all([
+      c.env.DB.prepare('SELECT owner_id FROM creator_assets WHERE asset_key = ?').bind(key).first(),
+      c.env.DB.prepare(`
+        SELECT seller_id FROM marketplace_items WHERE asset_key = ? AND status = 'active'
+      `).bind(key).first(),
+      c.env.DB.prepare('SELECT 1 AS found FROM addons WHERE asset_key = ? AND is_active = 1').bind(key).first(),
+      c.env.DB.prepare(`
+        SELECT 1 AS found FROM marketplace_purchases
+        JOIN marketplace_items ON marketplace_items.id = marketplace_purchases.item_id
+        WHERE marketplace_items.asset_key = ? AND marketplace_purchases.buyer_id = ?
+      `).bind(key, user.id).first(),
+    ]);
+    const ownsAsset = creatorAsset?.owner_id === user.id || marketplaceItem?.seller_id === user.id;
+    if (!ownsAsset && !addon && !purchase && !isAdminRole(user.role)) {
+      return c.json({ error: 'Faylni yuklab olish uchun xarid qiling' }, 403);
+    }
+
+    const object = await bucket.get(key);
+    if (!object) return c.json({ error: 'Fayl topilmadi' }, 404);
+    const storedName = normalizeMarketplaceAssetName(object.customMetadata?.fileName);
+    const fileName = storedName?.fileName || 'download.bin';
+    return new Response(object.body, {
+      headers: {
+        'Content-Type': object.httpMetadata?.contentType || 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${fileName}"`,
+        'X-File-Name': encodeURIComponent(fileName),
+        'Content-Length': String(object.size),
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  } catch (error) {
+    console.error('[marketplace] Asset download failed:', error?.message || error);
+    return c.json({ error: 'Faylni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.get('/marketplace/purchases', requireAuth, async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const purchases = await c.env.DB.prepare(`
+      SELECT purchases.id AS purchase_id, purchases.price, purchases.created_at,
+        items.id AS item_id, items.title, items.image_url, items.asset_key
+      FROM marketplace_purchases AS purchases
+      JOIN marketplace_items AS items ON items.id = purchases.item_id
+      WHERE purchases.buyer_id = ?
+      ORDER BY purchases.created_at DESC
+      LIMIT 200
+    `).bind(c.get('user').id).all();
+    return c.json({ purchases: purchases.results || [] });
+  } catch (error) {
+    console.error('[marketplace] Could not load purchases:', error?.message || error);
+    return c.json({ error: 'Xaridlar tarixini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/marketplace/:itemId/purchase', requireAuth, requireSecurityCooldown, async (c) => {
+  const user = c.get('user');
+  const itemId = c.req.param('itemId');
+  const purchaseId = crypto.randomUUID();
+
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const item = await c.env.DB.prepare(`
+      SELECT id, seller_id, price, status FROM marketplace_items WHERE id = ?
+    `).bind(itemId).first();
+    if (!item || item.status !== 'active') return c.json({ error: 'E’lon topilmadi' }, 404);
+    if (item.seller_id === user.id) return c.json({ error: 'O‘z mahsulotingizni sotib ololmaysiz' }, 400);
+
+    const existing = await c.env.DB.prepare(`
+      SELECT 1 AS owned FROM marketplace_purchases WHERE item_id = ? AND buyer_id = ?
+    `).bind(itemId, user.id).first();
+    if (existing) return c.json({ error: 'Bu mahsulot avval xarid qilingan' }, 409);
+
+    const price = parsePrice(item.price);
+    if (price == null) return c.json({ error: 'Mahsulot narxi noto‘g‘ri' }, 400);
+    const debit = await c.env.DB.prepare(`
+      UPDATE users SET balance = ROUND(COALESCE(balance, 0) - ?, 2)
+      WHERE id = ? AND COALESCE(balance, 0) >= ?
+      RETURNING balance
+    `).bind(price, user.id, price).first();
+    if (!debit) return c.json({ error: 'Fuzz Wallet balansingiz yetarli emas' }, 400);
+
+    let results;
+    try {
+      results = await c.env.DB.batch([
+        c.env.DB.prepare(`
+          INSERT INTO marketplace_purchases (id, item_id, buyer_id, seller_id, price)
+          SELECT ?, ?, ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1 FROM marketplace_items WHERE id = ? AND seller_id = ? AND status = 'active'
+          )
+        `).bind(purchaseId, itemId, user.id, item.seller_id, price, itemId, item.seller_id),
+        c.env.DB.prepare(`
+          UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2)
+          WHERE id = ? AND EXISTS (
+            SELECT 1 FROM marketplace_purchases WHERE id = ? AND buyer_id = ?
+          )
+        `).bind(price, item.seller_id, purchaseId, user.id),
+      ]);
+    } catch (error) {
+      await c.env.DB.prepare('UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2) WHERE id = ?')
+        .bind(price, user.id).run();
+      if (String(error?.message || error).toLowerCase().includes('unique')) {
+        return c.json({ error: 'Bu mahsulot avval xarid qilingan' }, 409);
+      }
+      throw error;
+    }
+
+    const purchaseCreated = Number(results?.[0]?.meta?.changes || 0) === 1;
+    const sellerCredited = Number(results?.[1]?.meta?.changes || 0) === 1;
+    if (!purchaseCreated || !sellerCredited) {
+      await c.env.DB.prepare('DELETE FROM marketplace_purchases WHERE id = ?').bind(purchaseId).run();
+      await c.env.DB.prepare('UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2) WHERE id = ?')
+        .bind(price, user.id).run();
+      return c.json({ error: 'Xarid yakunlanmadi; mablag‘ balansingizga qaytarildi' }, 409);
+    }
+
+    return c.json({
+      success: true,
+      purchaseId,
+      price,
+      newBalance: Number(debit.balance),
+    }, 201);
+  } catch (error) {
+    console.error('[marketplace] Purchase failed:', error?.message || error);
+    return c.json({ error: 'Marketplace xaridini yakunlab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.get('/creator/analytics', requireAuth, async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const userId = c.get('user').id;
+    const [products, games, pendingApplications] = await Promise.all([
+      c.env.DB.prepare(`
+        SELECT items.id, items.title, items.price, items.status, items.created_at,
+          COUNT(purchases.id) AS sales,
+          COALESCE(SUM(purchases.price), 0) AS revenue,
+          COUNT(DISTINCT purchases.buyer_id) AS buyers
+        FROM marketplace_items AS items
+        LEFT JOIN marketplace_purchases AS purchases ON purchases.item_id = items.id
+        WHERE items.seller_id = ?
+        GROUP BY items.id
+        ORDER BY items.created_at DESC
+      `).bind(userId).all(),
+      c.env.DB.prepare(`
+        SELECT games.id, games.title, games.price, games.available, games.created_at,
+          (SELECT COUNT(DISTINCT library.user_id)
+           FROM user_library AS library WHERE library.game_id = games.id) AS owners,
+          (SELECT COUNT(DISTINCT stats.user_id)
+           FROM game_stats AS stats WHERE stats.game_id = games.id AND stats.total_seconds > 0) AS players,
+          (SELECT COALESCE(SUM(stats.total_seconds), 0)
+           FROM game_stats AS stats WHERE stats.game_id = games.id) AS play_seconds
+        FROM games
+        WHERE games.developer_id = ?
+        ORDER BY games.created_at DESC
+      `).bind(userId).all(),
+      c.env.DB.prepare(`
+        SELECT application_type, title, created_at
+        FROM creator_applications WHERE user_id = ?
+      `).bind(userId).all(),
+    ]);
+
+    return c.json({
+      products: products.results || [],
+      games: games.results || [],
+      pendingApplications: pendingApplications.results || [],
+    });
+  } catch (error) {
+    console.error('[creator] Could not load creator analytics:', error?.message || error);
+    return c.json({ error: 'Ijodkor statistikalarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.get('/creator/status', requireAuth, async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const userId = c.get('user').id;
+    const [consents, applications, notices] = await Promise.all([
+      c.env.DB.prepare(`
+        SELECT creator_type, terms_version, privacy_version, accepted_at
+        FROM creator_consents WHERE user_id = ?
+      `).bind(userId).all(),
+      c.env.DB.prepare(`
+        SELECT application_type, created_at FROM creator_applications WHERE user_id = ?
+      `).bind(userId).all(),
+      c.env.DB.prepare(`
+        SELECT COUNT(*) AS count FROM creator_notices WHERE user_id = ? AND read_at IS NULL
+      `).bind(userId).first(),
+    ]);
+    const eligibility = await getCreatorEligibility(c.env.DB, userId);
+    return c.json({
+      consents: consents.results || [],
+      applications: applications.results || [],
+      unreadNotices: Number(notices?.count || 0),
+      eligibility,
+      termsVersion: CREATOR_TERMS_VERSION,
+      privacyVersion: CREATOR_PRIVACY_VERSION,
+    });
+  } catch (error) {
+    console.error('[creator] Could not load account status:', error?.message || error);
+    return c.json({ error: 'Sotuvchi/dasturchi holatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/creator/consent', requireAuth, async (c) => {
+  try {
+    const user = c.get('user');
+    const body = await c.req.json();
+    const type = body?.type;
+    if (!['merchant', 'developer'].includes(type)
+      || body?.termsAccepted !== true
+      || body?.privacyAccepted !== true) {
+      return c.json({ error: 'Shartlar va maxfiylik siyosatini qabul qiling' }, 400);
+    }
+    await ensureMarketplaceSchema(c.env.DB);
+    await c.env.DB.prepare(`
+      INSERT INTO creator_consents (user_id, creator_type, terms_version, privacy_version)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id, creator_type) DO UPDATE SET
+        terms_version = excluded.terms_version,
+        privacy_version = excluded.privacy_version,
+        accepted_at = CURRENT_TIMESTAMP
+    `).bind(user.id, type, CREATOR_TERMS_VERSION, CREATOR_PRIVACY_VERSION).run();
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[creator] Could not save consent:', error?.message || error);
+    return c.json({ error: 'Rozilikni saqlab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => {
+  const user = c.get('user');
+  if (!c.env.MARKETPLACE_ASSETS) return c.json({ error: 'R2 fayl ombori sozlanmagan' }, 503);
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const eligibilityError = await checkCreatorEligibility(c, user.id);
+    if (eligibilityError) return eligibilityError;
+    if (!await requireCurrentConsent(c.env.DB, user.id, 'merchant')) {
+      return c.json({ error: 'Avval sotuvchi shartlarini qabul qiling' }, 403);
+    }
+    const body = await c.req.json();
+    const title = text(body?.title, 120);
+    const description = text(body?.description, 3000);
+    const itemType = ['skin', 'other'].includes(body?.itemType) ? body.itemType : '';
+    const gameId = text(body?.gameId, 32);
+    const imageUrl = text(body?.imageUrl, 2048);
+    const price = parsePrice(body?.price);
+    const assetKey = readAssetKey(body?.assetKey);
+    if (!title || !description || !itemType || price == null || !assetKey) {
+      return c.json({ error: 'Mahsulot nomi, tavsifi, narxi va faylini to‘ldiring' }, 400);
+    }
+    if (gameId && !(await c.env.DB.prepare('SELECT 1 AS found FROM games WHERE id = ?').bind(gameId).first())) {
+      return c.json({ error: 'Tanlangan o‘yin topilmadi' }, 404);
+    }
+    if (imageUrl && !/^https?:\/\//i.test(imageUrl)) return c.json({ error: 'Cover URL noto‘g‘ri' }, 400);
+
+    const asset = await getOwnedUnlinkedAsset(c.env.DB, c.env.MARKETPLACE_ASSETS, assetKey, user.id);
+    if (!asset) return c.json({ error: 'Yuklangan fayl topilmadi yoki allaqachon ishlatilgan' }, 400);
+    const applicationId = crypto.randomUUID();
+    await c.env.DB.batch([
+      c.env.DB.prepare(`
+        INSERT INTO creator_applications (id, user_id, application_type, title, request_data, asset_key)
+        VALUES (?, ?, 'merchant', ?, ?, ?)
+      `).bind(applicationId, user.id, title, JSON.stringify({
+        title, description, itemType, gameId: gameId || null, imageUrl, price,
+      }), assetKey),
+      c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
+        .bind(assetKey, user.id),
+    ]);
+    return c.json({ success: true, applicationId }, 201);
+  } catch (error) {
+    if (String(error?.message || error).toLowerCase().includes('unique')) {
+      return c.json({ error: 'Sizda bu turdagi kutayotgan so‘rov mavjud' }, 409);
+    }
+    console.error('[creator] Merchant application failed:', error?.message || error);
+    return c.json({ error: 'Sotuvchi so‘rovini yuborib bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/creator/developer-applications', requireAuth, async (c) => {
+  const user = c.get('user');
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const eligibilityError = await checkCreatorEligibility(c, user.id);
+    if (eligibilityError) return eligibilityError;
+    if (!await requireCurrentConsent(c.env.DB, user.id, 'developer')) {
+      return c.json({ error: 'Avval developer shartlarini qabul qiling' }, 403);
+    }
+    const body = await c.req.json();
+    const title = text(body?.title, 160);
+    const genre = text(body?.genre, 180);
+    const companyId = text(body?.companyId, 100);
+    const imageUrl = text(body?.imageUrl, 2048);
+    const releaseDate = text(body?.releaseDate, 20);
+    const price = parsePrice(body?.price, { allowFree: true });
+    if (!title || !companyId || price == null) {
+      return c.json({ error: 'O‘yin nomi, narxi va kompaniyani kiriting' }, 400);
+    }
+    if (!await c.env.DB.prepare('SELECT 1 AS found FROM companies WHERE id = ?').bind(companyId).first()) {
+      return c.json({ error: 'Kompaniya topilmadi' }, 404);
+    }
+    let gameUrl;
+    let archiveUrl;
+    try {
+      gameUrl = normalizeGameInstallUrl(body?.gameUrl, 'Web o‘yin URL');
+      archiveUrl = normalizeGameInstallUrl(body?.archiveUrl, 'Arxiv URL');
+    } catch (error) {
+      return c.json({ error: error.message }, 400);
+    }
+    if (!gameUrl && !archiveUrl) return c.json({ error: 'Web yoki arxiv URL dan birini kiriting' }, 400);
+    if (imageUrl && !/^https?:\/\//i.test(imageUrl)) return c.json({ error: 'Cover URL noto‘g‘ri' }, 400);
+    if (releaseDate && !/^\d{4}-\d{2}-\d{2}$/.test(releaseDate)) {
+      return c.json({ error: 'Chiqarilish sanasi noto‘g‘ri' }, 400);
+    }
+
+    const applicationId = crypto.randomUUID();
+    await c.env.DB.prepare(`
+      INSERT INTO creator_applications (id, user_id, application_type, title, request_data)
+      VALUES (?, ?, 'developer', ?, ?)
+    `).bind(applicationId, user.id, title, JSON.stringify({
+      title, price, genre, companyId, imageUrl, gameUrl, archiveUrl,
+      releaseDate: releaseDate || null,
+      supportsMods: body?.supportsMods === true,
+    })).run();
+    return c.json({ success: true, applicationId }, 201);
+  } catch (error) {
+    if (String(error?.message || error).toLowerCase().includes('unique')) {
+      return c.json({ error: 'Sizda bu turdagi kutayotgan so‘rov mavjud' }, 409);
+    }
+    console.error('[creator] Developer application failed:', error?.message || error);
+    return c.json({ error: 'Developer so‘rovini yuborib bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.get('/creator/notices', requireAuth, async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const notices = await c.env.DB.prepare(`
+      SELECT id, notice_type, message, read_at, created_at
+      FROM creator_notices WHERE user_id = ?
+      ORDER BY created_at DESC LIMIT 100
+    `).bind(c.get('user').id).all();
+    return c.json({ notices: notices.results || [] });
+  } catch (error) {
+    console.error('[creator] Could not load notices:', error?.message || error);
+    return c.json({ error: 'Bildirishnomalarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.patch('/creator/notices/:id/read', requireAuth, async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const result = await c.env.DB.prepare(`
+      UPDATE creator_notices SET read_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND user_id = ? AND read_at IS NULL
+    `).bind(c.req.param('id'), c.get('user').id).run();
+    return c.json({ success: true, updated: Number(result?.meta?.changes || 0) === 1 });
+  } catch (error) {
+    console.error('[creator] Could not mark notice as read:', error?.message || error);
+    return c.json({ error: 'Bildirishnomani yangilab bo‘lmadi' }, 500);
+  }
+});
+
+export default marketplaceApp;

@@ -39,6 +39,11 @@ import AboutPage from './pages/AboutPage.jsx';
 import NotificationsPage from './pages/NotificationsPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 import BundleDetailsPage from './pages/BundleDetailsPage.jsx';
+import MarketplacePage from './pages/MarketplacePage.jsx';
+import CreatorPortalPage from './pages/CreatorPortalPage.jsx';
+import CreatorAnalyticsPage from './pages/CreatorAnalyticsPage.jsx';
+import AddonsPage from './pages/AddonsPage.jsx';
+import CreatorLegalPage from './pages/CreatorLegalPage.jsx';
 
 // --- WALLET PAGES ---
 import WalletTopUpPage from './pages/WalletTopUpPage.jsx';
@@ -82,6 +87,7 @@ import AdminRate from './admin/AdminRate.jsx';
 import AdminPlatform from './admin/AdminPlatform.jsx';
 import AdminServer from './admin/AdminServer.jsx';
 import AdminTelegram from './admin/AdminTelegram.jsx';
+import AdminTelegramSubscriptions from './admin/AdminTelegramSubscriptions.jsx';
 import AdminApi from './admin/AdminApi.jsx';
 import AdminWebhooks from './admin/AdminWebhooks.jsx';
 import AdminBackend from './admin/AdminBackend.jsx';
@@ -103,6 +109,8 @@ import AdminPaymentRequests from './admin/AdminPaymentRequests.jsx';
 import AdminRecoveryReports from './admin/AdminRecoveryReports.jsx';
 import AdminIgnoreds from './admin/AdminIgnoreds.jsx';
 import AdminApiPlans from './admin/AdminApiPlans.jsx';
+import AdminCreatorRequests from './admin/AdminCreatorRequests.jsx';
+import AdminAddons from './admin/AdminAddons.jsx';
 
 // --- FOOTER PAGES ---
 import FooterAboutPage from '../footer/AboutPage.jsx';
@@ -142,6 +150,13 @@ export const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: 'setup', element: <SetupPage /> },
       { path: 'store', element: <StorePage /> },
+      { path: 'marketplace', element: <MarketplacePage /> },
+      { path: 'merchants', element: <ProtectedRoute><CreatorPortalPage type="merchant" /></ProtectedRoute> },
+      { path: 'addons', element: <AddonsPage /> },
+      { path: 'developer', element: <ProtectedRoute><CreatorPortalPage type="developer" /></ProtectedRoute> },
+      { path: 'creator/analytics', element: <ProtectedRoute><CreatorAnalyticsPage /></ProtectedRoute> },
+      { path: 'creator-terms/:type', element: <CreatorLegalPage /> },
+      { path: 'creator-privacy/:type', element: <CreatorLegalPage privacy /> },
       { path: 'categories', element: <CategoriesPage /> },
       { path: 'new-releases', element: <NewReleasesPage /> },
       { path: 'special-offers', element: <SpecialOffersPage /> },
@@ -182,7 +197,7 @@ export const router = createBrowserRouter([
       { path: 'events', element: <EventsPage /> },
       { path: 'support', element: <SupportPage /> },
       { path: 'about', element: <AboutPage /> },
-      { path: 'notifications', element: <NotificationsPage /> },
+      { path: 'notifications', element: <ProtectedRoute><NotificationsPage /></ProtectedRoute> },
       
       { path: 'footer/about', element: <FooterAboutPage /> },
       { path: 'footer/jobs', element: <FooterJobsPage /> },
@@ -220,6 +235,8 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <AdminDashboard /> },
       { path: 'games', element: <AdminGames /> },
+      { path: 'creator-requests', element: <AdminCreatorRequests /> },
+      { path: 'addons', element: <AdminAddons /> },
       { path: 'users', element: <AdminUsers /> },
       { path: 'ignoreds', element: <AdminIgnoreds /> },
       // ✅ YANGI ROUTE: Yangi foydalanuvchi qo'shish
@@ -235,6 +252,7 @@ export const router = createBrowserRouter([
       { path: 'platform', element: <AdminPlatform /> },
       { path: 'server', element: <AdminServer /> },
       { path: 'telegram', element: <AdminTelegram /> },
+      { path: 'telegram-subscriptions', element: <AdminTelegramSubscriptions /> },
       { path: 'api', element: <AdminApi /> },
       { path: 'api-plans', element: <AdminApiPlans /> },
       { path: 'webhooks', element: <AdminWebhooks /> },

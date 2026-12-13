@@ -7,6 +7,7 @@ import {
   generateFuzzSecureCode,
   generateFuzzSecureSecret,
   restoreExpiredUserBan,
+  unbanUser,
   verifyFuzzSecureCode,
 } from './fuzzSecure.js';
 
@@ -32,7 +33,7 @@ describe('Fuzz Secure', () => {
   });
 
   it('restores a custom role when a temporary ban expires', async () => {
-    let update;
+    let updates;
     const user = {
       id: 'target',
       role: 'banned',
@@ -45,14 +46,13 @@ describe('Fuzz Secure', () => {
       prepare(sql) {
         return {
           bind(...values) {
-            return {
-              run: async () => {
-                update = { sql, values };
-                return { meta: { changes: 1 } };
-              },
-            };
+            return { sql, values };
           },
         };
+      },
+      async batch(statements) {
+        updates = statements;
+        return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
       },
     };
 
@@ -60,30 +60,59 @@ describe('Fuzz Secure', () => {
 
     expect(restored.role).toBe('user');
     expect(restored.role_id).toBe('custom-role');
-    expect(update.values).toEqual(['target', expect.any(Number)]);
-    expect(update.sql).toContain('role_id = ban_previous_role_id');
+    expect(updates[0].values).toEqual(['target', expect.any(Number)]);
+    expect(updates[0].sql).toContain('role_id = ban_previous_role_id');
+    expect(updates[1].sql).toContain('UPDATE user_ban_history SET unbanned_at');
   });
 
   it('preserves the original custom role when banning a user', async () => {
-    const updates = [];
+    let updates;
     const db = {
       prepare(sql) {
         return {
           bind(...values) {
             return {
               first: async () => ({ role: 'user', role_id: 'custom-role' }),
-              run: async () => {
-                updates.push({ sql, values });
-                return { meta: { changes: 1 } };
-              },
+              sql,
+              values,
             };
           },
         };
+      },
+      async batch(statements) {
+        updates = statements;
+        return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
       },
     };
 
     expect(await banUser(db, 'target', { reason: 'Policy violation', expiresAt: null })).toBe(true);
     expect(updates[0].values).toEqual(['user', 'custom-role', 'Policy violation', null, 'target']);
+    expect(updates[1].sql).toContain('INSERT INTO user_ban_history');
+  });
+
+  it('records when a manually removed ban ends', async () => {
+    let updates;
+    const db = {
+      prepare(sql) {
+        return {
+          bind(...values) {
+            return {
+              first: async () => ({ role: 'banned' }),
+              sql,
+              values,
+            };
+          },
+        };
+      },
+      async batch(statements) {
+        updates = statements;
+        return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+      },
+    };
+
+    expect(await unbanUser(db, 'target')).toBe(true);
+    expect(updates[1].sql).toContain('UPDATE user_ban_history SET unbanned_at');
+    expect(updates[1].values).toEqual([expect.any(Number), 'target']);
   });
 
   it('does not let admins manage a banned account whose previous role was super admin', async () => {

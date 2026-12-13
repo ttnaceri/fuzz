@@ -7,6 +7,7 @@ import { useLanguage } from '../context/useLanguage.js';
 import { api } from '../services/api.js';
 import { formatPrice } from '../utils/formatters.js';
 import { PENDING_PROMO_CODE_KEY } from '../utils/promoCodeStorage.js';
+import GameActionContextMenu from '../common/GameActionContextMenu.jsx';
 
 export default function CartPage() {
   const { items, removeItem, clear } = useCart();
@@ -20,6 +21,7 @@ export default function CartPage() {
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoError, setPromoError] = useState('');
   const [promoLoading, setPromoLoading] = useState(false);
+  const [wishlistIds, setWishlistIds] = useState(new Set());
   const pendingPromoProcessed = useRef(false);
   const gameItems = items.filter((item) => !item.isBundle);
   const hasBundleItems = gameItems.length !== items.length;
@@ -65,6 +67,48 @@ export default function CartPage() {
     };
     if (items.length > 0) loadBundleGames();
   }, [items]);
+
+  useEffect(() => {
+    if (!user) {
+      setWishlistIds(new Set());
+      return undefined;
+    }
+
+    let active = true;
+    api.get(`/api/users/${user.id}/wishlist`)
+      .then((data) => {
+        if (active) setWishlistIds(new Set((data.games || []).map((game) => String(game.id))));
+      })
+      .catch((error) => {
+        if (active) toastError(error.message || t('library.wishlistLoadError'));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user, t, toastError]);
+
+  const handleToggleFavorite = async (game) => {
+    if (!user) {
+      toastError(t('wishlist.loginRequired'));
+      navigate('/login', { state: { from: '/cart' } });
+      return;
+    }
+    const gameId = String(game.id);
+    try {
+      if (wishlistIds.has(gameId)) {
+        await api.delete(`/api/wishlist/${user.id}/${game.id}`);
+        setWishlistIds((ids) => new Set([...ids].filter((id) => id !== gameId)));
+        success(t('wishlist.removed'));
+      } else {
+        await api.post('/api/wishlist', { gameId: game.id });
+        setWishlistIds((ids) => new Set([...ids, gameId]));
+        success(t('wishlist.added'));
+      }
+    } catch (error) {
+      toastError(error.message || t('common.error'));
+    }
+  };
 
   const handleCheckout = async () => {
     if (!user) {
@@ -200,6 +244,24 @@ export default function CartPage() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', maxWidth: '800px', margin: '0 auto' }}>
         {items.map((item) => {
           const games = bundleGamesMap[item.id] || [];
+          const menuActions = [];
+          if (!item.isBundle) {
+            const isFavorite = wishlistIds.has(String(item.id));
+            menuActions.push({
+              key: 'favorite',
+              label: t(isFavorite ? 'library.removeFavorite' : 'library.addFavorite'),
+              icon: isFavorite ? 'fa-heart-crack' : 'fa-heart',
+              onSelect: () => handleToggleFavorite(item),
+            });
+            menuActions.push({ key: 'separator-cart', separator: true });
+          }
+          menuActions.push({
+            key: 'remove-from-cart',
+            label: t('cart.remove'),
+            icon: 'fa-cart-arrow-down',
+            danger: true,
+            onSelect: () => removeItem(item.id),
+          });
           
           // Narxlarni hisoblash (savatda saqlangan finalPrice va price dan foydalanamiz)
           const discount = Number(item.discount) || 0;
@@ -208,7 +270,14 @@ export default function CartPage() {
           const hasDiscount = discount > 0;
 
           return (
-            <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', backgroundColor: '#241411', padding: '1rem', borderRadius: '8px', border: '1px solid #48201a' }}>
+            <GameActionContextMenu
+              as="div"
+              className="cart-game-card game-action-menu__host"
+              key={item.id}
+              label={t('library.moreActions')}
+              actions={menuActions}
+            >
+            <div className="cart-game-card__content" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', backgroundColor: '#241411', padding: '1rem', borderRadius: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                 {item.image ? (
                   <img src={item.image} alt={item.title} style={{ width: 100, height: 56, objectFit: 'cover', borderRadius: 4 }} />
@@ -267,6 +336,7 @@ export default function CartPage() {
                 </div>
               )}
             </div>
+            </GameActionContextMenu>
           );
         })}
 

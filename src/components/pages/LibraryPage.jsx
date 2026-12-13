@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../services/api.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { installOwnedGame } from '../services/desktopGameService.js';
 import useToast from '../hooks/useToast.js';
+import GameActionContextMenu from '../common/GameActionContextMenu.jsx';
 
 function getGameGenres(game) {
   const values = Array.isArray(game.genres)
@@ -26,6 +27,7 @@ function isGameUnavailable(game) {
 export default function LibraryPage() {
   const { user } = useAuth();
   const { t } = useLanguage();
+  const navigate = useNavigate();
   const isDesktopApp = Boolean(window.fuzzDesktop);
   const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +41,8 @@ export default function LibraryPage() {
   const [installStatusError, setInstallStatusError] = useState('');
   const [installingGameId, setInstallingGameId] = useState('');
   const [installError, setInstallError] = useState('');
+  const [wishlistIds, setWishlistIds] = useState(new Set());
+  const [wishlistError, setWishlistError] = useState('');
   const { success, error: toastError } = useToast();
 
   useEffect(() => {
@@ -89,6 +93,28 @@ export default function LibraryPage() {
     };
   }, [user, reloadKey, isDesktopApp, t]);
 
+  useEffect(() => {
+    if (!user) {
+      setWishlistIds(new Set());
+      setWishlistError('');
+      return undefined;
+    }
+
+    let active = true;
+    setWishlistError('');
+    api.get(`/api/users/${user.id}/wishlist`)
+      .then((data) => {
+        if (active) setWishlistIds(new Set((data.games || []).map((game) => String(game.id))));
+      })
+      .catch((error) => {
+        if (active) setWishlistError(error.message || t('library.wishlistLoadError'));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user, t]);
+
   const handleInstall = async (game, mode) => {
     const gameId = String(game.id);
     setInstallingGameId(gameId);
@@ -102,6 +128,46 @@ export default function LibraryPage() {
       toastError(error.message || t('common.error'));
     } finally {
       setInstallingGameId('');
+    }
+  };
+
+  const handleToggleFavorite = async (game) => {
+    const gameId = String(game.id);
+    try {
+      if (wishlistIds.has(gameId)) {
+        await api.delete(`/api/wishlist/${user.id}/${game.id}`);
+        setWishlistIds((ids) => new Set([...ids].filter((id) => id !== gameId)));
+        success(t('wishlist.removed'));
+      } else {
+        await api.post('/api/wishlist', { gameId: game.id });
+        setWishlistIds((ids) => new Set([...ids, gameId]));
+        success(t('wishlist.added'));
+      }
+    } catch (error) {
+      toastError(error.message || t('common.error'));
+    }
+  };
+
+  const handleRemoveFromAccount = async (game) => {
+    if (!window.confirm(`${t('library.removeFromAccountConfirm')}\n\n${game.title}`)) return;
+    try {
+      await api.delete(`/api/users/${user.id}/library/${game.id}`);
+      setGames((currentGames) => currentGames.filter((item) => String(item.id) !== String(game.id)));
+      setInstalledIds((ids) => new Set([...ids].filter((id) => id !== String(game.id))));
+      success(t('library.removeFromAccountSuccess'));
+    } catch (error) {
+      toastError(error.message || t('common.error'));
+    }
+  };
+
+  const handleDeleteInstalled = async (game) => {
+    if (!window.confirm(`${t('library.deleteInstalledConfirm')}\n\n${game.title}`)) return;
+    try {
+      await window.fuzzDesktop.removeInstalledGame(game.id);
+      setInstalledIds((ids) => new Set([...ids].filter((id) => id !== String(game.id))));
+      success(t('library.deleteInstalledSuccess'));
+    } catch (error) {
+      toastError(error.message || t('common.error'));
     }
   };
 
@@ -194,6 +260,7 @@ export default function LibraryPage() {
 
           {installStatusError && <p className="form-error" role="alert">{installStatusError}</p>}
           {installError && <p className="form-error" role="alert">{installError}</p>}
+          {wishlistError && <p className="form-error" role="alert">{wishlistError}</p>}
 
           {filteredGames.length === 0 ? (
             <div className="library-empty library-empty--filtered">
@@ -215,9 +282,69 @@ export default function LibraryPage() {
             <div className="library-grid">
               {filteredGames.map((game) => {
                 const gameGenres = getGameGenres(game);
+                const gameId = String(game.id);
+                const isInstalled = installedIds.has(gameId);
+                const installModes = [
+                  ...(game.has_local_install ? ['local'] : []),
+                  ...(game.has_web_install ? ['web'] : []),
+                ];
+                const menuActions = [];
+
+                if ((isDesktopApp && isInstalled) || (!isDesktopApp && game.has_web_install)) {
+                  menuActions.push({
+                    key: 'play',
+                    label: t('library.play'),
+                    icon: 'fa-play',
+                    onSelect: () => navigate(`/game/${game.id}/play`),
+                  });
+                }
+                if (isDesktopApp && !isInstalled) {
+                  installModes.forEach((mode) => {
+                    menuActions.push({
+                      key: `install-${mode}`,
+                      label: installModes.length === 1
+                        ? t('library.install')
+                        : t(mode === 'local' ? 'library.installLocal' : 'library.installWeb'),
+                      icon: 'fa-download',
+                      disabled: installingGameId === gameId || isGameUnavailable(game),
+                      onSelect: () => handleInstall(game, mode),
+                    });
+                  });
+                }
+                if (menuActions.length) menuActions.push({ key: 'separator-actions', separator: true });
+                menuActions.push({
+                  key: 'favorite',
+                  label: t(wishlistIds.has(gameId) ? 'library.removeFavorite' : 'library.addFavorite'),
+                  icon: wishlistIds.has(gameId) ? 'fa-heart-crack' : 'fa-heart',
+                  onSelect: () => handleToggleFavorite(game),
+                });
+                menuActions.push({ key: 'separator-account', separator: true });
+                menuActions.push({
+                  key: 'remove-account',
+                  label: t('library.removeFromAccount'),
+                  icon: 'fa-user-minus',
+                  danger: true,
+                  onSelect: () => handleRemoveFromAccount(game),
+                });
+                if (isDesktopApp && isInstalled) {
+                  menuActions.push({ key: 'separator-delete', separator: true });
+                  menuActions.push({
+                    key: 'delete-installed',
+                    label: t('library.deleteInstalled'),
+                    icon: 'fa-trash',
+                    danger: true,
+                    onSelect: () => handleDeleteInstalled(game),
+                  });
+                }
 
                 return (
-                  <article className="library-card" key={game.id}>
+                  <GameActionContextMenu
+                    as="article"
+                    className="library-card"
+                    key={game.id}
+                    label={t('library.moreActions')}
+                    actions={menuActions}
+                  >
                     {game.image ? (
                       <img className="library-card__image" src={game.image} alt={game.title} loading="lazy" />
                     ) : (
@@ -249,14 +376,14 @@ export default function LibraryPage() {
                         </button>
                       ) : installStatusError ? (
                         <span className="text-muted">{t('library.notInstalled')}</span>
-                      ) : installedIds.has(String(game.id)) ? (
+                      ) : isInstalled ? (
                         <Link to={`/game/${game.id}/play`} className="library-card__play">
                           <i className="fa-solid fa-play" aria-hidden="true" />
                           {t('library.play')}
                         </Link>
                       ) : (
                         <div style={{ display: 'grid', gap: '0.5rem' }}>
-                          {(game.has_local_install ? ['local'] : []).concat(game.has_web_install ? ['web'] : []).map((mode) => (
+                          {installModes.map((mode) => (
                             <button
                               className="library-card__play"
                               type="button"
@@ -278,7 +405,7 @@ export default function LibraryPage() {
                         </span>
                       )}
                     </div>
-                  </article>
+                  </GameActionContextMenu>
                 );
               })}
             </div>

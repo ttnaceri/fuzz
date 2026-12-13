@@ -11,6 +11,7 @@ import { useSound } from './hooks/useSound.js';
 import OfflineBanner from './common/OfflineBanner.jsx';
 import { isMobileDevice } from './utils/device.js';
 import DesktopTitleBar from './common/DesktopTitleBar.jsx';
+import CalculatorModal from './common/CalculatorModal.jsx';
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -87,12 +88,23 @@ export default function App() {
   const [isVisionIntroVisible, setIsVisionIntroVisible] = useState(false);
   const [visionPlaybackError, setVisionPlaybackError] = useState('');
   const [visionVideoReady, setVisionVideoReady] = useState(false);
+  const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const visionVideoRef = useRef(null);
   const visionVideoStartTimeoutRef = useRef(null);
   const visionModeRef = useRef(false);
   const visionModeChangedRef = useRef(false);
   const visionIntroRef = useRef(false);
   const visionVideoPositionRef = useRef(0);
+
+  useEffect(() => {
+    const handleCalculatorShortcut = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      setIsCalculatorOpen((open) => !open);
+    };
+    window.addEventListener('keydown', handleCalculatorShortcut, true);
+    return () => window.removeEventListener('keydown', handleCalculatorShortcut, true);
+  }, []);
 
   const stopVisionIntro = useCallback(() => {
     visionIntroRef.current = false;
@@ -150,6 +162,13 @@ export default function App() {
       if (!enabled) stopVisionIntro();
       return { success: true, enabled: visionModeRef.current };
     } catch (error) {
+      if (
+        enabled
+        && error?.name === 'AbortError'
+        && (!visionIntroRef.current || !visionModeRef.current)
+      ) {
+        return { success: true, enabled: false };
+      }
       if (enabled) {
         visionModeRef.current = false;
         stopVisionIntro();
@@ -218,6 +237,7 @@ export default function App() {
                   onEnterFuzzVision={() => requestFuzzVisionMode(true)}
                 />
                 <RouterProvider router={router} />
+                <CalculatorModal open={isCalculatorOpen} onClose={() => setIsCalculatorOpen(false)} />
                 <DisableContextMenu />
                 <DisablePageSelectAll />
                 <GlobalToastHost />

@@ -134,6 +134,7 @@
   gap: 1rem;
 }
 .library-card {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -142,6 +143,319 @@
   border-radius: var(--radius-lg);
   background: var(--color-card);
   box-shadow: var(--shadow-sm);
+}
+.game-action-menu__trigger {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  z-index: 2;
+  display: grid;
+  width: 2.25rem;
+  height: 2.25rem;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--radius-md);
+  background: rgba(16, 11, 10, 0.84);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--t-fast), background var(--t-fast);
+}
+.library-card:hover .game-action-menu__trigger,
+.library-card:focus-within .game-action-menu__trigger,
+.game-action-menu__trigger:focus-visible {
+  opacity: 1;
+}
+.game-action-menu__trigger:hover {
+  background: var(--color-primary);
+}
+.game-action-menu {
+  position: fixed;
+  z-index: 40000;
+  display: grid;
+  min-width: 220px;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 0.35rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.game-action-menu__item {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.55rem 0.7rem;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.game-action-menu__item:hover:not(:disabled),
+.game-action-menu__item:focus-visible {
+  background: var(--color-bg-alt);
+}
+.game-action-menu__item:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.game-action-menu__item.is-danger {
+  color: #ff7777;
+}
+.game-action-menu__item.is-danger:hover:not(:disabled) {
+  background: rgba(237, 85, 85, 0.12);
+}
+.game-action-menu__item i {
+  width: 1rem;
+  color: var(--color-primary);
+  text-align: center;
+}
+.game-action-menu__item.is-danger i {
+  color: inherit;
+}
+.game-action-menu__separator {
+  height: 1px;
+  margin: 0.3rem 0.45rem;
+  background: var(--color-border);
+}
+.game-action-menu__host {
+  position: relative;
+}
+.cart-game-card {
+  min-width: 0;
+  overflow: visible;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.cart-game-card > .cart-game-card__content {
+  overflow: hidden;
+  border-radius: inherit;
+}
+.cart-game-card .game-action-menu__trigger {
+  top: 0.5rem;
+  right: 0.5rem;
+}
+.discover-page {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.discover-page__intro,
+.discover-page__note {
+  color: var(--color-text-muted);
+  line-height: 1.6;
+}
+.discover-page__note {
+  padding: 0.8rem 1rem;
+  border-left: 3px solid var(--color-warning);
+  background: rgba(240, 180, 77, 0.08);
+}
+.discover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 1rem;
+}
+.discover-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-card);
+}
+.discover-card__image,
+.discover-card__placeholder {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--color-bg-alt);
+}
+.discover-card__placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--color-primary);
+  font-size: 2rem;
+}
+.discover-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 1rem;
+}
+.discover-card__body h3,
+.discover-card__body p {
+  margin: 0;
+}
+.discover-card__body p {
+  flex: 1;
+  color: var(--color-text-muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.discover-card__meta,
+.discover-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.discover-card__meta,
+.discover-card__body small {
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+.discover-card__footer strong {
+  color: var(--color-success);
+}
+.discover-filter {
+  display: grid;
+  max-width: 420px;
+  gap: 0.4rem;
+  margin: 1rem 0;
+  color: var(--color-text-muted);
+}
+.creator-panel {
+  display: grid;
+  max-width: 780px;
+  gap: 1rem;
+  margin: 1.25rem 0;
+  padding: 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-card);
+}
+.creator-panel h2,
+.creator-panel p {
+  margin: 0;
+}
+.creator-panel__links,
+.creator-tabs,
+.creator-review-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.creator-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  color: var(--color-text);
+}
+.creator-check input {
+  margin-top: 0.25rem;
+  accent-color: var(--color-primary);
+}
+.creator-form .form-group {
+  margin: 0;
+}
+.creator-asset-uploader {
+  display: grid;
+  gap: 0.5rem;
+}
+.creator-asset-uploader input {
+  max-width: 100%;
+  color: var(--color-text-muted);
+}
+.creator-review-list,
+.discover-purchases {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+.creator-review-list h2,
+.discover-purchases h2 {
+  margin-bottom: 0.25rem;
+}
+.creator-review-card,
+.creator-notice,
+.discover-purchase {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+}
+.creator-review-card--stacked {
+  align-items: stretch;
+  flex-direction: column;
+}
+.creator-review-card__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.creator-review-card__heading h2,
+.creator-review-card__heading p,
+.creator-review-card p {
+  margin: 0.35rem 0 0;
+}
+.creator-analytics__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  color: var(--color-text-muted);
+}
+.creator-analytics__metrics strong {
+  color: var(--color-text);
+}
+.creator-review-card__heading p,
+.creator-review-card small {
+  color: var(--color-text-muted);
+}
+.creator-review-card__image {
+  width: min(100%, 360px);
+  max-height: 200px;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+}
+.creator-review-details {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+.creator-review-details div {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.4fr) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.creator-review-details dt {
+  color: var(--color-text-muted);
+}
+.creator-review-details dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.creator-notice.is-unread {
+  border-color: var(--color-primary);
+}
+.creator-notice p {
+  margin: 0 0 0.4rem;
+}
+.creator-notice small {
+  color: var(--color-text-muted);
+}
+.discover-purchase-list {
+  display: grid;
+  gap: 0.5rem;
+}
+@media (max-width: 640px) {
+  .creator-review-card,
+  .creator-notice,
+  .discover-purchase,
+  .creator-review-card__heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
 }
 .library-card__image,
 .library-card__placeholder {
@@ -224,6 +538,11 @@
 .library-card__play:hover {
   color: #fff;
   filter: brightness(1.15);
+}
+@media (hover: none) {
+  .game-action-menu__trigger {
+    opacity: 1;
+  }
 }
 .library-empty {
   display: grid;

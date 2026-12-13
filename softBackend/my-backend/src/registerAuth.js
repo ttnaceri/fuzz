@@ -3,6 +3,7 @@ import { hashPassword } from './utils/password.js';
 import { createOpaqueToken, hashOpaqueToken } from './utils/oneTimeTokens.js';
 import { createUserSessionToken } from './utils/authState.js';
 import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
+import { ensureIgnoredUsersSchema, findIgnoredUserRule } from './utils/ignoredUsers.js';
 import {
   encryptFuzzSecureSecret,
   ensureFuzzSecureSchema,
@@ -25,6 +26,7 @@ export async function ensureRegisterTable(db) {
       session_token_hash TEXT NOT NULL UNIQUE,
       verification_token_hash TEXT NOT NULL UNIQUE,
       pending_secret TEXT,
+      telegram_username TEXT,
       verified_at INTEGER,
       used_at INTEGER,
       expires_at INTEGER NOT NULL,
@@ -32,6 +34,11 @@ export async function ensureRegisterTable(db) {
       created_at INTEGER NOT NULL
     )
   `).run();
+  try {
+    await db.prepare('ALTER TABLE registration_challenges ADD COLUMN telegram_username TEXT').run();
+  } catch (error) {
+    if (!String(error?.message || error).toLowerCase().includes('duplicate column name')) throw error;
+  }
   await db.prepare(`
     CREATE INDEX IF NOT EXISTS idx_registration_challenges_telegram
     ON registration_challenges (telegram_id, created_at)
@@ -77,16 +84,22 @@ async function getRegistrationSession(db, sessionToken, now = Date.now()) {
   `).bind(sessionHash, now).first();
 }
 
-export async function verifyRegistrationToken(db, token, telegramChatId = null, now = Date.now()) {
+export async function verifyRegistrationToken(db, token, telegramChatId = null, now = Date.now(), telegramUsername = null) {
   if (typeof token !== 'string' || !token) return false;
   await ensureRegisterTable(db);
   const tokenHash = await hashOpaqueToken(token);
   const challenge = await db.prepare(`
-    SELECT id, telegram_id, verified_at FROM registration_challenges
+    SELECT id, telegram_id, telegram_username, verified_at FROM registration_challenges
     WHERE verification_token_hash = ? AND used_at IS NULL AND verification_expires_at > ?
   `).bind(tokenHash, now).first();
   if (!challenge || (telegramChatId !== null && challenge.telegram_id !== String(telegramChatId))) {
     return false;
+  }
+  const normalizedTelegramUsername = String(telegramUsername || '').replace(/^@/, '').toLowerCase();
+  if (/^[a-z0-9_]{5,32}$/.test(normalizedTelegramUsername)) {
+    await db.prepare('UPDATE registration_challenges SET telegram_username = ? WHERE id = ?')
+      .bind(`@${normalizedTelegramUsername}`, challenge.id).run();
+    challenge.telegram_username = `@${normalizedTelegramUsername}`;
   }
   if (challenge.verified_at) return true;
   const result = await db.prepare(`
@@ -106,6 +119,9 @@ app.post('/auth/register/start', async (c) => {
     const normalizedTelegramId = String(telegramId || '').trim();
     if (!/^\d{6,15}$/.test(normalizedTelegramId)) {
       return c.json({ error: 'Noto‘g‘ri Telegram ID' }, 400);
+    }
+    if (await findIgnoredUserRule(c.env.DB, { telegram_id: normalizedTelegramId })) {
+      return c.json({ error: 'Bu Telegram akkaunt ro‘yxatdan o‘ta olmaydi' }, 403);
     }
 
     const existing = await c.env.DB.prepare('SELECT id FROM users WHERE telegram_id = ?')
@@ -199,6 +215,7 @@ app.post('/auth/register/secure-info', async (c) => {
   try {
     await ensureRegisterTable(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
+    await ensureIgnoredUsersSchema(c.env.DB);
     const { sessionToken } = await c.req.json();
     const challenge = await getRegistrationSession(c.env.DB, sessionToken);
     if (!challenge) return c.json({ error: 'Ro‘yxatdan o‘tish sessiyasi eskirgan' }, 410);
@@ -227,6 +244,7 @@ app.post('/auth/register/complete', async (c) => {
   try {
     await ensureRegisterTable(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
+    await ensureIgnoredUsersSchema(c.env.DB);
     const {
       sessionToken,
       username,
@@ -259,6 +277,14 @@ app.post('/auth/register/complete', async (c) => {
       return c.json({ error: 'Parol kamida 10 belgi bo‘lib, harf va raqamni o‘z ichiga olishi kerak' }, 400);
     }
     if (password !== confirmPassword) return c.json({ error: 'Parollar mos kelmadi' }, 400);
+    if (await findIgnoredUserRule(c.env.DB, {
+      username: normalizedUsername,
+      email: normalizedEmail,
+      telegram_id: challenge.telegram_id,
+      telegram_username: challenge.telegram_username,
+    })) {
+      return c.json({ error: 'Akkaunt bloklash qoidasi tufayli yaratilmaydi' }, 403);
+    }
     const existing = await c.env.DB.prepare(`
       SELECT id FROM users
       WHERE lower(fuzz_login) = lower(?) OR lower(email) = lower(?) OR telegram_id = ?
@@ -281,9 +307,9 @@ app.post('/auth/register/complete', async (c) => {
     const statements = [
       c.env.DB.prepare(`
         INSERT INTO users
-          (id, fuzz_login, username, email, password, role, telegram_id,
+          (id, fuzz_login, username, email, password, role, telegram_id, telegram_username,
             secure_secret, secure_enabled_at, secure_first_login_completed)
-        SELECT ?, ?, ?, ?, ?, 'user', ?, NULL, NULL, 1
+        SELECT ?, ?, ?, ?, ?, 'user', ?, ?, NULL, NULL, 1
         WHERE EXISTS (
           SELECT 1 FROM registration_challenges WHERE id = ? AND used_at = ?
         )
@@ -294,6 +320,7 @@ app.post('/auth/register/complete', async (c) => {
         normalizedEmail,
         passwordHash,
         challengeClaim.telegram_id,
+        challenge.telegram_username,
         challenge.id,
         claimId,
       ),

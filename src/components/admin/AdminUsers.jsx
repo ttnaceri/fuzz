@@ -104,6 +104,7 @@ export default function AdminUsers() {
                 <th style={{ padding: '1rem' }}>{t('admin.fuzzLogin')}</th>
                 <th style={{ padding: '1rem' }}>Email</th>
                 <th style={{ padding: '1rem' }}>Telegram ID</th>
+                <th style={{ padding: '1rem' }}>{t('admin.lastSeen')}</th>
                 <th style={{ padding: '1rem' }}>Role</th>
                 <th style={{ padding: '1rem' }}>Balance</th>
                 <th style={{ padding: '1rem' }}>{t('admin.fuzzSecure')}</th>
@@ -117,6 +118,12 @@ export default function AdminUsers() {
                   <td style={{ padding: '1rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
                   <td style={{ padding: '1rem' }}>{u.email}</td>
                   <td style={{ padding: '1rem' }}>{u.telegram_id || '—'}</td>
+                  <td style={{ padding: '1rem' }}>
+                    {Number.isFinite(Number(u.last_login_at || u.last_seen_at))
+                      && Number(u.last_login_at || u.last_seen_at) > 0
+                      ? new Date(Number(u.last_login_at || u.last_seen_at)).toLocaleString()
+                      : '—'}
+                  </td>
                   <td style={{ padding: '1rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>
                     {u.custom_role_name || u.role}
                     {u.role === 'banned' && (

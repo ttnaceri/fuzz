@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('fuzzDesktop', {
   controlWindow: (action) => ipcRenderer.invoke('fuzz:window-control', action),
   isWindowMaximized: () => ipcRenderer.invoke('fuzz:is-window-maximized'),
+  getStartupSetting: () => ipcRenderer.invoke('fuzz:get-startup-setting'),
+  setStartupSetting: (enabled) => ipcRenderer.invoke('fuzz:set-startup-setting', enabled),
   getFuzzVisionMode: () => ipcRenderer.invoke('fuzz:get-vision-mode'),
   setFuzzVisionMode: (enabled) => ipcRenderer.invoke('fuzz:set-vision-mode', enabled),
   onWindowState: (callback) => {
@@ -17,11 +19,13 @@ contextBridge.exposeInMainWorld('fuzzDesktop', {
   },
   setWindowMode: (mode) => ipcRenderer.invoke('fuzz:set-window-mode', mode),
   openGameWindow: (gameId) => ipcRenderer.invoke('fuzz:open-game-window', gameId),
+  recordRecentGame: (game) => ipcRenderer.invoke('fuzz:record-recent-game', game),
   closeGameWindow: () => ipcRenderer.invoke('fuzz:close-game-window'),
   ensureAccountData: (user) => ipcRenderer.invoke('fuzz:ensure-account-data', user),
   isGameInstalled: (gameId, title) => ipcRenderer.invoke('fuzz:is-game-installed', gameId, title),
   getInstalledGameMode: (gameId) => ipcRenderer.invoke('fuzz:get-installed-game-mode', gameId),
   launchInstalledGame: (gameId) => ipcRenderer.invoke('fuzz:launch-installed-game', gameId),
+  removeInstalledGame: (gameId) => ipcRenderer.invoke('fuzz:remove-installed-game', gameId),
   installGame: (game) => ipcRenderer.invoke('fuzz:install-game', game),
   installLocalGame: (game) => ipcRenderer.invoke('fuzz:install-local-game', game),
   setGamePlayerActive: (active) => ipcRenderer.invoke('fuzz:set-game-player-active', active),

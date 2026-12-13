@@ -1,7 +1,7 @@
 {
   "name": "fuzz",
   "private": true,
-  "version": "0.3.68",
+  "version": "0.3.70",
   "author": {
     "name": "Fuzz"
   },
@@ -50,6 +50,7 @@
     },
     "files": [
       "desktop/main.cjs",
+      "desktop/jump-list.cjs",
       "desktop/media-response.cjs",
       "desktop/fuzz-vision-shortcuts.cjs",
       "desktop/preload.cjs",

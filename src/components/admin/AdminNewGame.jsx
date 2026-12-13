@@ -5,7 +5,7 @@ import useToast from '../hooks/useToast.js';
 import ImageUploader from '../common/ImageUploader.jsx';
 
 export default function AdminNewGame() {
-  const [form, setForm] = useState({ title: '', price: '', genre: '', image: '', game_url: '', archive_url: '', company_id: '', release_date: '' });
+  const [form, setForm] = useState({ title: '', price: '', genre: '', image: '', game_url: '', archive_url: '', company_id: '', release_date: '', supports_mods: false });
   const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(false);
   const { success, error: toastError } = useToast();
@@ -79,6 +79,15 @@ export default function AdminNewGame() {
           <input type="url" value={form.archive_url} onChange={e => setForm({ ...form, archive_url: e.target.value })} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
           <small style={{ color: '#b9a6a2' }}>Arxiv faylni hostingga joylang va to'g'ridan-to'g'ri yuklab olish havolasini kiriting.</small>
         </div>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1rem', color: '#b9a6a2' }}>
+          <input
+            type="checkbox"
+            checked={form.supports_mods}
+            onChange={(event) => setForm({ ...form, supports_mods: event.target.checked })}
+          />
+          O‘yin modlarni qo‘llab-quvvatlaydi
+        </label>
 
         {/* Yangilangan Rasm qismi */}
         <div style={{ marginBottom: '1.5rem', backgroundColor: '#19100e', padding: '1rem', borderRadius: '4px', border: '1px dashed #48201a' }}>

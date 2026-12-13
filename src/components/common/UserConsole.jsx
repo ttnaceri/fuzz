@@ -11,6 +11,7 @@ const HELP = {
   whoami: 'Shows your username, Fuzz Login, role, Telegram ID, and email.',
   profile: 'Shows your local account profile summary.',
   balance: 'Shows your current Fuzz wallet balance.',
+  mybalance: 'Shows your current Fuzz wallet balance.',
   library: 'Lists games in your library.',
   wishlist: 'Lists games in your wishlist.',
   theme: 'Use "theme dark", "theme light", or "theme toggle".',
@@ -51,6 +52,11 @@ const OPENABLE_PAGES = {
   'wallet/history': '/purchases',
   'wallet/topup': '/wallet/topup',
   'wallet/refund': '/wallet/refund',
+  marketplace: '/marketplace',
+  merchants: '/merchants',
+  addons: '/addons',
+  developer: '/developer',
+  'creator/analytics': '/creator/analytics',
   promocodes: '/promocodes',
   purchases: '/purchases',
   profile: '/profile',
@@ -77,6 +83,7 @@ const COMMAND_COMPLETIONS = [
   { match: 'whoami', value: 'whoami', label: 'whoami' },
   { match: 'profile', value: 'profile', label: 'profile' },
   { match: 'balance', value: 'balance', label: 'balance' },
+  { match: '/mybalance', value: '/mybalance', label: '/mybalance' },
   { match: 'library', value: 'library', label: 'library' },
   { match: 'wishlist', value: 'wishlist', label: 'wishlist' },
   { match: 'theme', value: 'theme ', label: 'theme <dark|light|toggle>' },
@@ -96,6 +103,7 @@ const COMMAND_COMPLETIONS = [
   { match: 'clear', value: 'clear', label: 'clear' },
   { match: 'cls', value: 'cls', label: 'cls' },
   { match: 'open', value: 'open ', label: 'open <page>' },
+  { match: '/open', value: '/open ', label: '/open <page>' },
   { match: 'darkmode', value: 'darkmode ', label: 'darkmode <true|false>' },
 ];
 
@@ -124,13 +132,17 @@ function getAutocompleteSuggestions(input, userSuggestions) {
     }));
   }
 
-  const argumentMatch = input.match(/^(help|open|theme|language|lang|fuzzvision|darkmode|refill)\s+(.*)$/i);
+  const argumentMatch = input.match(/^(\/?)(help|open|theme|language|lang|fuzzvision|darkmode|refill)\s+(.*)$/i);
   if (argumentMatch) {
-    const [command, partial] = [argumentMatch[1].toLowerCase(), argumentMatch[2].toLowerCase()];
+    const [prefix, command, partial] = [
+      argumentMatch[1],
+      argumentMatch[2].toLowerCase(),
+      argumentMatch[3].toLowerCase(),
+    ];
     return (ARGUMENT_COMPLETIONS[command] || [])
       .filter((completion) => completion.toLowerCase().startsWith(partial))
       .map((completion) => ({
-        value: `${argumentMatch[1]} ${completion}`,
+        value: `${prefix}${argumentMatch[2]} ${completion}`,
         label: completion,
         kind: 'argument',
       }));
@@ -183,7 +195,7 @@ export default function UserConsole() {
   const navigate = useNavigate();
   const isMobileOrTablet = isMobileOrTabletDevice();
   const { theme, setTheme } = useTheme();
-  const { lang, setLang } = useLanguage();
+  const { lang, setLang, t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [input, setInput] = useState('');
@@ -400,8 +412,8 @@ export default function UserConsole() {
     setHistory((items) => [...items, { type: 'input', text: command }]);
     setInput('');
 
-    const normalized = command.toLowerCase();
-    const helpMatch = command.match(/^help(?:\s+["']?([^"']+)["']?)?$/i);
+    const normalized = command.toLowerCase().replace(/^\/(?=[a-z])/, '');
+    const helpMatch = command.match(/^\/?help(?:\s+["']?([^"']+)["']?)?$/i);
     if (helpMatch) {
       const topic = helpMatch[1]?.trim().toLowerCase();
       if (topic) {
@@ -476,15 +488,15 @@ export default function UserConsole() {
       appendOutput('Usage: language <uz|ru|en>');
       return;
     }
-    if (normalized === 'balance') {
+    if (normalized === 'balance' || normalized === 'mybalance') {
       setBusy(true);
       try {
         const result = await api.get('/api/auth/me');
         const balance = Number(result?.user?.balance);
         if (!Number.isFinite(balance)) throw new Error('Balance response was invalid.');
-        appendOutput(`Balance: $${balance.toFixed(2)} Fuzz.`);
+        appendOutput(t('userConsole.balance').replace('{balance}', balance.toFixed(2)));
       } catch (error) {
-        appendOutput(`Error: ${error.message}`);
+        appendOutput(t('userConsole.balanceError'));
       } finally {
         setBusy(false);
         inputRef.current?.focus();
@@ -527,7 +539,7 @@ export default function UserConsole() {
     if (openMatch) {
       const page = OPENABLE_PAGES[openMatch[1]];
       if (!page) {
-        appendOutput(`Unknown page "${openMatch[1]}". Use "help open" for available pages.`);
+        appendOutput(t('userConsole.unknownPage').replace('{page}', openMatch[1]));
         return;
       }
       await closeConsole();
@@ -535,7 +547,7 @@ export default function UserConsole() {
       return;
     }
     if (normalized === 'open' || normalized.startsWith('open ')) {
-      appendOutput('Usage: open <page_name>');
+      appendOutput(t('userConsole.openUsage'));
       return;
     }
     if (normalized === '/logout' || normalized === 'logout') {

@@ -24,6 +24,7 @@ const {
   ensureRuntimeLayout,
   getInstalledGameMode,
   isGameInstalled,
+  removeInstalledGame: removeInstalledGameFiles,
   resolveGameLauncherPath,
   resolveInstalledGameLaunchPath,
   resolveLocalGamePaths,
@@ -32,6 +33,7 @@ const {
 } = require('./runtime-layout.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
+const { buildFuzzJumpList, normalizeRecentGames } = require('./jump-list.cjs');
 const {
   isFuzzVisionExitInput,
   registerFuzzVisionShortcuts,
@@ -65,6 +67,7 @@ let splashWindow;
 let gameShortcutActive = false;
 let gamePlayerActive = false;
 let pendingOpenGameId = null;
+let pendingOpenPage = null;
 let gameWindowGameId = null;
 let mainWindowMode = 'login';
 let applicationStarted = false;
@@ -93,13 +96,24 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     const gameId = getOpenGameId(commandLine);
-    if (!gameId) return;
-    if (!applicationStarted) {
-      pendingOpenGameId = gameId;
+    if (gameId) {
+      if (!applicationStarted) {
+        pendingOpenGameId = gameId;
+        return;
+      }
+      openGamePlayerWindow(gameId).catch((error) => {
+        console.error('[desktop] Could not open game player window:', error);
+      });
       return;
     }
-    openGamePlayerWindow(gameId).catch((error) => {
-      console.error('[desktop] Could not open game player window:', error);
+    const page = getOpenPage(commandLine);
+    if (!page) return;
+    if (!applicationStarted) {
+      pendingOpenPage = page;
+      return;
+    }
+    openMainPage(page).catch((error) => {
+      console.error('[desktop] Could not open requested page:', error);
     });
   });
 
@@ -113,6 +127,7 @@ async function startApplication() {
   await ensureRuntimeLayout(runtimeRoot);
   applicationStarted = true;
   registerIpcHandlers();
+  await refreshFuzzJumpList();
 
   if (isUpdateCheck) {
     checkForUpdates(true);
@@ -141,8 +156,10 @@ async function startApplication() {
     return;
   }
 
-  mainWindow = createMainWindow('login');
-  await mainWindow.loadURL('fuzz://app/login');
+  const page = pendingOpenPage || getOpenPage(process.argv);
+  pendingOpenPage = null;
+  mainWindow = createMainWindow(page ? 'main' : 'login');
+  await mainWindow.loadURL(`fuzz://app/${page || 'login'}`);
 }
 
 function registerIpcHandlers() {
@@ -177,6 +194,28 @@ function registerIpcHandlers() {
     return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized());
   });
 
+  ipcMain.handle('fuzz:get-startup-setting', (event) => {
+    assertTrustedFrame(event);
+    if (process.platform !== 'win32') return { supported: false, enabled: false };
+    return { supported: true, enabled: Boolean(app.getLoginItemSettings().openAtLogin) };
+  });
+
+  ipcMain.handle('fuzz:set-startup-setting', (event, enabled) => {
+    assertTrustedFrame(event);
+    if (process.platform !== 'win32') {
+      throw new Error('Starting Fuzz with Windows is supported on Windows only.');
+    }
+    if (typeof enabled !== 'boolean') {
+      throw new Error('Startup setting must be enabled or disabled with a boolean value.');
+    }
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      path: process.execPath,
+      args: isPackaged ? [] : [app.getAppPath()],
+    });
+    return Boolean(app.getLoginItemSettings().openAtLogin);
+  });
+
   ipcMain.handle('fuzz:set-window-mode', (event, mode) => {
     assertTrustedFrame(event);
     return setMainWindowMode(mode);
@@ -195,6 +234,14 @@ function registerIpcHandlers() {
   ipcMain.handle('fuzz:open-game-window', async (event, gameId) => {
     assertTrustedFrame(event);
     return openGamePlayerWindow(gameId);
+  });
+
+  ipcMain.handle('fuzz:record-recent-game', async (event, game) => {
+    assertTrustedFrame(event);
+    const normalized = normalizeRecentGames([game])[0];
+    if (!normalized) throw new Error('A valid game ID and title are required.');
+    await persistRecentGame(normalized);
+    return true;
   });
 
   ipcMain.handle('fuzz:close-game-window', (event) => {
@@ -232,7 +279,21 @@ function registerIpcHandlers() {
     const launcherPath = await resolveInstalledGameLaunchPath(runtimeRoot, gameId);
     const error = await shell.openPath(launcherPath);
     if (error) throw new Error(`Could not open the game launcher: ${error}`);
+    try {
+      const manifest = JSON.parse(await fs.readFile(
+        path.join(runtimeRoot, 'games', 'manifests', `${gameId}.json`),
+        'utf8',
+      ));
+      await persistRecentGame({ id: gameId, title: manifest.title || gameId });
+    } catch (recordError) {
+      console.error('[desktop] Could not update recent games after launching a local game:', recordError);
+    }
     return true;
+  });
+
+  ipcMain.handle('fuzz:remove-installed-game', async (event, gameId) => {
+    assertTrustedFrame(event);
+    return removeInstalledGameFiles(runtimeRoot, gameId);
   });
 
   ipcMain.handle('fuzz:install-game', async (event, game) => {
@@ -836,6 +897,62 @@ function getOpenGameId(args) {
   const index = args.findIndex((argument) => argument === '--open-game');
   const rawId = index >= 0 ? args[index + 1] : '';
   return GAME_ID_PATTERN.test(String(rawId || '')) ? rawId : null;
+}
+
+const TASKBAR_PAGES = new Set(['store', 'library', 'community', 'friends', 'settings']);
+
+function getOpenPage(args) {
+  const index = args.findIndex((argument) => argument === '--open-page');
+  const page = index >= 0 ? String(args[index + 1] || '').toLowerCase() : '';
+  return TASKBAR_PAGES.has(page) ? page : null;
+}
+
+async function openMainPage(page) {
+  if (!TASKBAR_PAGES.has(page)) throw new Error('Invalid taskbar page.');
+  if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow('main');
+  setMainWindowMode('main');
+  await mainWindow.loadURL(`fuzz://app/${page}`);
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+async function refreshFuzzJumpList(recentGames) {
+  if (process.platform !== 'win32' || typeof app.setJumpList !== 'function') return;
+  let games = recentGames;
+  if (!games) {
+    try {
+      games = JSON.parse(await fs.readFile(path.join(runtimeRoot, 'config', 'recent-games.json'), 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        console.error('[desktop] Could not load recent games for the taskbar:', error);
+        games = [];
+      }
+    }
+  }
+  const categories = buildFuzzJumpList({
+    executablePath: process.execPath,
+    appPath: app.getAppPath(),
+    isPackaged,
+    recentGames: normalizeRecentGames(games),
+  });
+  const result = app.setJumpList(categories);
+  if (result !== 'ok') console.error('[desktop] Could not update the Windows taskbar jump list:', result);
+}
+
+async function persistRecentGame(game) {
+  const filePath = path.join(runtimeRoot, 'config', 'recent-games.json');
+  let existing = [];
+  try {
+    existing = JSON.parse(await fs.readFile(filePath, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const recentGames = normalizeRecentGames([
+    game,
+    ...normalizeRecentGames(existing).filter((item) => item.id !== game.id),
+  ]);
+  await fs.writeFile(filePath, `${JSON.stringify(recentGames, null, 2)}\n`);
+  await refreshFuzzJumpList(recentGames);
 }
 
 function createGamePlayerUrl(gameId) {

@@ -9,6 +9,7 @@ import { verifyToken } from '../utils/jwt.js';
 import { ensureFuzzLoginSchema } from '../utils/fuzzLogin.js';
 import { ensureFuzzSecureSchema, restoreExpiredUserBan } from '../utils/fuzzSecure.js';
 import { ensureAuthStateSchema } from '../utils/authState.js';
+import { ensureIgnoredUsersSchema, findIgnoredUserRule } from '../utils/ignoredUsers.js';
 
 export const ROLE_PERMISSION_KEYS = [
   'view_dashboard',
@@ -91,6 +92,8 @@ export function getAdminPermission(path, method) {
     ['/fuzz/api/admin/companies', 'manage_companies'],
     ['/fuzz/api/admin/all-games', 'manage_games'],
     ['/fuzz/api/admin/games', 'manage_games'],
+    ['/fuzz/api/admin/creator-applications', 'manage_games'],
+    ['/fuzz/api/admin/addons', 'manage_games'],
     ['/fuzz/api/admin/bundles', 'manage_bundles'],
     ['/fuzz/api/admin/events', 'manage_events'],
     ['/fuzz/api/admin/promocodes', 'manage_promocodes'],
@@ -150,9 +153,10 @@ export async function getAuthUser(c) {
     await ensureFuzzLoginSchema(c.env.DB);
     await ensureFuzzSecureSchema(c.env.DB);
     await ensureAuthStateSchema(c.env.DB);
+    await ensureIgnoredUsersSchema(c.env.DB);
     let user = await c.env.DB.prepare(`
       SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
-        users.balance, users.telegram_id, users.language, users.created_at,
+        users.balance, users.telegram_id, users.telegram_username, users.language, users.created_at,
         users.auth_version,
         users.secure_first_login_completed,
         CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,
@@ -165,6 +169,7 @@ export async function getAuthUser(c) {
 
     if (!user || !Number(user.secure_first_login_completed)
       || Number(payload.ver || 0) !== Number(user.auth_version || 0)) return null;
+    if (await findIgnoredUserRule(c.env.DB, user)) return null;
     const banState = await restoreExpiredUserBan(c.env.DB, user);
     if (!banState || banState.role === 'banned') return null;
     if (banState.role !== user.role || banState.role_id !== user.role_id) {

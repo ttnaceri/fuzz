@@ -18,12 +18,13 @@ origin and never exposes the Fuzz bearer token to that iframe. Configure that ex
 the game must not submit an arbitrary account ID. The Battle Face bridge sends only public profile
 fields (ID and nickname) for display and keeps its single-player mode available when the backend is offline.
 
-Apply the backend D1 migration before deploying the Worker:
+The existing production database has legacy migration names that do not match this checkout.
+Apply only the additive game-session migration rather than replaying unrelated historical migrations:
 
 ```powershell
 cd softBackend/my-backend
-npx wrangler d1 migrations apply fuzz-db --remote
-npx wrangler deploy
+npx wrangler d1 execute fuzz-db --remote --file migrations/0004_game_sessions.sql
+npx wrangler deploy --keep-vars
 ```
 
 `BOT_TOKEN` is an existing Worker secret used for the explicitly confirmed Break Menu

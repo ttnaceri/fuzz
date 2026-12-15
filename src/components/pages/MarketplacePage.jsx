@@ -107,6 +107,7 @@ export default function MarketplacePage() {
                     </div>
                     <h3>{item.title}</h3>
                     <p>{item.description}</p>
+                    {item.weapon_type && <small>{t('discover.weaponType')}: {item.weapon_type}</small>}
                     <small>{t('discover.seller')}: {item.seller_name}</small>
                     <small>{t('discover.itemId')}: <code>{item.id}</code></small>
                     <div className="discover-card__footer">

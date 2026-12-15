@@ -1,5 +1,4 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
-import UserConsole from './common/UserConsole.jsx';
 import MainLayout from './layouts/MainLayout.jsx';
 import AdminLayout from './layouts/AdminLayout.jsx';
 import AuthLayout from './layouts/AuthLayout.jsx';
@@ -78,6 +77,7 @@ import AdminNewUser from './admin/AdminNewUser.jsx'; // ✅ YANGI IMPORT
 import AdminUsers from './admin/AdminUsers.jsx';
 import AdminEditUser from './admin/AdminEditUser.jsx';
 import AdminOrders from './admin/AdminOrders.jsx';
+import AdminSpecialOrders from './admin/AdminSpecialOrders.jsx';
 import AdminReports from './admin/AdminReports.jsx';
 import AdminReviews from './admin/AdminReviews.jsx';
 import AdminCategories from './admin/AdminCategories.jsx';
@@ -220,7 +220,6 @@ export const router = createBrowserRouter([
       <ProtectedRoute>
         <>
           <GamePlayerPage />
-          <UserConsole />
         </>
       </ProtectedRoute>
     ),
@@ -243,6 +242,7 @@ export const router = createBrowserRouter([
       { path: 'new-user', element: <AdminNewUser /> },
       { path: 'edit-user', element: <AdminEditUser /> },
       { path: 'orders', element: <AdminOrders /> },
+      { path: 'special-orders', element: <AdminSpecialOrders /> },
       { path: 'reports', element: <AdminReports /> },
       { path: 'reviews', element: <AdminReviews /> },
       { path: 'categories', element: <AdminCategories /> },

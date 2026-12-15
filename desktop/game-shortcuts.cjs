@@ -28,8 +28,15 @@ function shouldBlockReloadOrFullscreenShortcut(input) {
   return Boolean((input.control || input.meta) && key === 'r' && !input.alt);
 }
 
+function shouldBlockCloseShortcut(input) {
+  if (input?.type !== 'keyDown') return false;
+  const key = String(input.key || '').toLowerCase();
+  return Boolean((input.control || input.meta) && key === 'w' && !input.alt);
+}
+
 module.exports = {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
   shouldBlockReloadOrFullscreenShortcut,
+  shouldBlockCloseShortcut,
 };

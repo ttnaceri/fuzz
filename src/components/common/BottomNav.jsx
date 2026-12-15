@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
-import { isMobileOrTabletDevice } from '../utils/device.js';
+import { isFuzzMobileApp } from '../utils/device.js';
 
 export default function BottomNav() {
   const navigate = useNavigate();
@@ -9,7 +9,7 @@ export default function BottomNav() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const toggleMenu = () => setIsMenuOpen(!isMenuOpen);
 
-  if (!isMobileOrTabletDevice()) return null;
+  if (!isFuzzMobileApp()) return null;
 
   const handleNewsClick = () => {
     window.open('https://t.me/updateDevNews', '_blank', 'noopener,noreferrer');

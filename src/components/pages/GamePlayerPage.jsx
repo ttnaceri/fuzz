@@ -3,7 +3,6 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import { api } from '../services/api.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
-import { playNotificationSound } from '../hooks/useSound.js';
 import { isMobileDevice } from '../utils/device.js';
 import { config } from '../config/config.js';
 
@@ -218,154 +217,6 @@ function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, onReturn, onClos
 }
 
 // ==========================================
-// VIRTUAL CONSOLE (ON-SCREEN GAMEPAD)
-// ==========================================
-const DEFAULT_CONSOLE_SETTINGS = {
-  enabled: true,
-  scale: 1,
-  opacity: 0.7,
-  showDpad: true,
-  showActions: true,
-  showShoulders: true,
-  showMenuButtons: true,
-  portraitLayout: false, // Portrait rejimi (pastga joylashadi)
-};
-
-function VirtualConsole({ settings, onInput }) {
-  if (!settings.enabled) return null;
-
-  const base = 60 * settings.scale;
-  const isPortrait = settings.portraitLayout;
-
-  // Uslublar
-  const dpadStyle = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gridTemplateRows: 'repeat(3, 1fr)', gap: '4px', width: base * 3, height: base * 3, userSelect: 'none' };
-  const btnStyle = (bg) => ({ width: base, height: base, backgroundColor: bg, borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#fff', fontWeight: 'bold', fontSize: `${base * 0.4}px`, userSelect: 'none', opacity: settings.opacity, touchAction: 'none' });
-  
-  const actionBtn = (label, color) => <button style={btnStyle(color)} onPointerDown={(e) => { e.preventDefault(); onInput(label, true); }} onPointerUp={() => onInput(label, false)} onPointerLeave={() => onInput(label, false)}>{label}</button>;
-  const shoulderBtn = (label) => <button style={{ width: base * 2, height: base * 0.6, backgroundColor: '#555', borderRadius: '8px', color: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', fontWeight: 'bold', opacity: settings.opacity, touchAction: 'none' }} onPointerDown={(e) => { e.preventDefault(); onInput(label, true); }} onPointerUp={() => onInput(label, false)} onPointerLeave={() => onInput(label, false)}>{label}</button>;
-
-  // Joylashuv uslublari
-  const containerStyle = isPortrait 
-    ? { position: 'absolute', bottom: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', padding: '10px 20px', pointerEvents: 'none', zIndex: 50 }
-    : { position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 50 };
-
-  const dpadContainerStyle = isPortrait
-    ? { display: 'flex', flexDirection: 'column', gap: '10px', pointerEvents: 'auto' }
-    : { position: 'absolute', bottom: '20px', left: '20px', display: 'flex', flexDirection: 'column', gap: '10px', pointerEvents: 'auto' };
-
-  const actionContainerStyle = isPortrait
-    ? { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px', pointerEvents: 'auto' }
-    : { position: 'absolute', bottom: '20px', right: '20px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px', pointerEvents: 'auto' };
-
-  return (
-    <div style={containerStyle}>
-      {/* Chap tomon (D-Pad) */}
-      <div style={dpadContainerStyle}>
-        {settings.showShoulders && !isPortrait && <div style={{ display: 'flex', gap: '10px' }}>{shoulderBtn('L1')}{shoulderBtn('L2')}</div>}
-        {settings.showDpad && (
-          <div style={dpadStyle}>
-             <div />
-             <button style={{ ...btnStyle('#333'), borderRadius: '8px 8px 0 0' }} onPointerDown={(e) => { e.preventDefault(); onInput('Up', true); }} onPointerUp={() => onInput('Up', false)} onPointerLeave={() => onInput('Up', false)}>↑</button>
-             <div />
-             <button style={{ ...btnStyle('#333'), borderRadius: '8px 0 0 8px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Left', true); }} onPointerUp={() => onInput('Left', false)} onPointerLeave={() => onInput('Left', false)}>←</button>
-             <div style={{ ...btnStyle('#222'), borderRadius: '8px' }} />
-             <button style={{ ...btnStyle('#333'), borderRadius: '0 8px 8px 0' }} onPointerDown={(e) => { e.preventDefault(); onInput('Right', true); }} onPointerUp={() => onInput('Right', false)} onPointerLeave={() => onInput('Right', false)}>→</button>
-             <div />
-             <button style={{ ...btnStyle('#333'), borderRadius: '0 0 8px 8px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Down', true); }} onPointerUp={() => onInput('Down', false)} onPointerLeave={() => onInput('Down', false)}>↓</button>
-             <div />
-          </div>
-        )}
-      </div>
-
-      {/* O'ng tomon (A/B/X/Y va Start/Select) */}
-      <div style={actionContainerStyle}>
-        {settings.showShoulders && isPortrait && <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>{shoulderBtn('R1')}{shoulderBtn('R2')}</div>}
-        {settings.showActions && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', transform: 'rotate(-45deg)', margin: isPortrait ? '10px 10px 10px 0' : '10px 20px 20px 0' }}>
-             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('Y', '#f0b44d')}</div>
-             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('B', '#ed5555')}</div>
-             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('X', '#4a90e2')}</div>
-             <div style={{ transform: 'rotate(45deg)' }}>{actionBtn('A', '#43b581')}</div>
-          </div>
-        )}
-        {settings.showMenuButtons && (
-          <div style={{ display: 'flex', gap: '10px' }}>
-             <button style={{ ...btnStyle('#444'), borderRadius: '20px', width: base * 1.5, height: base * 0.6, fontSize: '12px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Select', true); }} onPointerUp={() => onInput('Select', false)} onPointerLeave={() => onInput('Select', false)}>Select</button>
-             <button style={{ ...btnStyle('#444'), borderRadius: '20px', width: base * 1.5, height: base * 0.6, fontSize: '12px' }} onPointerDown={(e) => { e.preventDefault(); onInput('Start', true); }} onPointerUp={() => onInput('Start', false)} onPointerLeave={() => onInput('Start', false)}>Start</button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ==========================================
-// SOZLAMALAR MENYUSI
-// ==========================================
-function ConsoleSettingsModal({ settings, setSettings, onClose }) {
-  const update = (key, value) => {
-    const newSettings = { ...settings, [key]: value };
-    setSettings(newSettings);
-    localStorage.setItem('fuzz_console_settings', JSON.stringify(newSettings));
-  };
-
-  return (
-    <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', backdropFilter: 'blur(5px)' }}>
-      <div style={{ backgroundColor: '#241411', padding: '2rem', borderRadius: '12px', border: '1px solid #48201a', width: '90%', maxWidth: '500px', color: '#f5eeee' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-          <h2 style={{ margin: 0, color: '#f0b44d' }}><i className="fa-solid fa-gamepad"></i> Konsol Sozlamalari</h2>
-          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#b9a6a2', fontSize: '1.5rem', cursor: 'pointer' }}><i className="fa-solid fa-xmark"></i></button>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>Konsolni yoqish</span>
-            <input type="checkbox" checked={settings.enabled} onChange={(e) => update('enabled', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
-          </label>
-
-          <div>
-            <label style={{ display: 'block', marginBottom: '0.5rem' }}>Tugmalar hajmi ({settings.scale.toFixed(1)}x)</label>
-            <input type="range" min="0.5" max="2.5" step="0.1" value={settings.scale} onChange={(e) => update('scale', parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#8a1200' }} />
-          </div>
-
-          <div>
-            <label style={{ display: 'block', marginBottom: '0.5rem' }}>Shaffoflik ({Math.round(settings.opacity * 100)}%)</label>
-            <input type="range" min="0.1" max="1" step="0.1" value={settings.opacity} onChange={(e) => update('opacity', parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#8a1200' }} />
-          </div>
-
-          <div style={{ borderTop: '1px solid #48201a', paddingTop: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Portrait (Tik) joylashuv</span>
-              <input type="checkbox" checked={settings.portraitLayout} onChange={(e) => update('portraitLayout', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Yo'nalish (D-Pad)</span>
-              <input type="checkbox" checked={settings.showDpad} onChange={(e) => update('showDpad', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Harakat tugmalari (A/B/X/Y)</span>
-              <input type="checkbox" checked={settings.showActions} onChange={(e) => update('showActions', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Yelka tugmalari (L1/R1)</span>
-              <input type="checkbox" checked={settings.showShoulders} onChange={(e) => update('showShoulders', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Menyu tugmalari (Start/Select)</span>
-              <input type="checkbox" checked={settings.showMenuButtons} onChange={(e) => update('showMenuButtons', e.target.checked)} style={{ width: '20px', height: '20px', accentColor: '#8a1200' }} />
-            </label>
-          </div>
-        </div>
-
-        <button onClick={onClose} style={{ width: '100%', marginTop: '2rem', padding: '0.8rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>
-          Saqlash va Yopish
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ==========================================
 // ASOSIY GAME PLAYER PAGE
 // ==========================================
 export default function GamePlayerPage() {
@@ -374,7 +225,9 @@ export default function GamePlayerPage() {
   const { t } = useLanguage();
   const userId = user?.id;
   const translateRef = useRef(t);
-  translateRef.current = t;
+  useEffect(() => {
+    translateRef.current = t;
+  }, [t]);
   const navigate = useNavigate();
   const isDesktopApp = Boolean(window.fuzzDesktop);
   const isMobileWeb = !isDesktopApp && isMobileDevice();
@@ -384,38 +237,17 @@ export default function GamePlayerPage() {
   const [gameUrl, setGameUrl] = useState('');
   const [gameTitle, setGameTitle] = useState('');
   const [gameLoadMs, setGameLoadMs] = useState(null);
-  const [showOverlayNotice, setShowOverlayNotice] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [shortcutError, setShortcutError] = useState('');
   const [secondsPlayed, setSecondsPlayed] = useState(0);
   const [isBreakMenuOpen, setIsBreakMenuOpen] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [consoleSettings, setConsoleSettings] = useState(() => {
-    try {
-      const saved = localStorage.getItem('fuzz_console_settings');
-      return saved ? { ...DEFAULT_CONSOLE_SETTINGS, ...JSON.parse(saved) } : DEFAULT_CONSOLE_SETTINGS;
-    } catch { return DEFAULT_CONSOLE_SETTINGS; }
-  });
 
   const iframeRef = useRef(null);
-  const gameContainerRef = useRef(null);
-  const fullscreenContainerRef = useRef(null);
   const loadedGameRef = useRef({ id: null, userId: null, url: '' });
   const playedSecondsRef = useRef(0);
   const gameLoadStartedAtRef = useRef(null);
   const reportedSecondsRef = useRef(0);
   const playTimeReportInFlightRef = useRef(false);
-  const overlayNoticeShownRef = useRef(null);
-  const overlayNoticeTimeoutRef = useRef(null);
-
-  useEffect(() => () => {
-    if (overlayNoticeTimeoutRef.current) {
-      clearTimeout(overlayNoticeTimeoutRef.current);
-    }
-  }, []);
 
   const handleGameLoaded = () => {
     if (gameLoadStartedAtRef.current !== null) {
@@ -432,30 +264,19 @@ export default function GamePlayerPage() {
     } catch (identityError) {
       console.error('[GamePlayer] Could not send public game identity:', identityError);
     }
-    if (overlayNoticeShownRef.current === id) return;
-    overlayNoticeShownRef.current = id;
     if (isDesktopApp) {
       window.fuzzDesktop.recordRecentGame({ id, title: gameTitle || id }).catch((error) => {
         console.error('[GamePlayer] Could not update taskbar recent games:', error);
       });
     }
-    if (overlayNoticeTimeoutRef.current) {
-      clearTimeout(overlayNoticeTimeoutRef.current);
-    }
-    setShowOverlayNotice(true);
-    playNotificationSound({ allowBeforeInteraction: true });
-    overlayNoticeTimeoutRef.current = setTimeout(() => {
-      setShowOverlayNotice(false);
-      overlayNoticeTimeoutRef.current = null;
-    }, 5000);
   };
 
   useEffect(() => {
     if (!userId) { navigate('/login'); return; }
     if (!isDesktopApp && !isMobileWeb) return;
+    let active = true;
 
     if (isDesktopApp && !isStandaloneGameWindow) {
-      let active = true;
       if (loadedGameRef.current.id !== id || loadedGameRef.current.userId !== userId) {
         setLoading(true);
       }
@@ -472,7 +293,6 @@ export default function GamePlayerPage() {
       return () => { active = false; };
     }
 
-    let active = true;
     const isNewGame = loadedGameRef.current.id !== id || loadedGameRef.current.userId !== userId;
     if (isNewGame) {
       setLoading(true);
@@ -523,7 +343,6 @@ export default function GamePlayerPage() {
 
   useEffect(() => {
     if (!isDesktopApp || !gameUrl) return undefined;
-    let active = true;
     const unsubscribeToggle = window.fuzzDesktop.onBreakMenuToggle(() => {
       setIsBreakMenuOpen((previous) => {
         const next = !previous;
@@ -532,28 +351,31 @@ export default function GamePlayerPage() {
       });
     });
     const unsubscribeError = window.fuzzDesktop.onBreakMenuShortcutError(() => {
-      if (active) setShortcutError('Shift+Tab boshqa dastur tomonidan ishlatilmoqda.');
+      console.error('[GamePlayer] Break Menu shortcut is already used by another application.');
     });
 
     window.fuzzDesktop.setGamePlayerActive(true)
-      .then((available) => {
-        if (active && !available) {
-          setShortcutError('Shift+Tab boshqa dastur tomonidan ishlatilmoqda.');
-        }
-      })
+      .then(() => {})
       .catch((shortcutErrorResult) => {
-        if (active) setShortcutError(shortcutErrorResult.message || t('common.error'));
+        console.error('[GamePlayer] Could not activate Break Menu shortcut:', shortcutErrorResult);
       });
 
     return () => {
-      active = false;
       unsubscribeToggle();
       unsubscribeError();
       window.fuzzDesktop.setGamePlayerActive(false).catch((shortcutErrorResult) => {
         console.error('[GamePlayer] Could not release Shift+Tab shortcut:', shortcutErrorResult);
       });
     };
-  }, [gameUrl, isDesktopApp, t]);
+  }, [gameUrl, isDesktopApp]);
+
+  useEffect(() => {
+    if (!isDesktopApp) return undefined;
+    window.fuzzDesktop.setBreakMenuWindowMode(isBreakMenuOpen).catch((error) => {
+      console.error('[GamePlayer] Could not resize Break Menu window:', error);
+    });
+    return undefined;
+  }, [isBreakMenuOpen, isDesktopApp]);
 
   useEffect(() => {
     if (!gameUrl || !iframeRef.current) return undefined;
@@ -679,12 +501,6 @@ export default function GamePlayerPage() {
   }, [isBreakMenuOpen]);
 
   useEffect(() => {
-    const updateFullscreenState = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', updateFullscreenState);
-    return () => document.removeEventListener('fullscreenchange', updateFullscreenState);
-  }, []);
-
-  useEffect(() => {
     if (!gameUrl || isBreakMenuOpen) return;
     const interval = setInterval(() => {
       playedSecondsRef.current += 1;
@@ -719,21 +535,6 @@ export default function GamePlayerPage() {
     };
   }, [id]);
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      fullscreenContainerRef.current?.requestFullscreen();
-    } else {
-      document.exitFullscreen();
-    }
-  };
-
-  const reloadGame = () => {
-    if (iframeRef.current) {
-      gameLoadStartedAtRef.current = performance.now();
-      iframeRef.current.src = iframeRef.current.src;
-    }
-  };
-
   const handleReturn = () => {
     if (document.fullscreenElement) document.exitFullscreen();
     if (isDesktopApp && isStandaloneGameWindow) {
@@ -744,14 +545,6 @@ export default function GamePlayerPage() {
       return;
     }
     navigate('/library');
-  };
-
-  const handleConsoleInput = (key, isPressed) => {
-    // Bu joyda iframe ga postMessage yuborish mumkin:
-    // if (iframeRef.current && iframeRef.current.contentWindow) {
-    //   iframeRef.current.contentWindow.postMessage({ type: 'gamepad', key, isPressed }, '*');
-    // }
-    console.log(`[Console] ${key}: ${isPressed ? 'Pressed' : 'Released'}`);
   };
 
   if (!isDesktopApp && !isMobileWeb) {
@@ -766,83 +559,9 @@ export default function GamePlayerPage() {
   if (loading) return <div style={{ color: '#fff', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{t('game.launching')}</div>;
   if (error) return <div style={{ color: '#ed5555', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{error}</div>;
 
-  const latestNetwork = networkSamples[networkSamples.length - 1];
-
   return (
-    <div ref={fullscreenContainerRef} style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: '#000', overflow: 'hidden', zIndex: 9999, display: 'flex', flexDirection: 'column' }}>
-      
-      {/* Tepa panel */}
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: isMobileWeb ? 'wrap' : 'nowrap', gap: '0.5rem', padding: isMobileWeb ? '0.45rem' : '0.8rem 1rem', backgroundColor: 'rgba(16, 11, 10, 0.75)', backdropFilter: 'blur(4px)', zIndex: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: isMobileWeb ? '0.45rem' : '1rem', minWidth: 0 }}>
-          <button onClick={handleReturn} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <i className="fa-solid fa-arrow-left"></i> Orqaga
-          </button>
-          <span style={{ color: '#8a1200', fontWeight: 'bold' }}>{gameTitle || id}</span>
-          <span style={{ color: '#43b581', fontSize: '0.9rem' }}><i className="fa-solid fa-clock"></i> {Math.floor(secondsPlayed / 60)}m {secondsPlayed % 60}s</span>
-        </div>
-        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <span title="Taxminiy internet tezligi" style={{ alignSelf: 'center', color: latestNetwork?.online ? '#43b581' : '#ed5555', fontSize: '0.85rem', padding: '0 0.4rem' }}>
-            <i className="fa-solid fa-wifi"></i>{' '}
-            {latestNetwork?.downlink == null ? '—' : `${latestNetwork.downlink.toFixed(1)} Mbps`}
-          </span>
-          <button onClick={() => setIsSettingsOpen(true)} title="Konsol Sozlamalari" style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
-            <i className="fa-solid fa-gear"></i>
-          </button>
-
-          <button onClick={reloadGame} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
-            <i className="fa-solid fa-rotate-right"></i>
-          </button>
-          <button onClick={toggleFullscreen} style={{ background: 'transparent', color: '#f5eeee', border: '1px solid #48201a', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer' }}>
-            <i className={`fa-solid ${isFullscreen ? 'fa-compress' : 'fa-expand'}`}></i>
-          </button>
-          <button onClick={() => setIsBreakMenuOpen(true)} style={{ background: '#8a1200', color: '#fff', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
-            <i className="fa-solid fa-pause"></i> {isMobileWeb ? 'Menu' : 'Break Menu'}
-          </button>
-        </div>
-      </div>
-      {shortcutError && (
-        <p role="alert" style={{ position: 'absolute', top: 64, right: 16, zIndex: 20, color: '#f0b44d', background: '#100b0a', padding: '0.5rem 0.75rem', borderRadius: 4 }}>
-          {shortcutError}
-        </p>
-      )}
-      {showOverlayNotice && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            position: 'absolute',
-            top: '5rem',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 30,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.85rem',
-            width: 'min(440px, calc(100vw - 2rem))',
-            boxSizing: 'border-box',
-            padding: '0.9rem 1.1rem',
-            color: '#f5eeee',
-            background: 'rgba(24, 15, 12, 0.94)',
-            border: '1px solid #6a3428',
-            borderRadius: '10px',
-            boxShadow: '0 12px 36px rgba(0, 0, 0, 0.55)',
-          }}
-        >
-          <img
-            src="/image/logo.png"
-            alt="Fuzz"
-            style={{ width: 42, height: 42, objectFit: 'contain', flex: '0 0 auto' }}
-          />
-          <span style={{ fontSize: '0.95rem', lineHeight: 1.45 }}>
-            Access Fuzz Overlay while playing.
-            <br />
-            Press <strong style={{ color: '#f0b44d' }}>Shift + Tab</strong>.
-          </span>
-        </div>
-      )}
-
-      {/* O'yin maydoni */}
-      <div ref={gameContainerRef} style={{ flex: 1, width: '100%', height: '100%', position: 'relative' }}>
+    <div style={{ position: 'fixed', inset: 0, backgroundColor: '#000', overflow: 'hidden', zIndex: 9999 }}>
+      <div style={{ width: '100%', height: '100%' }}>
         <iframe
           ref={iframeRef}
           src={gameUrl}
@@ -851,9 +570,6 @@ export default function GamePlayerPage() {
           style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
           allowFullScreen
         />
-        
-        {/* Virtual Konsol */}
-        <VirtualConsole settings={consoleSettings} onInput={handleConsoleInput} />
       </div>
 
       {/* Break Menu Overlay */}
@@ -873,14 +589,6 @@ export default function GamePlayerPage() {
         </div>
       )}
 
-      {/* Sozlamalar Oynasi */}
-      {isSettingsOpen && (
-        <ConsoleSettingsModal 
-          settings={consoleSettings} 
-          setSettings={setConsoleSettings} 
-          onClose={() => setIsSettingsOpen(false)} 
-        />
-      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { api } from '../services/api.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
@@ -24,12 +24,12 @@ export default function AdminUsers() {
     }
   };
 
-  const loadUsers = () => {
+  const loadUsers = useCallback(() => {
     setLoading(true);
     api.get('/api/admin/users')
       .then(data => { setUsers(data.users || []); setLoading(false); })
       .catch(() => { toastError("Foydalanuvchilarni yuklashda xato"); setLoading(false); });
-  };
+  }, [toastError]);
 
   const banUser = async (event) => {
     event.preventDefault();
@@ -79,7 +79,10 @@ export default function AdminUsers() {
     }
   };
 
-  useEffect(() => { loadUsers(); }, []);
+  useEffect(() => {
+    const timeout = setTimeout(() => { void loadUsers(); }, 0);
+    return () => clearTimeout(timeout);
+  }, [loadUsers]);
 
   return (
     <div style={{ maxWidth: 1400 }}>
@@ -97,34 +100,34 @@ export default function AdminUsers() {
 
       {loading ? <p style={{ color: '#b9a6a2' }}>Yuklanmoqda...</p> : (
         <div style={{ backgroundColor: '#241411', borderRadius: '8px', border: '1px solid #48201a', overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
             <thead style={{ backgroundColor: '#19100e', color: '#b9a6a2' }}>
               <tr>
-                <th style={{ padding: '1rem' }}>Username</th>
-                <th style={{ padding: '1rem' }}>{t('admin.fuzzLogin')}</th>
-                <th style={{ padding: '1rem' }}>Email</th>
-                <th style={{ padding: '1rem' }}>Telegram ID</th>
-                <th style={{ padding: '1rem' }}>{t('admin.lastSeen')}</th>
-                <th style={{ padding: '1rem' }}>Role</th>
-                <th style={{ padding: '1rem' }}>Balance</th>
-                <th style={{ padding: '1rem' }}>{t('admin.fuzzSecure')}</th>
-                <th style={{ padding: '1rem' }}>Amal</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>Username</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.fuzzLogin')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>Email</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>Telegram ID</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.lastSeen')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>Role</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>Balance</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.fuzzSecure')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>Amal</th>
               </tr>
             </thead>
             <tbody>
               {users.map(u => (
                 <tr key={u.id} style={{ borderTop: '1px solid #48201a', color: '#f5eeee' }}>
-                  <td style={{ padding: '1rem' }}>{u.username}</td>
-                  <td style={{ padding: '1rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
-                  <td style={{ padding: '1rem' }}>{u.email}</td>
-                  <td style={{ padding: '1rem' }}>{u.telegram_id || '—'}</td>
-                  <td style={{ padding: '1rem' }}>
+                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.username}</td>
+                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
+                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.email}</td>
+                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.telegram_id || '—'}</td>
+                  <td style={{ padding: '0.65rem 0.75rem' }}>
                     {Number.isFinite(Number(u.last_login_at || u.last_seen_at))
                       && Number(u.last_login_at || u.last_seen_at) > 0
                       ? new Date(Number(u.last_login_at || u.last_seen_at)).toLocaleString()
                       : '—'}
                   </td>
-                  <td style={{ padding: '1rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>
+                  <td style={{ padding: '0.65rem 0.75rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>
                     {u.custom_role_name || u.role}
                     {u.role === 'banned' && (
                       <small style={{ display: 'block', marginTop: '0.35rem', color: '#b9a6a2' }}>
@@ -134,8 +137,8 @@ export default function AdminUsers() {
                       </small>
                     )}
                   </td>
-                  <td style={{ padding: '1rem', color: '#43b581' }}>${u.balance}</td>
-                  <td style={{ padding: '1rem', color: u.secure_enabled_at ? '#43b581' : '#f0b44d' }}>
+                  <td style={{ padding: '0.65rem 0.75rem', color: '#43b581' }}>${u.balance}</td>
+                  <td style={{ padding: '0.65rem 0.75rem', color: u.secure_enabled_at ? '#43b581' : '#f0b44d' }}>
                     {u.secure_enabled_at ? t('admin.secureEnabled') : t('admin.secureNotEnabled')}
                     {u.secure_enabled_at && (
                       <button
@@ -148,7 +151,7 @@ export default function AdminUsers() {
                       </button>
                     )}
                   </td>
-                  <td style={{ padding: '1rem' }}>
+                  <td style={{ padding: '0.65rem 0.75rem' }}>
                     <Link to="/admin/edit-user" style={{ color: '#f0b44d', textDecoration: 'none' }}>
                       <i className="fa-solid fa-pen"></i> Tahrirlash
                     </Link>

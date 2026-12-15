@@ -44,6 +44,7 @@ const {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
   shouldBlockReloadOrFullscreenShortcut,
+  shouldBlockCloseShortcut,
 } = require('./game-shortcuts.cjs');
 
 protocol.registerSchemesAsPrivileged([
@@ -59,7 +60,7 @@ const rendererRoot = isPackaged
   ? path.join(runtimeRoot, 'bin', 'resources')
   : path.resolve(__dirname, '..', 'dist');
 const isUpdateCheck = process.argv.includes('--check-for-updates');
-const GAME_SHORTCUT = 'Shift+Tab';
+const GAME_SHORTCUTS = ['Shift+Tab', 'Shift+F1', 'Shift+Alt+F1'];
 const GAME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 let mainWindow;
@@ -355,6 +356,16 @@ function registerIpcHandlers() {
     }
 
     return !gameWindow?.isFocused() || registerGameShortcut();
+  });
+
+  ipcMain.handle('fuzz:set-break-menu-window-mode', (event, enabled) => {
+    assertTrustedFrame(event);
+    if (!gameWindow || gameWindow.isDestroyed()) return false;
+    if (typeof enabled !== 'boolean') throw new Error('Break Menu window mode must be boolean.');
+    const [width, height] = enabled ? [900, 600] : [1440, 900];
+    gameWindow.setSize(width, height);
+    gameWindow.center();
+    return true;
   });
 }
 
@@ -711,6 +722,7 @@ function createMainWindow(initialMode = 'login') {
     if (
       shouldBlockDeveloperToolsShortcut(input)
       || shouldBlockReloadOrFullscreenShortcut(input)
+      || shouldBlockCloseShortcut(input)
     ) {
       event.preventDefault();
     }
@@ -780,6 +792,7 @@ async function openGamePlayerWindow(gameId) {
       shouldBlockDeveloperToolsShortcut(input)
       || shouldBlockReloadOrFullscreenShortcut(input)
       || shouldBlockGameRestartShortcut(input, gamePlayerActive)
+      || shouldBlockCloseShortcut(input)
     ) {
       event.preventDefault();
     }
@@ -1065,17 +1078,21 @@ async function createWindowsGameShortcut(paths) {
 
 function registerGameShortcut() {
   if (gameShortcutActive) return true;
-  gameShortcutActive = globalShortcut.register(GAME_SHORTCUT, () => {
+  const registered = GAME_SHORTCUTS.filter((shortcut) => globalShortcut.register(shortcut, () => {
     if (gamePlayerActive && gameWindow?.isFocused()) {
       gameWindow.webContents.send('fuzz:toggle-break-menu');
     }
-  });
+  }));
+  gameShortcutActive = registered.length === GAME_SHORTCUTS.length;
+  if (!gameShortcutActive) {
+    registered.forEach((shortcut) => globalShortcut.unregister(shortcut));
+  }
   return gameShortcutActive;
 }
 
 function unregisterGameShortcut() {
   if (!gameShortcutActive) return;
-  globalShortcut.unregister(GAME_SHORTCUT);
+  GAME_SHORTCUTS.forEach((shortcut) => globalShortcut.unregister(shortcut));
   gameShortcutActive = false;
 }
 

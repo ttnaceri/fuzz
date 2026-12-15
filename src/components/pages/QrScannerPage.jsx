@@ -53,13 +53,15 @@ export default function QrScannerPage() {
   const [accountSecureError, setAccountSecureError] = useState('');
   const [accountSecureSetupRequired, setAccountSecureSetupRequired] = useState(false);
   const [showAccountCode, setShowAccountCode] = useState(true);
+  const [cameraRequested, setCameraRequested] = useState(false);
 
   useEffect(() => {
-    setShowAccountCode(true);
+    const timeout = setTimeout(() => setShowAccountCode(true), 0);
+    return () => clearTimeout(timeout);
   }, [user?.id]);
 
   useEffect(() => {
-    if (!isPhone) return undefined;
+    if (!isPhone || !cameraRequested) return undefined;
     scanningRef.current = true;
     let cancelled = false;
 
@@ -67,7 +69,11 @@ export default function QrScannerPage() {
       scanningRef.current = false;
       if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
       if (streamRef.current) {
-        streamRef.current.getTracks().forEach(t => { try { t.stop(); } catch {} });
+        streamRef.current.getTracks().forEach(track => {
+          try { track.stop(); } catch (stopError) {
+            console.error('[qr-scanner] Could not stop camera track:', stopError);
+          }
+        });
         streamRef.current = null;
       }
     };
@@ -136,7 +142,9 @@ export default function QrScannerPage() {
         video.srcObject = stream;
         video.setAttribute('playsinline', 'true');
         video.muted = true;
-        await video.play().catch(() => {});
+        await video.play().catch((playError) => {
+          console.error('[qr-scanner] Could not start camera preview:', playError);
+        });
         setCameraReady(true);
         rafRef.current = requestAnimationFrame(tick);
       } catch (err) {
@@ -157,9 +165,7 @@ export default function QrScannerPage() {
     startCamera();
 
     return cleanup;
-    // MUHIM: dependency faqat navigate va toastError — scanningRef orqali boshqariladi
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [navigate]);
+  }, [cameraRequested, isPhone, navigate, toastError]);
 
   useEffect(() => {
     if (!secureSeed) return undefined;
@@ -233,7 +239,35 @@ export default function QrScannerPage() {
         Kamerani kompyuteringizdagi Fuzz QR kodiga qarating.
       </p>
 
-      {error ? (
+      {!cameraRequested ? (
+        <button
+          type="button"
+          onClick={() => {
+            setError('');
+            setCameraRequested(true);
+          }}
+          style={{
+            width: '100%',
+            maxWidth: '400px',
+            minHeight: '220px',
+            border: '2px solid #f0b44d',
+            borderRadius: '16px',
+            background: '#241411',
+            color: '#f5eeee',
+            cursor: 'pointer',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '1rem',
+            padding: '2rem',
+          }}
+        >
+          <i className="fa-solid fa-camera" style={{ fontSize: '3.5rem', color: '#f0b44d' }} />
+          <strong style={{ fontSize: '1.35rem', textAlign: 'center' }}>{t('auth.qrScannerPrompt')}</strong>
+          <span style={{ color: '#b9a6a2' }}>{t('auth.qrScannerStart')}</span>
+        </button>
+      ) : error ? (
         <div style={{ color: '#ed5555', backgroundColor: 'rgba(237,85,85,0.1)', padding: '1rem', borderRadius: '8px', border: '1px solid #ed5555', maxWidth: '360px', textAlign: 'center' }}>
           <i className="fa-solid fa-camera-slash" style={{ fontSize: '2rem', display: 'block', marginBottom: '0.5rem' }} />
           {error}

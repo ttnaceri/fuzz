@@ -54,6 +54,40 @@ const normalizePermissions = (permissions) => (
 );
 const permissionsAreValid = (permissions) => permissions.every((permission) => ROLE_PERMISSION_KEYS.includes(permission));
 
+async function ensureColumn(db, table, column, definition) {
+  const columns = await db.prepare(`PRAGMA table_info(${table})`).all();
+  if ((columns.results || []).some((entry) => entry.name === column)) return;
+  await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+}
+
+async function ensurePaymentMethodSchema(db) {
+  await ensureColumn(db, 'payment_methods', 'provider', 'TEXT NOT NULL DEFAULT ""');
+  await ensureColumn(db, 'payment_methods', 'api_key', 'TEXT NOT NULL DEFAULT ""');
+  await ensureColumn(db, 'payment_methods', 'api_secret', 'TEXT NOT NULL DEFAULT ""');
+  await ensureColumn(db, 'payment_methods', 'callback_url', 'TEXT NOT NULL DEFAULT ""');
+}
+
+async function ensurePaymentReceiptSchema(db) {
+  await ensureColumn(db, 'payments', 'amount_uzs', 'REAL');
+  await ensureColumn(db, 'payments', 'payment_method', 'TEXT');
+  await ensureColumn(db, 'payments', 'card_last4', 'TEXT');
+  await ensureColumn(db, 'payments', 'payment_request_id', 'TEXT');
+  await ensureColumn(db, 'payments', 'receipt_number', 'TEXT');
+}
+
+async function ensureSpecialOrdersSchema(db) {
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS special_orders (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      product TEXT NOT NULL,
+      currency TEXT NOT NULL,
+      repeat_count INTEGER NOT NULL DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `).run();
+}
+
 function creatorDecisionText(type, decision, language, note) {
   const messages = {
     uz: {
@@ -868,9 +902,9 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
       statements.push(c.env.DB.prepare(`
         INSERT INTO marketplace_items (
           id, seller_id, title, description, item_type, game_id,
-          price, image_url, asset_key, status
+          price, image_url, asset_key, weapon_type, status
         )
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active' WHERE changes() = 1
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active' WHERE changes() = 1
       `).bind(
         itemId,
         application.user_id,
@@ -881,6 +915,7 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
         request.price,
         request.imageUrl,
         application.asset_key,
+        request.weaponType || '',
       ));
     }
 
@@ -942,6 +977,7 @@ adminApp.get('/admin/addons', async (c) => {
     const addons = await c.env.DB.prepare(`
       SELECT addons.id, addons.game_id, games.title AS game_title,
         addons.title, addons.description, addons.image_url, addons.asset_key,
+        addons.mod_type, addons.weapon_type,
         addons.created_at
       FROM addons JOIN games ON games.id = addons.game_id
       ORDER BY addons.created_at DESC
@@ -957,7 +993,7 @@ adminApp.get('/admin/addons', async (c) => {
 adminApp.post('/admin/addons', async (c) => {
   try {
     await ensureMarketplaceSchema(c.env.DB);
-    const { gameId, title, description, imageUrl, assetKey } = await c.req.json();
+    const { gameId, title, description, imageUrl, assetKey, modType, weaponType } = await c.req.json();
     const user = c.get('user');
     if (!gameId || !title || !assetKey) return c.json({ error: 'O‘yin, nom va mod faylini kiriting' }, 400);
     const game = await c.env.DB.prepare(
@@ -976,10 +1012,15 @@ adminApp.post('/admin/addons', async (c) => {
     const addonId = crypto.randomUUID();
     await c.env.DB.batch([
       c.env.DB.prepare(`
-        INSERT INTO addons (id, game_id, title, description, image_url, asset_key)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO addons (
+          id, game_id, title, description, image_url, asset_key,
+          mod_type, weapon_type
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(addonId, String(gameId), String(title).trim().slice(0, 160),
-        String(description || '').trim().slice(0, 3000), String(imageUrl || '').slice(0, 2048), String(assetKey)),
+        String(description || '').trim().slice(0, 3000), String(imageUrl || '').slice(0, 2048),
+        String(assetKey), ['hud', 'vehicle', 'weapon', 'other'].includes(modType) ? modType : 'other',
+        modType === 'weapon' ? String(weaponType || '').trim().slice(0, 160) : ''),
       c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
         .bind(String(assetKey), user.id),
     ]);
@@ -1540,6 +1581,7 @@ adminApp.delete('/admin/stars-rates/:id', async (c) => {
 // ==========================================
 adminApp.get('/admin/payment-methods', async (c) => {
   try {
+    await ensurePaymentMethodSchema(c.env.DB);
     const methods = await c.env.DB.prepare('SELECT * FROM payment_methods').all();
     return c.json({ methods: methods.results || [] });
   } catch (err) { return c.json({ methods: [] }); }
@@ -1547,20 +1589,22 @@ adminApp.get('/admin/payment-methods', async (c) => {
 
 adminApp.post('/admin/payment-methods', async (c) => {
   try {
-    const { name, logo_url, api_url, enabled, discount } = await c.req.json();
+    await ensurePaymentMethodSchema(c.env.DB);
+    const { name, logo_url, api_url, enabled, discount, provider, api_key, api_secret, callback_url } = await c.req.json();
     if (!name) return c.json({ error: 'Nomni kiriting!' }, 400);
     const id = crypto.randomUUID();
-    await c.env.DB.prepare('INSERT INTO payment_methods (id, name, logo_url, api_url, enabled, discount) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, name, logo_url || '', api_url || '', enabled ? 1 : 0, parseInt(discount) || 0).run();
+    await c.env.DB.prepare('INSERT INTO payment_methods (id, name, logo_url, api_url, enabled, discount, provider, api_key, api_secret, callback_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, name, logo_url || '', api_url || '', enabled ? 1 : 0, parseInt(discount) || 0, provider || '', api_key || '', api_secret || '', callback_url || '').run();
     return c.json({ message: "To'lov usuli qo'shildi!", id }, 201);
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
 
 adminApp.put('/admin/payment-methods/:id', async (c) => {
   try {
-    const { name, logo_url, api_url, enabled, discount } = await c.req.json();
-    await c.env.DB.prepare('UPDATE payment_methods SET name = ?, logo_url = ?, api_url = ?, enabled = ?, discount = ? WHERE id = ?')
-      .bind(name, logo_url || '', api_url || '', enabled ? 1 : 0, parseInt(discount) || 0, c.req.param('id')).run();
+    await ensurePaymentMethodSchema(c.env.DB);
+    const { name, logo_url, api_url, enabled, discount, provider, api_key, api_secret, callback_url } = await c.req.json();
+    await c.env.DB.prepare('UPDATE payment_methods SET name = ?, logo_url = ?, api_url = ?, enabled = ?, discount = ?, provider = ?, api_key = ?, api_secret = ?, callback_url = ? WHERE id = ?')
+      .bind(name, logo_url || '', api_url || '', enabled ? 1 : 0, parseInt(discount) || 0, provider || '', api_key || '', api_secret || '', callback_url || '', c.req.param('id')).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
@@ -1570,6 +1614,52 @@ adminApp.delete('/admin/payment-methods/:id', async (c) => {
     await c.env.DB.prepare('DELETE FROM payment_methods WHERE id = ?').bind(c.req.param('id')).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
+});
+
+adminApp.get('/admin/special-orders', async (c) => {
+  const user = c.get('user');
+  if (user?.role !== 'super_admin') return c.json({ error: 'Super admin ruxsati kerak' }, 403);
+  try {
+    await ensureSpecialOrdersSchema(c.env.DB);
+    const orders = await c.env.DB.prepare('SELECT * FROM special_orders ORDER BY created_at DESC').all();
+    return c.json({ orders: orders.results || [] });
+  } catch (error) {
+    return c.json({ error: 'Special orderlarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/special-orders', async (c) => {
+  const user = c.get('user');
+  if (user?.role !== 'super_admin') return c.json({ error: 'Super admin ruxsati kerak' }, 403);
+  try {
+    await ensureSpecialOrdersSchema(c.env.DB);
+    const body = await c.req.json();
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : '';
+    const product = typeof body.product === 'string' ? body.product.trim().slice(0, 160) : '';
+    const currency = typeof body.currency === 'string' ? body.currency.trim().toUpperCase().slice(0, 12) : '';
+    const repeatCount = Math.max(1, Math.min(100, Number(body.repeatCount) || 1));
+    if (!title || !product || !currency) return c.json({ error: 'Nom, mahsulot va valyutani kiriting' }, 400);
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare(`
+      INSERT INTO special_orders (id, title, product, currency, repeat_count)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(id, title, product, currency, repeatCount).run();
+    return c.json({ id }, 201);
+  } catch (error) {
+    return c.json({ error: 'Special order yaratib bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.delete('/admin/special-orders/:id', async (c) => {
+  const user = c.get('user');
+  if (user?.role !== 'super_admin') return c.json({ error: 'Super admin ruxsati kerak' }, 403);
+  try {
+    await ensureSpecialOrdersSchema(c.env.DB);
+    await c.env.DB.prepare('DELETE FROM special_orders WHERE id = ?').bind(c.req.param('id')).run();
+    return c.json({ success: true });
+  } catch (error) {
+    return c.json({ error: 'Special orderni o‘chirib bo‘lmadi' }, 500);
+  }
 });
 
 // ==========================================
@@ -1716,6 +1806,7 @@ adminApp.get('/admin/payment-requests', async (c) => {
 
 adminApp.post('/admin/payment-requests/approve', async (c) => {
   try {
+    await ensurePaymentReceiptSchema(c.env.DB);
     const { ids } = await c.req.json();
     if (!ids || !Array.isArray(ids) || ids.length === 0) {
       return c.json({ error: 'So\'rovlar tanlanmagan' }, 400);
@@ -1756,9 +1847,24 @@ adminApp.post('/admin/payment-requests/approve', async (c) => {
       const currentBalance = Number(user.balance) || 0;
       const newBalance = round2(currentBalance + amountUsd);
 
+      const receiptNumber = `FUZZ-${Date.now().toString().slice(-8)}-${id.slice(0, 6).toUpperCase()}`;
       await c.env.DB.batch([
         c.env.DB.prepare('UPDATE users SET balance = ? WHERE id = ?').bind(newBalance, user.id),
-        c.env.DB.prepare('INSERT INTO payments (id, user_id, amount_usd, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)').bind(crypto.randomUUID(), user.id, amountUsd),
+        c.env.DB.prepare(`
+          INSERT INTO payments (
+            id, user_id, amount_usd, amount_uzs, payment_method,
+            card_last4, payment_request_id, receipt_number, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        `).bind(
+          crypto.randomUUID(),
+          user.id,
+          amountUsd,
+          finalAmountUzs,
+          request.method || 'card',
+          request.card_last4 || '',
+          id,
+          receiptNumber,
+        ),
         c.env.DB.prepare('DELETE FROM payment_requests WHERE id = ?').bind(id)
       ]);
 
@@ -1770,7 +1876,7 @@ adminApp.post('/admin/payment-requests/approve', async (c) => {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               chat_id: user.telegram_id,
-              text: `✅ To'lovingiz tasdiqlandi!\n\nMiqdor: ${finalAmountUzs.toLocaleString()} so'm (~$${amountUsd})${bonusText}${uzumText}\nYangi balans: $${newBalance}`,
+              text: `✅ Fuzz to‘lov cheki\n\nChek: ${receiptNumber}\nTo‘lov usuli: ${request.method || 'card'}\nMiqdor: ${finalAmountUzs.toLocaleString()} so‘m (~$${amountUsd})${bonusText}${uzumText}\nKarta: **** ${request.card_last4 || '----'}\nYangi balans: $${newBalance}\nVaqt: ${new Date().toLocaleString('uz-UZ')}`,
             }),
           });
         } catch (e) {}

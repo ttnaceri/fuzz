@@ -2,12 +2,14 @@ import { useState, useEffect } from 'react';
 import { api } from '../services/api.js';
 import useToast from '../hooks/useToast.js';
 import ImageUploader from '../common/ImageUploader.jsx';
+import { useLanguage } from '../context/useLanguage.js';
 
 export default function AdminPayments() {
   const [methods, setMethods] = useState([]);
   const [editMethod, setEditMethod] = useState(null);
-  const [form, setForm] = useState({ name: '', logo_url: '', api_url: '', enabled: 0, discount: 0 });
+  const [form, setForm] = useState({ name: '', logo_url: '', api_url: '', enabled: 0, discount: 0, provider: '', api_key: '', api_secret: '', callback_url: '' });
   const { success, error: toastError } = useToast();
+  const { t } = useLanguage();
 
   const loadMethods = () => {
     api.get('/api/admin/payment-methods').then(data => setMethods(data.methods || [])).catch(() => {});
@@ -19,16 +21,16 @@ export default function AdminPayments() {
     e.preventDefault();
     try {
       await api.post('/api/admin/payment-methods', form);
-      success("To'lov usuli qo'shildi!");
+      success(t('admin.paymentProviderCreated'));
       loadMethods();
-      setForm({ name: '', logo_url: '', api_url: '', enabled: 0, discount: 0 });
+      setForm({ name: '', logo_url: '', api_url: '', enabled: 0, discount: 0, provider: '', api_key: '', api_secret: '', callback_url: '' });
     } catch { toastError("Xato"); }
   };
 
   const handleUpdate = async () => {
     try {
       await api.put(`/api/admin/payment-methods/${editMethod.id}`, editMethod);
-      success("Yangilandi!");
+      success(t('admin.paymentProviderUpdated'));
       setEditMethod(null);
       loadMethods();
     } catch { toastError("Xato"); }
@@ -38,32 +40,48 @@ export default function AdminPayments() {
     if (!window.confirm("O'chirishni tasdiqlaysizmi?")) return;
     try {
       await api.delete(`/api/admin/payment-methods/${id}`);
-      success("O'chirildi!"); loadMethods();
+      success(t('admin.paymentProviderDeleted')); loadMethods();
     } catch { toastError("Xato"); }
   };
 
   return (
     <div>
-      <h1 style={{ color: '#f5eeee', marginBottom: '1.5rem' }}>To'lov Usullari</h1>
+      <h1 style={{ color: '#f5eeee', marginBottom: '1.5rem' }}>{t('admin.paymentProviders')}</h1>
 
       {/* Yangi qo'shish formasi */}
       <form onSubmit={handleAdd} style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', marginBottom: '2rem', display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: '150px' }}>
-          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>Nomi</label>
+          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderName')}</label>
           <input type="text" value={form.name} onChange={e => setForm({...form, name: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
         </div>
         <div style={{ flex: 1, minWidth: '150px' }}>
-          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>API URL</label>
+          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderApiUrl')}</label>
           <input type="text" value={form.api_url} onChange={e => setForm({...form, api_url: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} placeholder="https://..." />
         </div>
         <div style={{ flex: 1, minWidth: '100px' }}>
-          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>Chegirma (%)</label>
+          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderDiscount')}</label>
           <input type="number" value={form.discount} onChange={e => setForm({...form, discount: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+        </div>
+        <div style={{ flex: 1, minWidth: '150px' }}>
+          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderType')}</label>
+          <input type="text" value={form.provider} onChange={e => setForm({...form, provider: e.target.value})} placeholder="TopIt" style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+        </div>
+        <div style={{ flex: 1, minWidth: '150px' }}>
+          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderApiKey')}</label>
+          <input type="text" value={form.api_key} onChange={e => setForm({...form, api_key: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+        </div>
+        <div style={{ flex: 1, minWidth: '150px' }}>
+          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderApiSecret')}</label>
+          <input type="password" value={form.api_secret} onChange={e => setForm({...form, api_secret: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+        </div>
+        <div style={{ flex: 1, minWidth: '150px' }}>
+          <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderCallback')}</label>
+          <input type="url" value={form.callback_url} onChange={e => setForm({...form, callback_url: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
         </div>
         <div style={{ flex: 2, minWidth: '200px' }}>
           <ImageUploader label="Logo" value={form.logo_url} onChange={(url) => setForm({...form, logo_url: url})} />
         </div>
-        <button type="submit" style={{ padding: '0.8rem 1.5rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>Qo'shish</button>
+        <button type="submit" style={{ padding: '0.8rem 1.5rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>{t('admin.paymentProviderCreate')}</button>
       </form>
 
       {/* Ro'yxat */}
@@ -100,6 +118,22 @@ export default function AdminPayments() {
             <div style={{ marginBottom: '1rem' }}>
               <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>Nomi</label>
               <input type="text" value={editMethod.name} onChange={e => setEditMethod({...editMethod, name: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+            </div>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderType')}</label>
+              <input type="text" value={editMethod.provider || ''} onChange={e => setEditMethod({...editMethod, provider: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+            </div>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderApiKey')}</label>
+              <input type="text" value={editMethod.api_key || ''} onChange={e => setEditMethod({...editMethod, api_key: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+            </div>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderApiSecret')}</label>
+              <input type="password" value={editMethod.api_secret || ''} onChange={e => setEditMethod({...editMethod, api_secret: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
+            </div>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>{t('admin.paymentProviderCallback')}</label>
+              <input type="url" value={editMethod.callback_url || ''} onChange={e => setEditMethod({...editMethod, callback_url: e.target.value})} style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }} />
             </div>
             <div style={{ marginBottom: '1rem' }}>
               <label style={{ color: '#b9a6a2', fontSize: '0.8rem', display: 'block', marginBottom: '0.3rem' }}>API URL</label>

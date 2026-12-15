@@ -18,6 +18,7 @@ export default function CreatorPortalPage({ type }) {
   const [status, setStatus] = useState(EMPTY_STATUS);
   const [games, setGames] = useState([]);
   const [companies, setCompanies] = useState([]);
+  const [mods, setMods] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -27,6 +28,7 @@ export default function CreatorPortalPage({ type }) {
     description: '',
     price: '',
     itemType: 'skin',
+    weaponType: '',
     gameId: '',
     imageUrl: '',
     assetKey: '',
@@ -37,7 +39,17 @@ export default function CreatorPortalPage({ type }) {
     releaseDate: '',
     supportsMods: false,
   });
+  const [modForm, setModForm] = useState({
+    gameId: '',
+    title: '',
+    description: '',
+    modType: 'hud',
+    weaponType: '',
+    imageUrl: '',
+    assetKey: '',
+  });
   const [loadError, setLoadError] = useState('');
+  const [editingModId, setEditingModId] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -45,12 +57,14 @@ export default function CreatorPortalPage({ type }) {
       api.get('/api/creator/status'),
       api.get('/api/games'),
       isMerchant ? Promise.resolve({ companies: [] }) : api.get('/api/companies'),
+      isMerchant ? Promise.resolve({ mods: [] }) : api.get('/api/creator/mods'),
     ])
-      .then(([creatorStatus, gameData, companyData]) => {
+      .then(([creatorStatus, gameData, companyData, modData]) => {
         if (!active) return;
         setStatus(creatorStatus);
         setGames(gameData.games || []);
         setCompanies(companyData.companies || []);
+        setMods(modData.mods || []);
         setLoadError('');
       })
       .catch((error) => {
@@ -70,6 +84,12 @@ export default function CreatorPortalPage({ type }) {
     ))
   ), [status, type]);
   const pendingApplication = status.applications.find((application) => application.application_type === type);
+  const developerGames = useMemo(() => (
+    isMerchant ? [] : games.filter((game) => (
+      String(game.developer_id || '') === String(user?.id || '')
+      && Number(game.supports_mods) === 1
+    ))
+  ), [games, isMerchant, user?.id]);
   const eligibility = status.eligibility;
   const eligibilityRequirements = [
     { key: 'accountAgeRequirement', met: eligibility?.accountAge?.met },
@@ -111,6 +131,7 @@ export default function CreatorPortalPage({ type }) {
           description: form.description,
           price: Number(form.price),
           itemType: form.itemType,
+          weaponType: form.weaponType,
           gameId: form.gameId || null,
           imageUrl: form.imageUrl,
           assetKey: form.assetKey,
@@ -130,6 +151,53 @@ export default function CreatorPortalPage({ type }) {
       }
       setStatus(await api.get('/api/creator/status'));
       success(t('discover.applicationSent'));
+    } catch (error) {
+      toastError(error.message || t('common.error'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitMod = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      if (editingModId) {
+        await api.patch(`/api/creator/mods/${editingModId}`, modForm);
+      } else {
+        await api.post('/api/creator/mods', modForm);
+      }
+      setModForm({ gameId: '', title: '', description: '', modType: 'hud', weaponType: '', imageUrl: '', assetKey: '' });
+      setEditingModId(null);
+      success(t(editingModId ? 'discover.modUpdated' : 'discover.modCreated'));
+      setMods((await api.get('/api/creator/mods')).mods || []);
+    } catch (error) {
+      toastError(error.message || t('common.error'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const editMod = (mod) => {
+    setEditingModId(mod.id);
+    setModForm({
+      gameId: mod.game_id,
+      title: mod.title,
+      description: mod.description || '',
+      modType: mod.mod_type || 'other',
+      weaponType: mod.weapon_type || '',
+      imageUrl: mod.image_url || '',
+      assetKey: mod.asset_key || '',
+    });
+  };
+
+  const deleteMod = async (mod) => {
+    if (!window.confirm(t('discover.deleteModConfirm').replace('{title}', mod.title))) return;
+    setBusy(true);
+    try {
+      await api.delete(`/api/creator/mods/${mod.id}`);
+      setMods((current) => current.filter((item) => item.id !== mod.id));
+      success(t('discover.modDeleted'));
     } catch (error) {
       toastError(error.message || t('common.error'));
     } finally {
@@ -172,6 +240,12 @@ export default function CreatorPortalPage({ type }) {
             <Link to={`/creator-terms/${type}`}>{t('discover.viewTerms')}</Link>
             <Link to={`/creator-privacy/${type}`}>{t('discover.viewPrivacy')}</Link>
           </div>
+          {form.itemType === 'skin' && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="creator-weapon">{t('discover.weaponType')}</label>
+              <input id="creator-weapon" className="form-input" required value={form.weaponType} onChange={updateForm('weaponType')} />
+            </div>
+          )}
           <label className="creator-check">
             <input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} />
             <span>{t('discover.acceptTerms')}</span>
@@ -197,7 +271,81 @@ export default function CreatorPortalPage({ type }) {
           <p><Link to="/notifications">{t('discover.checkNotices')}</Link></p>
         </section>
       ) : (
-        <form className="creator-panel creator-form" onSubmit={submitApplication}>
+        <>
+          {!isMerchant && developerGames.length > 0 && (
+            <form className="creator-panel creator-form" onSubmit={submitMod}>
+              <h2>{t('discover.addFreeMod')}</h2>
+              <div className="form-group">
+                <label className="form-label" htmlFor="mod-game">{t('discover.filterGame')}</label>
+                <select id="mod-game" className="form-input" required value={modForm.gameId} onChange={(event) => setModForm((current) => ({ ...current, gameId: event.target.value }))}>
+                  <option value="">{t('discover.selectGame')}</option>
+                  {developerGames.map((game) => <option key={game.id} value={game.id}>{game.title}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="mod-title">{t('discover.productTitle')}</label>
+                <input id="mod-title" className="form-input" required value={modForm.title} onChange={(event) => setModForm((current) => ({ ...current, title: event.target.value }))} />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="mod-type">{t('discover.modType')}</label>
+                <select id="mod-type" className="form-input" value={modForm.modType} onChange={(event) => setModForm((current) => ({ ...current, modType: event.target.value }))}>
+                  <option value="hud">HUD</option>
+                  <option value="vehicle">{t('discover.vehicle')}</option>
+                  <option value="weapon">{t('discover.weapon')}</option>
+                  <option value="other">{t('discover.other')}</option>
+                </select>
+              </div>
+              {modForm.modType === 'weapon' && (
+                <div className="form-group">
+                  <label className="form-label" htmlFor="weapon-type">{t('discover.weaponType')}</label>
+                  <input id="weapon-type" className="form-input" required value={modForm.weaponType} onChange={(event) => setModForm((current) => ({ ...current, weaponType: event.target.value }))} />
+                </div>
+              )}
+              <div className="form-group">
+                <label className="form-label" htmlFor="mod-description">{t('discover.description')}</label>
+                <textarea id="mod-description" className="form-input" rows={4} value={modForm.description} onChange={(event) => setModForm((current) => ({ ...current, description: event.target.value }))} />
+              </div>
+              <ImageUploader label={t('discover.coverImage')} value={modForm.imageUrl} onChange={(imageUrl) => setModForm((current) => ({ ...current, imageUrl }))} />
+              {!editingModId && (
+                <CreatorAssetUploader
+                  label={t('discover.modFile')}
+                  value={modForm.assetKey}
+                  accept=".zip,.rar,.7z"
+                  onChange={(assetKey) => setModForm((current) => ({ ...current, assetKey }))}
+                />
+              )}
+              <button type="submit" className="btn btn-primary" disabled={busy || (!editingModId && !modForm.assetKey)}>
+                {busy ? t('common.loading') : t(editingModId ? 'discover.modSave' : 'discover.addFreeMod')}
+              </button>
+              {editingModId && (
+                <button type="button" className="btn btn-secondary" onClick={() => {
+                  setEditingModId(null);
+                  setModForm({ gameId: '', title: '', description: '', modType: 'hud', weaponType: '', imageUrl: '', assetKey: '' });
+                }}>
+                  {t('common.cancel')}
+                </button>
+              )}
+            </form>
+          )}
+          {!isMerchant && mods.length > 0 && (
+            <section className="creator-review-list">
+              <h2>{t('discover.currentMods')}</h2>
+              {mods.map((mod) => (
+                <article className="creator-review-card" key={mod.id}>
+                  <div>
+                    <strong>{mod.title}</strong>
+                    <p>{mod.game_title} · {mod.mod_type}{mod.weapon_type ? ` · ${mod.weapon_type}` : ''}</p>
+                    <small>{mod.description}</small>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <button type="button" className="btn btn-secondary" onClick={() => editMod(mod)}>{t('discover.modEdit')}</button>
+                    <button type="button" className="btn btn-danger" onClick={() => deleteMod(mod)}>{t('discover.modDelete')}</button>
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
+          <form className="creator-panel creator-form" onSubmit={submitApplication}>
           <h2>{t('discover.applicationForm')}</h2>
           <div className="form-group">
             <label className="form-label" htmlFor="creator-title">{t('discover.productTitle')}</label>
@@ -268,6 +416,7 @@ export default function CreatorPortalPage({ type }) {
             <CreatorAssetUploader
               label={t('discover.productFile')}
               value={form.assetKey}
+              accept={form.itemType === 'skin' ? '.glb,.fbx' : '.zip,.rar,.7z'}
               onChange={(assetKey) => setForm((current) => ({ ...current, assetKey }))}
             />
           )}
@@ -279,7 +428,8 @@ export default function CreatorPortalPage({ type }) {
           >
             {busy ? t('common.loading') : t('discover.submitApplication')}
           </button>
-        </form>
+          </form>
+        </>
       )}
     </div>
   );

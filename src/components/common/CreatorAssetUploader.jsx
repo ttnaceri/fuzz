@@ -4,9 +4,16 @@ import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 
 const MAX_FILE_BYTES = 1_500_000;
-const ACCEPTED_FILES = '.zip,.7z,.rar,.png,.jpg,.jpeg,.webp';
+const DEFAULT_ACCEPTED_FILES = '.zip,.7z,.rar,.png,.jpg,.jpeg,.webp,.glb,.fbx';
 
-export default function CreatorAssetUploader({ value, onChange, label, disabled = false }) {
+export default function CreatorAssetUploader({
+  value,
+  onChange,
+  label,
+  disabled = false,
+  accept = DEFAULT_ACCEPTED_FILES,
+  maxBytes = MAX_FILE_BYTES,
+}) {
   const [uploading, setUploading] = useState(false);
   const { error: toastError } = useToast();
   const { t } = useLanguage();
@@ -14,7 +21,7 @@ export default function CreatorAssetUploader({ value, onChange, label, disabled 
   const handleChange = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (file.size > MAX_FILE_BYTES) {
+    if (file.size > maxBytes) {
       toastError(t('discover.uploadTooLarge'));
       event.target.value = '';
       return;
@@ -37,7 +44,7 @@ export default function CreatorAssetUploader({ value, onChange, label, disabled 
       <label className="form-label">{label}</label>
       <input
         type="file"
-        accept={ACCEPTED_FILES}
+        accept={accept}
         onChange={handleChange}
         disabled={disabled || uploading}
       />

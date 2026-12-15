@@ -14,6 +14,7 @@ export default function AddonsPage() {
   const [addons, setAddons] = useState([]);
   const [games, setGames] = useState([]);
   const [gameId, setGameId] = useState('');
+  const [modType, setModType] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
@@ -51,7 +52,10 @@ export default function AddonsPage() {
     }
   };
 
-  const visibleAddons = addons.filter((addon) => !gameId || String(addon.game_id) === gameId);
+  const visibleAddons = addons.filter((addon) => (
+    (!gameId || String(addon.game_id) === gameId)
+    && (!modType || addon.mod_type === modType)
+  ));
 
   return (
     <div className="page discover-page">
@@ -62,6 +66,16 @@ export default function AddonsPage() {
         <select className="form-input" value={gameId} onChange={(event) => setGameId(event.target.value)}>
           <option value="">{t('discover.allSupportedGames')}</option>
           {games.map((game) => <option key={game.id} value={String(game.id)}>{game.title}</option>)}
+        </select>
+      </label>
+      <label className="discover-filter">
+        <span>{t('discover.modType')}</span>
+        <select className="form-input" value={modType} onChange={(event) => setModType(event.target.value)}>
+          <option value="">{t('discover.allModTypes')}</option>
+          <option value="hud">HUD</option>
+          <option value="vehicle">{t('discover.vehicle')}</option>
+          <option value="weapon">{t('discover.weapon')}</option>
+          <option value="other">{t('discover.other')}</option>
         </select>
       </label>
 
@@ -82,6 +96,7 @@ export default function AddonsPage() {
                 <div className="discover-card__meta"><span>{addon.game_title}</span><span>{t('discover.free')}</span></div>
                 <h3>{addon.title}</h3>
                 <p>{addon.description}</p>
+                <small>{t('discover.modType')}: {addon.mod_type || 'other'}{addon.weapon_type ? ` · ${addon.weapon_type}` : ''}</small>
                 <small>{t('discover.itemId')}: <code>{addon.id}</code></small>
                 <button
                   type="button"

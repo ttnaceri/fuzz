@@ -7,6 +7,7 @@ const {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
   shouldBlockReloadOrFullscreenShortcut,
+  shouldBlockCloseShortcut,
 } = require('./game-shortcuts.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
@@ -153,6 +154,13 @@ test('blocks page reload and F11 fullscreen shortcuts in desktop windows', () =>
   assert.equal(shouldBlockReloadOrFullscreenShortcut({ type: 'keyUp', key: 'F11' }), false);
   assert.equal(shouldBlockReloadOrFullscreenShortcut({ type: 'keyDown', key: 'r' }), false);
   assert.equal(shouldBlockReloadOrFullscreenShortcut({ type: 'keyDown', key: 'r', control: true, alt: true }), false);
+});
+
+test('blocks Ctrl+W and Command+W close shortcuts', () => {
+  assert.equal(shouldBlockCloseShortcut({ type: 'keyDown', key: 'w', control: true }), true);
+  assert.equal(shouldBlockCloseShortcut({ type: 'keyDown', key: 'W', meta: true }), true);
+  assert.equal(shouldBlockCloseShortcut({ type: 'keyDown', key: 'w', control: true, alt: true }), false);
+  assert.equal(shouldBlockCloseShortcut({ type: 'keyUp', key: 'w', control: true }), false);
 });
 
 test('loads autoUpdater from CommonJS and ESM namespace export shapes', () => {

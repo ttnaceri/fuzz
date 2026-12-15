@@ -5,7 +5,7 @@ import { useLanguage } from '../context/useLanguage.js';
 import ImageUploader from '../common/ImageUploader.jsx';
 import CreatorAssetUploader from '../common/CreatorAssetUploader.jsx';
 
-const EMPTY_FORM = { gameId: '', title: '', description: '', imageUrl: '', assetKey: '' };
+const EMPTY_FORM = { gameId: '', title: '', description: '', imageUrl: '', assetKey: '', modType: 'hud', weaponType: '' };
 
 export default function AdminAddons() {
   const { t } = useLanguage();
@@ -78,6 +78,21 @@ export default function AdminAddons() {
           {games.length === 0 && <p className="text-muted">{t('discover.markGameModsFirst')}</p>}
         </div>
         <div className="form-group">
+          <label className="form-label" htmlFor="admin-addon-mod-type">{t('discover.modType')}</label>
+          <select id="admin-addon-mod-type" className="form-input" value={form.modType} onChange={(event) => setForm((current) => ({ ...current, modType: event.target.value }))}>
+            <option value="hud">HUD</option>
+            <option value="vehicle">{t('discover.vehicle')}</option>
+            <option value="weapon">{t('discover.weapon')}</option>
+            <option value="other">{t('discover.other')}</option>
+          </select>
+        </div>
+        {form.modType === 'weapon' && (
+          <div className="form-group">
+            <label className="form-label" htmlFor="admin-addon-weapon">{t('discover.weaponType')}</label>
+            <input id="admin-addon-weapon" className="form-input" required value={form.weaponType} onChange={(event) => setForm((current) => ({ ...current, weaponType: event.target.value }))} />
+          </div>
+        )}
+        <div className="form-group">
           <label className="form-label" htmlFor="admin-addon-title">{t('discover.productTitle')}</label>
           <input
             id="admin-addon-title"
@@ -109,6 +124,7 @@ export default function AdminAddons() {
         <CreatorAssetUploader
           label={t('discover.modFile')}
           value={form.assetKey}
+          accept=".zip,.rar,.7z"
           onChange={(assetKey) => setForm((current) => ({ ...current, assetKey }))}
         />
         <button type="submit" className="btn btn-primary" disabled={busy || !form.assetKey || !games.length}>

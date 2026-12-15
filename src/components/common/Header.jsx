@@ -23,6 +23,7 @@ export default function Header() {
     || window.navigator.standalone === true;
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState([]);
   const menuRef = useRef(null);
 
@@ -52,9 +53,12 @@ export default function Header() {
   // Menyu ochilganda YOKI user o'zgarganda ro'yxatni yangilaymiz
   useEffect(() => {
     if (isMenuOpen || user?.id) {
-      const accounts = getSavedAccounts() || [];
-      setSavedAccounts(accounts);
+      const timeout = setTimeout(() => {
+        setSavedAccounts(getSavedAccounts() || []);
+      }, 0);
+      return () => clearTimeout(timeout);
     }
+    return undefined;
   }, [isMenuOpen, user?.id, getSavedAccounts]);
 
   const handleSwitchAccount = (account) => {
@@ -125,6 +129,31 @@ export default function Header() {
           <img src="/image/logo.png" alt="Fuzz logo" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
           <span>Fuzz</span>
         </Link>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexShrink: 0 }}>
+          <a href="https://t.me/updateIncChat" target="_blank" rel="noopener noreferrer" style={{ color: '#f5eeee', textDecoration: 'none', fontSize: '0.85rem' }}>
+            {t('header.chat')}
+          </a>
+          <a href="https://t.me/FuzzAppBot?text=%2Fhelp" target="_blank" rel="noopener noreferrer" style={{ color: '#f5eeee', textDecoration: 'none', fontSize: '0.85rem' }}>
+            {t('header.supportBot')}
+          </a>
+          <div
+            style={{ position: 'relative' }}
+            onMouseEnter={() => setIsAboutOpen(true)}
+            onMouseLeave={() => setIsAboutOpen(false)}
+          >
+            <button type="button" style={{ background: 'transparent', border: 0, color: '#f5eeee', cursor: 'pointer', fontSize: '0.85rem', padding: '0.25rem' }}>
+              {t('header.about')}
+            </button>
+            {isAboutOpen && (
+              <div style={{ position: 'absolute', top: '100%', left: 0, minWidth: '190px', padding: '0.5rem', background: '#241411', border: '1px solid #48201a', borderRadius: '6px', zIndex: 1001 }}>
+                <a href="https://github.com/ttnaceri/" target="_blank" rel="noopener noreferrer" style={{ display: 'block', padding: '0.55rem', color: '#f5eeee', textDecoration: 'none' }}>GitHub</a>
+                <a href="https://t.me/updateDevNews" target="_blank" rel="noopener noreferrer" style={{ display: 'block', padding: '0.55rem', color: '#f5eeee', textDecoration: 'none' }}>Telegram</a>
+                <a href="https://www.instagram.com/update.dev26/" target="_blank" rel="noopener noreferrer" style={{ display: 'block', padding: '0.55rem', color: '#f5eeee', textDecoration: 'none' }}>Instagram</a>
+              </div>
+            )}
+          </div>
+        </div>
 
         {!isMobile && <Navigation />}
         <div style={{ flex: 1 }}></div>
@@ -205,7 +234,7 @@ export default function Header() {
           )}
         </div>
       </div>
-      <UrlBar />
+      {window.fuzzDesktop && <UrlBar />}
     </header>
   );
 }

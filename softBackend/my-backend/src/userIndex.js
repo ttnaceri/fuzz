@@ -1352,7 +1352,9 @@ userApp.get('/users/:userId/payments', async (c) => {
     if (me.id !== userId && !isAdminRole(me.role)) return c.json({ error: 'Ruxsat yo\'q' }, 403);
 
     const payments = await c.env.DB.prepare(
-      'SELECT id, amount_usd, stars_paid, created_at FROM payments WHERE user_id = ? ORDER BY created_at DESC'
+      `SELECT id, amount_usd, amount_uzs, stars_paid, payment_method,
+        card_last4, payment_request_id, receipt_number, created_at
+       FROM payments WHERE user_id = ? ORDER BY created_at DESC`
     ).bind(userId).all();
 
     return c.json({ payments: payments.results || [] });

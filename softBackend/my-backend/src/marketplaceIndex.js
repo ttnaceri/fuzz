@@ -59,7 +59,7 @@ marketplaceApp.get('/marketplace', async (c) => {
     const items = await c.env.DB.prepare(`
       SELECT items.id, items.seller_id, users.username AS seller_name,
         items.title, items.description, items.item_type, items.game_id,
-        games.title AS game_title, items.price, items.image_url, items.created_at
+        games.title AS game_title, items.price, items.image_url, items.weapon_type, items.created_at
       FROM marketplace_items AS items
       JOIN users ON users.id = items.seller_id
       LEFT JOIN games ON games.id = items.game_id
@@ -80,7 +80,8 @@ marketplaceApp.get('/addons', async (c) => {
     const [addons, games] = await Promise.all([
       c.env.DB.prepare(`
         SELECT addons.id, addons.game_id, games.title AS game_title,
-          addons.title, addons.description, addons.image_url, addons.asset_key, addons.created_at
+          addons.title, addons.description, addons.image_url, addons.asset_key,
+          addons.mod_type, addons.weapon_type, addons.created_at
         FROM addons
         JOIN games ON games.id = addons.game_id AND games.supports_mods = 1
         WHERE addons.is_active = 1
@@ -95,6 +96,131 @@ marketplaceApp.get('/addons', async (c) => {
   } catch (error) {
     console.error('[addons] Could not load mods:', error?.message || error);
     return c.json({ error: 'Add-ons ro‘yxatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/creator/mods', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json();
+  const gameId = text(body.gameId, 128);
+  const title = text(body.title, 160);
+  const description = text(body.description, 3000);
+  const assetKey = readAssetKey(body.assetKey);
+  const modType = ['hud', 'vehicle', 'weapon', 'other'].includes(body.modType) ? body.modType : 'other';
+  const weaponType = modType === 'weapon' ? text(body.weaponType, 160) : '';
+  if (!gameId || !title || !assetKey || (modType === 'weapon' && !weaponType)) {
+    return c.json({ error: 'O‘yin, nom, mod turi, qurol turi va mod faylini kiriting' }, 400);
+  }
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    if (!await requireCurrentConsent(c.env.DB, user.id, 'developer')) {
+      return c.json({ error: 'Avval developer shartlarini qabul qiling' }, 403);
+    }
+    const game = await c.env.DB.prepare(`
+      SELECT id FROM games
+      WHERE id = ? AND supports_mods = 1 AND developer_id = ?
+    `).bind(gameId, user.id).first();
+    if (!game) return c.json({ error: 'Bu o‘yin modlar uchun sizga tegishli emas' }, 403);
+    const asset = await getOwnedUnlinkedAsset(c.env.DB, assetKey, user.id);
+    if (!asset) return c.json({ error: 'Mod fayli topilmadi yoki allaqachon ishlatilgan' }, 409);
+    const addonId = crypto.randomUUID();
+    await c.env.DB.batch([
+      c.env.DB.prepare(`
+        INSERT INTO addons (
+          id, game_id, title, description, image_url, asset_key,
+          mod_type, weapon_type, developer_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        addonId,
+        gameId,
+        title,
+        description,
+        text(body.imageUrl, 2048),
+        assetKey,
+        modType,
+        weaponType,
+        user.id,
+      ),
+      c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ?').bind(assetKey),
+    ]);
+    return c.json({ addonId }, 201);
+  } catch (error) {
+    console.error('[creator/mods] Could not create mod:', error?.message || error);
+    return c.json({ error: 'Modni yaratib bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.get('/creator/mods', requireAuth, async (c) => {
+  const user = c.get('user');
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const mods = await c.env.DB.prepare(`
+      SELECT addons.id, addons.game_id, games.title AS game_title,
+        addons.title, addons.description, addons.image_url, addons.asset_key,
+        addons.mod_type, addons.weapon_type, addons.created_at
+      FROM addons
+      JOIN games ON games.id = addons.game_id
+      WHERE addons.developer_id = ?
+      ORDER BY addons.created_at DESC
+    `).bind(user.id).all();
+    return c.json({ mods: mods.results || [] });
+  } catch (error) {
+    console.error('[creator/mods] Could not load mods:', error?.message || error);
+    return c.json({ error: 'Modlarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.patch('/creator/mods/:id', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json();
+  const title = text(body.title, 160);
+  const description = text(body.description, 3000);
+  const modType = ['hud', 'vehicle', 'weapon', 'other'].includes(body.modType) ? body.modType : 'other';
+  const weaponType = modType === 'weapon' ? text(body.weaponType, 160) : '';
+  if (!title || (modType === 'weapon' && !weaponType)) {
+    return c.json({ error: 'Mod nomi va qurol turini kiriting' }, 400);
+  }
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const result = await c.env.DB.prepare(`
+      UPDATE addons
+      SET title = ?, description = ?, image_url = ?, mod_type = ?, weapon_type = ?
+      WHERE id = ? AND developer_id = ?
+    `).bind(
+      title,
+      description,
+      text(body.imageUrl, 2048),
+      modType,
+      weaponType,
+      c.req.param('id'),
+      user.id,
+    ).run();
+    if (!result.meta?.changes) return c.json({ error: 'Mod topilmadi yoki sizga tegishli emas' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[creator/mods] Could not update mod:', error?.message || error);
+    return c.json({ error: 'Modni tahrirlab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.delete('/creator/mods/:id', requireAuth, async (c) => {
+  const user = c.get('user');
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const mod = await c.env.DB.prepare(`
+      SELECT asset_key FROM addons WHERE id = ? AND developer_id = ?
+    `).bind(c.req.param('id'), user.id).first();
+    if (!mod) return c.json({ error: 'Mod topilmadi yoki sizga tegishli emas' }, 404);
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM addons WHERE id = ? AND developer_id = ?')
+        .bind(c.req.param('id'), user.id),
+      c.env.DB.prepare('DELETE FROM creator_assets WHERE asset_key = ? AND owner_id = ?')
+        .bind(mod.asset_key, user.id),
+    ]);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[creator/mods] Could not delete mod:', error?.message || error);
+    return c.json({ error: 'Modni o‘chirib bo‘lmadi' }, 500);
   }
 });
 
@@ -404,11 +530,12 @@ marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => 
     const title = text(body?.title, 120);
     const description = text(body?.description, 3000);
     const itemType = ['skin', 'other'].includes(body?.itemType) ? body.itemType : '';
+    const weaponType = itemType === 'skin' ? text(body?.weaponType, 160) : '';
     const gameId = text(body?.gameId, 32);
     const imageUrl = text(body?.imageUrl, 2048);
     const price = parsePrice(body?.price);
     const assetKey = readAssetKey(body?.assetKey);
-    if (!title || !description || !itemType || price == null || !assetKey) {
+    if (!title || !description || !itemType || price == null || !assetKey || (itemType === 'skin' && !weaponType)) {
       return c.json({ error: 'Mahsulot nomi, tavsifi, narxi va faylini to‘ldiring' }, 400);
     }
     if (gameId && !(await c.env.DB.prepare('SELECT 1 AS found FROM games WHERE id = ?').bind(gameId).first())) {
@@ -424,7 +551,7 @@ marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => 
         INSERT INTO creator_applications (id, user_id, application_type, title, request_data, asset_key)
         VALUES (?, ?, 'merchant', ?, ?, ?)
       `).bind(applicationId, user.id, title, JSON.stringify({
-        title, description, itemType, gameId: gameId || null, imageUrl, price,
+        title, description, itemType, weaponType, gameId: gameId || null, imageUrl, price,
       }), assetKey),
       c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
         .bind(assetKey, user.id),

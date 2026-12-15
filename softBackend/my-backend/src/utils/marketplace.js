@@ -16,6 +16,8 @@ const ASSET_TYPES = new Map([
   ['.jpg', 'image/jpeg'],
   ['.jpeg', 'image/jpeg'],
   ['.webp', 'image/webp'],
+  ['.glb', 'model/gltf-binary'],
+  ['.fbx', 'application/octet-stream'],
 ]);
 
 export function normalizeMarketplaceAssetName(value) {
@@ -174,6 +176,7 @@ export async function ensureMarketplaceSchema(db) {
           price REAL NOT NULL CHECK (price >= 0),
           image_url TEXT NOT NULL DEFAULT '',
           asset_key TEXT NOT NULL,
+          weapon_type TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'hidden')),
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )`,
@@ -193,6 +196,9 @@ export async function ensureMarketplaceSchema(db) {
           description TEXT NOT NULL DEFAULT '',
           image_url TEXT NOT NULL DEFAULT '',
           asset_key TEXT NOT NULL,
+          mod_type TEXT NOT NULL DEFAULT 'other',
+          weapon_type TEXT NOT NULL DEFAULT '',
+          developer_id TEXT,
           is_active INTEGER NOT NULL DEFAULT 1,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )`,
@@ -223,6 +229,10 @@ export async function ensureMarketplaceSchema(db) {
       for (const sql of statements) await db.prepare(sql).run();
 
       await ensureColumn(db, 'games', 'supports_mods', 'INTEGER NOT NULL DEFAULT 0');
+      await ensureColumn(db, 'addons', 'mod_type', "TEXT NOT NULL DEFAULT 'other'");
+      await ensureColumn(db, 'addons', 'weapon_type', "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, 'marketplace_items', 'weapon_type', "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, 'addons', 'developer_id', 'TEXT');
       await ensureColumn(db, 'games', 'developer_id', 'TEXT');
       await ensureColumn(db, 'creator_assets', 'file_name', "TEXT NOT NULL DEFAULT 'download.bin'");
       await ensureColumn(db, 'creator_assets', 'file_data', 'BLOB');

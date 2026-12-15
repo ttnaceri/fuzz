@@ -43,13 +43,6 @@ export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzV
 
   return (
     <header className="desktop-titlebar">
-      <div
-        className="desktop-titlebar__brand"
-        onDoubleClick={() => controlWindow('toggle-maximize')}
-      >
-        <img src="/image/logo.png" alt="" />
-        <span>Fuzz</span>
-      </div>
       <div className="desktop-titlebar__controls">
         {visionError && <span className="desktop-titlebar__error" role="alert">{visionError}</span>}
         <button

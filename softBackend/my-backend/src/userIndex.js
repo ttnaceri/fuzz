@@ -24,6 +24,12 @@ import {
   hashApiKey,
 } from './utils/apiKeys.js';
 import { isSecurityCooldownActive } from './utils/securityCooldown.js';
+import {
+  calculateProStatusRefund,
+  ensureProStatusSchema,
+  getActiveProStatus,
+  getProStatusPlans,
+} from './utils/proStatus.js';
 
 const userApp = new Hono();
 
@@ -56,6 +62,125 @@ userApp.use('/payment-request', requireAuth, requireSecurityCooldown);
 userApp.use('/auth/fuzz-login', requireAuth);
 userApp.use('/account/api-resale', requireAuth, requireSecurityCooldown);
 userApp.use('/account/api-resale/*', requireAuth, requireSecurityCooldown);
+userApp.use('/account/pro-status', requireAuth, requireSecurityCooldown);
+userApp.use('/account/pro-status/*', requireAuth, requireSecurityCooldown);
+
+userApp.get('/account/pro-status', async (c) => {
+  try {
+    await ensureProStatusSchema(c.env.DB);
+    const user = c.get('user');
+    const status = await getActiveProStatus(c.env.DB, user.id);
+    return c.json({
+      balance: Number(user.balance || 0),
+      plans: await getProStatusPlans(c.env.DB),
+      status,
+    });
+  } catch (error) {
+    console.error('[pro-status] Could not load status:', error?.message || error);
+    return c.json({ error: 'PRO status ma’lumotlarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/account/pro-status/purchase', async (c) => {
+  try {
+    await ensureProStatusSchema(c.env.DB);
+    const user = c.get('user');
+    const body = await c.req.json();
+    const plan = (await getProStatusPlans(c.env.DB)).find((item) => item.id === body?.planId);
+    if (!plan) return c.json({ error: 'STATUS rejasi topilmadi' }, 404);
+    const active = await getActiveProStatus(c.env.DB, user.id);
+    if (active) return c.json({ error: 'Faol STATUS mavjud. Avval uni bekor qiling.' }, 409);
+
+    const now = new Date();
+    const expiresAt = plan.durationDays
+      ? new Date(now.getTime() + plan.durationDays * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+    const purchaseId = crypto.randomUUID();
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) - ?, 2)
+        WHERE id = ? AND balance >= ?
+      `).bind(plan.priceUsd, user.id, plan.priceUsd),
+      c.env.DB.prepare(`
+        INSERT INTO pro_status_purchases (
+          id, user_id, plan_id, amount_usd, purchased_at
+        ) SELECT ?, ?, ?, ?, ? WHERE changes() = 1
+      `).bind(purchaseId, user.id, plan.id, plan.priceUsd, now.toISOString()),
+      c.env.DB.prepare(`
+        INSERT INTO pro_status_subscriptions (
+          user_id, plan_id, purchased_at, expires_at
+        ) SELECT ?, ?, ?, ? WHERE EXISTS (
+          SELECT 1 FROM pro_status_purchases WHERE id = ?
+        )
+        ON CONFLICT(user_id) DO UPDATE SET
+          plan_id = excluded.plan_id,
+          purchased_at = excluded.purchased_at,
+          expires_at = excluded.expires_at,
+          cancelled_at = NULL,
+          refund_amount_usd = 0,
+          refunded_at = NULL
+      `).bind(user.id, plan.id, now.toISOString(), expiresAt, purchaseId),
+    ]);
+    if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1) {
+      return c.json({ error: 'Balansingizda mablag‘ yetarli emas' }, 402);
+    }
+    return c.json({
+      success: true,
+      status: await getActiveProStatus(c.env.DB, user.id),
+    }, 201);
+  } catch (error) {
+    console.error('[pro-status] Could not purchase status:', error?.message || error);
+    return c.json({ error: 'STATUS sotib olib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.post('/account/pro-status/cancel', async (c) => {
+  try {
+    await ensureProStatusSchema(c.env.DB);
+    const user = c.get('user');
+    const status = await c.env.DB.prepare(`
+      SELECT subscriptions.plan_id, subscriptions.purchased_at,
+        subscriptions.expires_at, purchases.id AS purchase_id,
+        purchases.amount_usd
+      FROM pro_status_subscriptions AS subscriptions
+      JOIN pro_status_purchases AS purchases
+        ON purchases.user_id = subscriptions.user_id
+       AND purchases.plan_id = subscriptions.plan_id
+       AND purchases.purchased_at = subscriptions.purchased_at
+      WHERE subscriptions.user_id = ?
+        AND subscriptions.cancelled_at IS NULL
+        AND (subscriptions.expires_at IS NULL OR julianday(subscriptions.expires_at) > julianday(?))
+      ORDER BY purchases.purchased_at DESC
+      LIMIT 1
+    `).bind(user.id, new Date().toISOString()).first();
+    if (!status) return c.json({ error: 'Faol STATUS topilmadi' }, 404);
+    const plan = (await getProStatusPlans(c.env.DB, true)).find((item) => item.id === status.plan_id);
+    if (!plan) return c.json({ error: 'STATUS rejasi topilmadi' }, 404);
+    const now = Date.now();
+    const refundAmount = calculateProStatusRefund(plan, status.amount_usd, status.purchased_at, now);
+    const refundedAt = new Date(now).toISOString();
+    await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2)
+        WHERE id = ?
+      `).bind(refundAmount, user.id),
+      c.env.DB.prepare(`
+        UPDATE pro_status_subscriptions
+        SET cancelled_at = ?, refund_amount_usd = ?, refunded_at = ?
+        WHERE user_id = ? AND cancelled_at IS NULL
+      `).bind(refundedAt, refundAmount, refundedAt, user.id),
+      c.env.DB.prepare(`
+        UPDATE pro_status_purchases
+        SET cancelled_at = ?, refund_amount_usd = ?, refunded_at = ?
+        WHERE id = ?
+      `).bind(refundedAt, refundAmount, refundedAt, status.purchase_id),
+    ]);
+    return c.json({ success: true, refundAmount });
+  } catch (error) {
+    console.error('[pro-status] Could not cancel status:', error?.message || error);
+    return c.json({ error: 'STATUS bekor qilib bo‘lmadi' }, 500);
+  }
+});
 
 userApp.get('/account/api-resale', async (c) => {
   try {
@@ -696,6 +821,15 @@ userApp.post('/games/:id/multiplayer/rooms', async (c) => {
   try {
     const context = await getMultiplayerContext(c, c.req.param('id'));
     if (context.response) return context.response;
+    if (!isAdminRole(context.user.role)) {
+      const proStatus = await getActiveProStatus(c.env.DB, context.user.id);
+      if (!proStatus) {
+        return c.json({
+          error: 'Server yaratish uchun faol PRO yoki INFINITY STATUS kerak',
+          code: 'PRO_STATUS_REQUIRED',
+        }, 403);
+      }
+    }
     return callMultiplayerBackend(c, context.gameId, '/rooms/create', 'POST', {
       gameId: context.gameId,
       userId: context.user.id,

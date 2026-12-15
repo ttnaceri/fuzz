@@ -46,6 +46,10 @@ import {
   restoreExpiredUserBans,
   unbanUser,
 } from './utils/fuzzSecure.js';
+import {
+  ensureProStatusSchema,
+  getProStatusPlans,
+} from './utils/proStatus.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -1614,6 +1618,119 @@ adminApp.delete('/admin/payment-methods/:id', async (c) => {
     await c.env.DB.prepare('DELETE FROM payment_methods WHERE id = ?').bind(c.req.param('id')).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato' }, 500); }
+});
+
+adminApp.get('/admin/pro-status', async (c) => {
+  try {
+    await ensureProStatusSchema(c.env.DB);
+    return c.json({ plans: await getProStatusPlans(c.env.DB, true) });
+  } catch (error) {
+    console.error('[admin/pro-status] Could not load plans:', error?.message || error);
+    return c.json({ error: 'STATUS rejalarini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/pro-status', async (c) => {
+  try {
+    await ensureProStatusSchema(c.env.DB);
+    const body = await c.req.json();
+    const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    const priceUsd = Number(body.priceUsd);
+    const durationDays = body.durationDays == null || body.durationDays === ''
+      ? null
+      : Math.max(1, Math.min(3650, Number(body.durationDays)));
+    const refundWindowHours = Number(body.refundWindowHours);
+    const refundAfterWindowUsd = Number(body.refundAfterWindowUsd);
+    if (!/^[a-z0-9_-]{3,80}$/.test(id) || !name || !Number.isFinite(priceUsd)
+      || priceUsd < 0 || priceUsd > 100000
+      || !Number.isFinite(refundWindowHours) || refundWindowHours < 0
+      || !Number.isFinite(refundAfterWindowUsd) || refundAfterWindowUsd < 0) {
+      return c.json({ error: 'STATUS ma’lumotlari noto‘g‘ri' }, 400);
+    }
+    const existing = await c.env.DB.prepare(
+      'SELECT id FROM pro_status_plans WHERE id = ?'
+    ).bind(id).first();
+    if (existing) return c.json({ error: 'Bu STATUS ID allaqachon mavjud' }, 409);
+    await c.env.DB.prepare(`
+      INSERT INTO pro_status_plans (
+        id, name, price_usd, duration_days, refund_window_ms,
+        refund_after_window_usd, active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      id,
+      name,
+      priceUsd,
+      durationDays,
+      Math.round(refundWindowHours * 60 * 60 * 1000),
+      refundAfterWindowUsd,
+      body.active === false ? 0 : 1,
+    ).run();
+    return c.json({ success: true, id }, 201);
+  } catch (error) {
+    console.error('[admin/pro-status] Could not create plan:', error?.message || error);
+    return c.json({ error: 'STATUS yaratib bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.put('/admin/pro-status/:id', async (c) => {
+  try {
+    await ensureProStatusSchema(c.env.DB);
+    const id = c.req.param('id');
+    const body = await c.req.json();
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    const priceUsd = Number(body.priceUsd);
+    const durationDays = body.durationDays == null || body.durationDays === ''
+      ? null
+      : Math.max(1, Math.min(3650, Number(body.durationDays)));
+    const refundWindowHours = Number(body.refundWindowHours);
+    const refundAfterWindowUsd = Number(body.refundAfterWindowUsd);
+    if (!name || !Number.isFinite(priceUsd) || priceUsd < 0 || priceUsd > 100000
+      || !Number.isFinite(refundWindowHours) || refundWindowHours < 0
+      || !Number.isFinite(refundAfterWindowUsd) || refundAfterWindowUsd < 0) {
+      return c.json({ error: 'STATUS ma’lumotlari noto‘g‘ri' }, 400);
+    }
+    const result = await c.env.DB.prepare(`
+      UPDATE pro_status_plans SET
+        name = ?, price_usd = ?, duration_days = ?, refund_window_ms = ?,
+        refund_after_window_usd = ?, active = ?
+      WHERE id = ?
+    `).bind(
+      name,
+      priceUsd,
+      durationDays,
+      Math.round(refundWindowHours * 60 * 60 * 1000),
+      refundAfterWindowUsd,
+      body.active === false ? 0 : 1,
+      id,
+    ).run();
+    if (!result.meta?.changes) return c.json({ error: 'STATUS topilmadi' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/pro-status] Could not update plan:', error?.message || error);
+    return c.json({ error: 'STATUS yangilanmadi' }, 500);
+  }
+});
+
+adminApp.delete('/admin/pro-status/:id', async (c) => {
+  try {
+    await ensureProStatusSchema(c.env.DB);
+    const id = c.req.param('id');
+    const active = await c.env.DB.prepare(`
+      SELECT 1 AS found FROM pro_status_subscriptions
+      WHERE plan_id = ? AND cancelled_at IS NULL
+      LIMIT 1
+    `).bind(id).first();
+    if (active) return c.json({ error: 'Faol STATUSga ega userlar bor; avval statusni o‘chirish mumkin emas' }, 409);
+    const result = await c.env.DB.prepare(
+      'DELETE FROM pro_status_plans WHERE id = ?'
+    ).bind(id).run();
+    if (!result.meta?.changes) return c.json({ error: 'STATUS topilmadi' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/pro-status] Could not delete plan:', error?.message || error);
+    return c.json({ error: 'STATUS o‘chirilmadi' }, 500);
+  }
 });
 
 adminApp.get('/admin/special-orders', async (c) => {

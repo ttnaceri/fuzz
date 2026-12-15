@@ -7,6 +7,7 @@ export const ROLE_PERMISSIONS = [
   { key: 'manage_events', label: 'Eventlarni boshqarish', operations: ['view', 'create', 'edit', 'delete'] },
   { key: 'manage_promocodes', label: 'Promokodlarni boshqarish', operations: ['view', 'create', 'edit', 'delete'] },
   { key: 'manage_payments', label: 'To\'lovlarni boshqarish', operations: ['view', 'create', 'edit', 'delete'] },
+  { key: 'manage_pro_status', label: 'PRO/INFINITY STATUSlarni boshqarish', operations: ['view', 'create', 'edit', 'delete'] },
   { key: 'manage_rates', label: 'Valyuta kurslarini boshqarish', operations: ['view', 'create', 'edit', 'delete'] },
   { key: 'manage_api', label: 'API kalitlarini boshqarish', operations: ['view', 'create', 'edit', 'delete'] },
   { key: 'manage_webhooks', label: 'Webhooks boshqarish', operations: ['view', 'create', 'edit', 'delete'] },

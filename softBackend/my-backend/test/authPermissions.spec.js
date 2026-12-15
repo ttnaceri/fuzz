@@ -32,6 +32,7 @@ describe('role-based admin permissions', () => {
     expect(getAdminPermission('/fuzz/api/admin/users/search', 'GET')).toEqual(['manage_users']);
     expect(getAdminPermission('/fuzz/api/admin/games/123', 'DELETE')).toEqual(['manage_games']);
     expect(getAdminPermission('/fuzz/api/admin/console', 'POST')).toEqual(['manage_console']);
+    expect(getAdminPermission('/fuzz/api/admin/pro-status', 'GET')).toEqual(['manage_pro_status']);
     expect(getAdminPermission('/fuzz/api/admin/unmapped', 'GET')).toEqual([]);
   });
 
@@ -40,6 +41,10 @@ describe('role-based admin permissions', () => {
 
     expect(userHasAnyPermission(user, getAdminPermission('/fuzz/api/admin/games', 'GET'))).toBe(true);
     expect(userHasAnyPermission(user, getAdminPermission('/fuzz/api/admin/users', 'GET'))).toBe(false);
+    expect(userHasAnyPermission(
+      { permissions: ['manage_pro_status'] },
+      getAdminPermission('/fuzz/api/admin/pro-status', 'POST'),
+    )).toBe(true);
     expect(userHasAnyPermission(user, getAdminPermission('/fuzz/api/admin/unmapped', 'GET'))).toBe(false);
   });
 

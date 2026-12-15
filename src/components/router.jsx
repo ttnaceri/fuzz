@@ -48,6 +48,7 @@ import CreatorLegalPage from './pages/CreatorLegalPage.jsx';
 import WalletTopUpPage from './pages/WalletTopUpPage.jsx';
 import WalletRefundPage from './pages/WalletRefundPage.jsx';
 import ApiResalePage from './pages/ApiResalePage.jsx';
+import ProStatusPage from './pages/ProStatusPage.jsx';
 
 // --- AUTH PAGES ---
 import LoginPage from './pages/LoginPage.jsx';
@@ -111,6 +112,7 @@ import AdminIgnoreds from './admin/AdminIgnoreds.jsx';
 import AdminApiPlans from './admin/AdminApiPlans.jsx';
 import AdminCreatorRequests from './admin/AdminCreatorRequests.jsx';
 import AdminAddons from './admin/AdminAddons.jsx';
+import AdminProStatus from './admin/AdminProStatus.jsx';
 
 // --- FOOTER PAGES ---
 import FooterAboutPage from '../footer/AboutPage.jsx';
@@ -186,6 +188,7 @@ export const router = createBrowserRouter([
       { path: 'wallet/topup', element: <ProtectedRoute><WalletTopUpPage /></ProtectedRoute> },
       { path: 'wallet/refund', element: <ProtectedRoute><WalletRefundPage /></ProtectedRoute> },
       { path: 'api-resale', element: <ProtectedRoute><ApiResalePage /></ProtectedRoute> },
+      { path: 'pro-status', element: <ProtectedRoute><ProStatusPage /></ProtectedRoute> },
 
       { path: 'community', element: <CommunityPage /> },
       { path: 'discussions', element: <DiscussionsPage /> },
@@ -272,6 +275,7 @@ export const router = createBrowserRouter([
       { path: 'stars-rate', element: <AdminStarsRate /> },
       { path: 'payments', element: <AdminPayments /> },
       { path: 'payment-requests', element: <AdminPaymentRequests /> },
+      { path: 'pro-status', element: <AdminProStatus /> },
       { path: 'account-help', element: <AdminRecoveryReports /> },
     ],
   },

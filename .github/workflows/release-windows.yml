@@ -173,7 +173,7 @@ jobs:
 
       - name: Publish GitHub release assets
         run: |
-          assets=(windows-release/FuzzSetup.exe windows-release/latest.yml Fuzz-win-x64.zip)
+          assets=(windows-release/FuzzSetup.exe windows-release/win-unpacked/Fuzz.exe windows-release/latest.yml Fuzz-win-x64.zip)
           if [[ -f windows-release/FuzzSetup.exe.blockmap ]]; then
             assets+=(windows-release/FuzzSetup.exe.blockmap)
           fi

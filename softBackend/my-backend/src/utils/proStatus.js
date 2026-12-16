@@ -25,6 +25,8 @@ export const PRO_STATUS_PLANS = [
   },
 ];
 
+const PRO_STATUS_DEFAULT_PLANS_MIGRATION = 'default_plans_seeded';
+
 export async function ensureProStatusSchema(db) {
   await db.prepare(`
     CREATE TABLE IF NOT EXISTS pro_status_plans (
@@ -51,8 +53,8 @@ export async function ensureProStatusSchema(db) {
   await db.prepare(`
     CREATE TABLE IF NOT EXISTS pro_status_purchases (
       id TEXT PRIMARY KEY,
-      user_id TEXT NOT NOT NULL,
-      plan_id TEXT NOT NOT NULL,
+      user_id TEXT NOT NULL,
+      plan_id TEXT NOT NULL,
       amount_usd REAL NOT NULL,
       purchased_at DATETIME NOT NULL,
       cancelled_at DATETIME,
@@ -62,14 +64,29 @@ export async function ensureProStatusSchema(db) {
   `).run();
 
   await db.prepare(`
-    INSERT OR IGNORE INTO pro_status_plans (
-      id, name, price_usd, duration_days, refund_window_ms, refund_after_window_usd, active
-    ) VALUES (?, ?, ?, ?, ?, ?, 1), (?, ?, ?, ?, ?, ?, 1), (?, ?, ?, ?, ?, ?, 1)
-  `).bind(
-    'pro_monthly', 'PRO', 5, 30, 2 * 60 * 60 * 1000, 1,
-    'pro_yearly', 'PRO (Yearly)', 36, 365, 2 * 60 * 60 * 1000, 1,
-    'infinity', 'INFINITY', 100, null, 5 * 60 * 60 * 1000, 0,
-  ).run();
+    CREATE TABLE IF NOT EXISTS pro_status_schema_migrations (
+      migration_key TEXT PRIMARY KEY,
+      applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `).run();
+  const defaultPlansMigration = await db.prepare(`
+    SELECT migration_key FROM pro_status_schema_migrations WHERE migration_key = ?
+  `).bind(PRO_STATUS_DEFAULT_PLANS_MIGRATION).first();
+
+  if (!defaultPlansMigration) {
+    await db.prepare(`
+      INSERT OR IGNORE INTO pro_status_plans (
+        id, name, price_usd, duration_days, refund_window_ms, refund_after_window_usd, active
+      ) VALUES (?, ?, ?, ?, ?, ?, 1), (?, ?, ?, ?, ?, ?, 1), (?, ?, ?, ?, ?, ?, 1)
+    `).bind(
+      'pro_monthly', 'PRO', 5, 30, 2 * 60 * 60 * 1000, 1,
+      'pro_yearly', 'PRO (Yearly)', 36, 365, 2 * 60 * 60 * 1000, 1,
+      'infinity', 'INFINITY', 100, null, 5 * 60 * 60 * 1000, 0,
+    ).run();
+    await db.prepare(`
+      INSERT OR IGNORE INTO pro_status_schema_migrations (migration_key) VALUES (?)
+    `).bind(PRO_STATUS_DEFAULT_PLANS_MIGRATION).run();
+  }
 }
 
 export async function getProStatusPlans(db, includeInactive = false) {

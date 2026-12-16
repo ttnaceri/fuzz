@@ -211,6 +211,60 @@
 /* =========================================
    6. HEADER & NAVBAR
    ========================================= */
+.nav-div {
+  position: relative;
+  z-index: 1002;
+  background: var(--color-bg-alt);
+  border-bottom: 1px solid var(--color-border);
+}
+.nav-div__inner {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+.nav-div__inner > a,
+.nav-div__about > button {
+  padding: 0.25rem;
+  border: 0;
+  color: var(--color-text);
+  background: transparent;
+  font-size: 0.85rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.nav-div__about {
+  position: relative;
+}
+.nav-div__about > button {
+  cursor: pointer;
+}
+.nav-div__socials {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  display: none;
+  min-width: 190px;
+  padding: 0.5rem;
+  background: #241411;
+  border: 1px solid #48201a;
+  border-radius: 6px;
+}
+.nav-div__about:hover .nav-div__socials,
+.nav-div__about:focus-within .nav-div__socials {
+  display: flex;
+  flex-direction: column;
+}
+.nav-div__socials a {
+  padding: 0.55rem;
+  color: var(--color-text);
+  text-decoration: none;
+}
+.nav-div__socials a:hover,
+.nav-div__socials a:focus-visible {
+  background: var(--color-card);
+}
 .header {
   position: sticky;
   top: 0;

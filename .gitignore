@@ -18,7 +18,11 @@ release-build/
 android/.gradle/
 android/local.properties
 android/app/build/
+android/build/
 android/app/fuzz-release-key.jks
+
+# Local Postman metadata
+.postman/
 
 # Wrangler
 .wrangler/

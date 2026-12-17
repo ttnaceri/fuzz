@@ -50,6 +50,7 @@ import {
   ensureProStatusSchema,
   getProStatusPlans,
 } from './utils/proStatus.js';
+import { ensurePaymentReceiptSchema } from './utils/paymentReceipts.js';
 
 const adminApp = new Hono();
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
@@ -69,14 +70,6 @@ async function ensurePaymentMethodSchema(db) {
   await ensureColumn(db, 'payment_methods', 'api_key', 'TEXT NOT NULL DEFAULT ""');
   await ensureColumn(db, 'payment_methods', 'api_secret', 'TEXT NOT NULL DEFAULT ""');
   await ensureColumn(db, 'payment_methods', 'callback_url', 'TEXT NOT NULL DEFAULT ""');
-}
-
-async function ensurePaymentReceiptSchema(db) {
-  await ensureColumn(db, 'payments', 'amount_uzs', 'REAL');
-  await ensureColumn(db, 'payments', 'payment_method', 'TEXT');
-  await ensureColumn(db, 'payments', 'card_last4', 'TEXT');
-  await ensureColumn(db, 'payments', 'payment_request_id', 'TEXT');
-  await ensureColumn(db, 'payments', 'receipt_number', 'TEXT');
 }
 
 async function ensureSpecialOrdersSchema(db) {

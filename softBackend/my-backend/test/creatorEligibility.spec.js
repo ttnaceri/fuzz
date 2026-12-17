@@ -25,7 +25,7 @@ function createDb({ user, payments, bans }) {
   };
 }
 
-function eligibilityDb({ created = 1, paid = 1, total = 4.98, lastUnban = null, activeBan = 0 }) {
+function eligibilityDb({ created = 1, paid = 1, total = 5, lastUnban = null, activeBan = 0 }) {
   return createDb({
     user: { id: 'user-1', role: 'user', created_at: '2020-01-01', account_age_met: created },
     payments: {
@@ -46,7 +46,7 @@ describe('creator eligibility', () => {
       eligible: true,
       accountAge: { met: true },
       firstPaymentAge: { met: true },
-      minimumTopUp: { met: true, total: 4.98, required: 4.98 },
+      minimumTopUp: { met: true, total: 5, required: 5 },
       banCooldown: { met: true },
     });
   });
@@ -56,7 +56,7 @@ describe('creator eligibility', () => {
     const db = eligibilityDb({
       created: 0,
       paid: 0,
-      total: 4.97,
+      total: 4.99,
       lastUnban: now - SEVEN_DAYS,
     });
 
@@ -66,6 +66,17 @@ describe('creator eligibility', () => {
       firstPaymentAge: { met: false },
       minimumTopUp: { met: false },
       banCooldown: { met: false },
+    });
+  });
+
+  it('requires at least $5.00 in successful top-ups', async () => {
+    const now = 2_000_000_000_000;
+    const db = eligibilityDb({ total: 4.99, lastUnban: now - SEVEN_DAYS - 1 });
+
+    await expect(getCreatorEligibility(db, 'user-1', now)).resolves.toMatchObject({
+      eligible: false,
+      minimumTopUp: { met: false, total: 4.99, required: 5 },
+      firstPaymentAge: { met: true },
     });
   });
 

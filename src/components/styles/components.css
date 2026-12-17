@@ -82,6 +82,10 @@
   font-size: 0.9rem;
   color: var(--color-text-muted);
 }
+.form-hint {
+  display: block;
+  margin-top: 0.35rem;
+}
 .form-input {
   width: 100%;
   padding: 0.65rem 0.8rem;

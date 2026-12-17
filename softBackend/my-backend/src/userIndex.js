@@ -32,6 +32,7 @@ import {
   getActiveProStatus,
   getProStatusPlans,
 } from './utils/proStatus.js';
+import { ensurePaymentReceiptSchema } from './utils/paymentReceipts.js';
 
 const userApp = new Hono();
 const multiplayerSkinInventoryCache = new Map();
@@ -1549,6 +1550,7 @@ userApp.get('/users/:userId/payments', async (c) => {
     const me = await getAuthUser(c);
     if (me.id !== userId && !isAdminRole(me.role)) return c.json({ error: 'Ruxsat yo\'q' }, 403);
 
+    await ensurePaymentReceiptSchema(c.env.DB);
     const payments = await c.env.DB.prepare(
       `SELECT id, amount_usd, amount_uzs, stars_paid, payment_method,
         card_last4, payment_request_id, receipt_number, created_at

@@ -4,10 +4,18 @@ import {
   ensureMarketplaceSchema,
   MARKETPLACE_ASSET_MAX_BYTES,
   normalizeMarketplaceAssetBytes,
+  parseMarketplacePrice,
   readMarketplaceAssetBody,
 } from '../src/utils/marketplace.js';
 
 describe('marketplace D1 asset storage', () => {
+  it('enforces the $0.03 skin price minimum while allowing free mods and products', () => {
+    expect(parseMarketplacePrice(0.02, { minimum: 0.03 })).toBeNull();
+    expect(parseMarketplacePrice(0.03, { minimum: 0.03 })).toBe(0.03);
+    expect(parseMarketplacePrice(0, { allowFree: true })).toBe(0);
+    expect(parseMarketplacePrice(0, { minimum: 0.01 })).toBeNull();
+  });
+
   it('accepts files up to 1.5 MB and rejects larger streamed uploads', async () => {
     const accepted = new Uint8Array(MARKETPLACE_ASSET_MAX_BYTES);
     const result = await readMarketplaceAssetBody(new Response(accepted).body);

@@ -20,3 +20,15 @@ describe('Choose Fuzz Login translations', () => {
     }
   });
 });
+
+describe('Marketplace skin and mod translations', () => {
+  it('explains skin ownership, folder IDs, and mod installation in every language', () => {
+    const keys = ['marketplaceIntro', 'skinFolderId', 'skinFolderIdHint', 'addonsIntro'];
+
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of keys) {
+        assert.ok(translations[language].discover[key], `${language}.discover.${key} should be translated`);
+      }
+    }
+  });
+});

@@ -11,6 +11,7 @@ import {
   MARKETPLACE_SKIN_ASSET_MAX_BYTES,
   normalizeMarketplaceAssetBytes,
   normalizeMarketplaceAssetName,
+  parseMarketplacePrice,
   readMarketplaceAssetBody,
 } from './utils/marketplace.js';
 import { requireSecurityCooldown } from './userIndex.js';
@@ -19,12 +20,6 @@ const marketplaceApp = new Hono();
 
 function text(value, maxLength) {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
-}
-
-function parsePrice(value, { allowFree = false } = {}) {
-  const price = Number(value);
-  if (!Number.isFinite(price) || price < (allowFree ? 0 : 0.01) || price > 100000) return null;
-  return Math.round(price * 100) / 100;
 }
 
 function readAssetKey(value) {
@@ -408,7 +403,7 @@ marketplaceApp.post('/marketplace/:itemId/purchase', requireAuth, requireSecurit
   try {
     await ensureMarketplaceSchema(c.env.DB);
     const item = await c.env.DB.prepare(`
-      SELECT id, seller_id, price, status FROM marketplace_items WHERE id = ?
+      SELECT id, seller_id, price, status, item_type FROM marketplace_items WHERE id = ?
     `).bind(itemId).first();
     if (!item || item.status !== 'active') return c.json({ error: 'E’lon topilmadi' }, 404);
     if (item.seller_id === user.id) return c.json({ error: 'O‘z mahsulotingizni sotib ololmaysiz' }, 400);
@@ -418,8 +413,16 @@ marketplaceApp.post('/marketplace/:itemId/purchase', requireAuth, requireSecurit
     `).bind(itemId, user.id).first();
     if (existing) return c.json({ error: 'Bu mahsulot avval xarid qilingan' }, 409);
 
-    const price = parsePrice(item.price);
-    if (price == null) return c.json({ error: 'Mahsulot narxi noto‘g‘ri' }, 400);
+    const price = parseMarketplacePrice(item.price, {
+      minimum: item.item_type === 'skin' ? 0.03 : 0.01,
+    });
+    if (price == null) {
+      return c.json({
+        error: item.item_type === 'skin'
+          ? 'Skin narxi kamida $0.03 bo‘lishi kerak'
+          : 'Mahsulot narxi noto‘g‘ri',
+      }, 400);
+    }
     const debit = await c.env.DB.prepare(`
       UPDATE users SET balance = ROUND(COALESCE(balance, 0) - ?, 2)
       WHERE id = ? AND COALESCE(balance, 0) >= ?
@@ -594,7 +597,9 @@ marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => 
     const skinJsonAssetKey = itemType === 'skin' ? readAssetKey(body?.skinJsonAssetKey) : '';
     const gameId = text(body?.gameId, 32);
     const imageUrl = text(body?.imageUrl, 2048);
-    const price = parsePrice(body?.price);
+    const price = parseMarketplacePrice(body?.price, {
+      minimum: itemType === 'skin' ? 0.03 : 0.01,
+    });
     const assetKey = readAssetKey(body?.assetKey);
     if (!title || !description || !itemType || price == null || !assetKey
       || (itemType === 'skin' && !gameId)
@@ -675,7 +680,7 @@ marketplaceApp.post('/creator/developer-applications', requireAuth, async (c) =>
     const companyId = text(body?.companyId, 100);
     const imageUrl = text(body?.imageUrl, 2048);
     const releaseDate = text(body?.releaseDate, 20);
-    const price = parsePrice(body?.price, { allowFree: true });
+    const price = parseMarketplacePrice(body?.price, { allowFree: true });
     if (!title || !companyId || price == null) {
       return c.json({ error: 'O‘yin nomi, narxi va kompaniyani kiriting' }, 400);
     }

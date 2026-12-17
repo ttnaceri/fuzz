@@ -2,13 +2,20 @@ import { ensureFuzzSecureSchema } from './fuzzSecure.js';
 
 const schemaPromises = new WeakMap();
 const CREATOR_AGE_REQUIREMENT_MS = 7 * 24 * 60 * 60 * 1000;
-const CREATOR_TOP_UP_REQUIREMENT_CENTS = 498;
+const CREATOR_TOP_UP_REQUIREMENT_CENTS = 500;
 
 export const MARKETPLACE_ASSET_MAX_BYTES = 1_500_000;
 export const MARKETPLACE_SKIN_ASSET_MAX_BYTES = 10_000_000;
 export const MARKETPLACE_ASSET_CHUNK_BYTES = 1_000_000;
 export const CREATOR_TERMS_VERSION = '2026-12-13';
 export const CREATOR_PRIVACY_VERSION = '2026-12-14';
+
+export function parseMarketplacePrice(value, { allowFree = false, minimum } = {}) {
+  const price = Number(value);
+  const minimumPrice = minimum ?? (allowFree ? 0 : 0.01);
+  if (!Number.isFinite(price) || price < minimumPrice || price > 100000) return null;
+  return Math.round(price * 100) / 100;
+}
 
 const ASSET_TYPES = new Map([
   ['.zip', 'application/zip'],

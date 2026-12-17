@@ -100,6 +100,9 @@ export default function CreatorPortalPage({ type }) {
     { key: 'topUpRequirement', met: eligibility?.minimumTopUp?.met },
     { key: 'banCooldownRequirement', met: eligibility?.banCooldown?.met },
   ];
+  const minPrice = isMerchant
+    ? form.itemType === 'skin' ? '0.03' : '0.01'
+    : '0';
 
   const saveConsent = async () => {
     setBusy(true);
@@ -445,7 +448,7 @@ export default function CreatorPortalPage({ type }) {
 
           <div className="form-group">
             <label className="form-label" htmlFor="creator-price">{t('discover.price')}</label>
-            <input id="creator-price" className="form-input" type="number" min={isMerchant ? '0.01' : '0'} max="100000" step="0.01" required value={form.price} onChange={updateForm('price')} />
+            <input id="creator-price" className="form-input" type="number" min={minPrice} max="100000" step="0.01" required value={form.price} onChange={updateForm('price')} />
           </div>
           <div className="form-group">
             <ImageUploader label={t('discover.coverImage')} value={form.imageUrl} onChange={(imageUrl) => setForm((current) => ({ ...current, imageUrl }))} />

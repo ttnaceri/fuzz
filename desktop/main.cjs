@@ -48,7 +48,16 @@ const {
 } = require('./game-shortcuts.cjs');
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'fuzz', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  {
+    scheme: 'fuzz',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
 ]);
 
 const isPackaged = app.isPackaged;
@@ -539,6 +548,7 @@ function createStartupSplash() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webgl: true,
       devTools: false,
     },
   });
@@ -687,6 +697,7 @@ function createMainWindow(initialMode = 'login') {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webgl: true,
       devTools: false,
     },
   });

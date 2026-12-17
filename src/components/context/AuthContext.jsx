@@ -183,7 +183,6 @@ export function AuthProvider({ children }) {
       }
       refreshUser().catch(() => {});
     };
-    const interval = setInterval(() => { refreshUser().catch(() => {}); }, 30000);
     const cached = getStoredAuth();
     const expiresAt = getTokenExpiryMs(cached?.token || '');
     const expiryDelay = expiresAt === null ? null : expiresAt - Date.now();
@@ -196,12 +195,23 @@ export function AuthProvider({ children }) {
     window.addEventListener('focus', checkSession);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      clearInterval(interval);
       if (timeout !== null) clearTimeout(timeout);
       window.removeEventListener('focus', checkSession);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [user, refreshUser]);
+
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        refreshUser().catch((error) => {
+          console.error('[auth] Could not refresh the signed-in user:', error);
+        });
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [user?.id, refreshUser]);
 
   useEffect(() => {
     if (!user?.id) return undefined;

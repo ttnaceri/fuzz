@@ -141,17 +141,24 @@ export default function App() {
     try {
       if (enabled) {
         const video = visionVideoRef.current;
-        if (!video) throw new Error('Fuzz Vision video could not be loaded.');
-        video.currentTime = 0;
-        video.muted = false;
-        video.volume = 1;
-        clearTimeout(visionVideoStartTimeoutRef.current);
-        visionVideoStartTimeoutRef.current = setTimeout(() => {
-          if (visionIntroRef.current && video.readyState < 2) {
-            setVisionPlaybackError('Fuzz Vision intro is taking too long to load.');
-          }
-        }, 5000);
-        await video.play();
+        if (!video) {
+          setVisionPlaybackError('Fuzz Vision video could not be loaded.');
+        } else {
+          video.currentTime = 0;
+          video.muted = false;
+          video.volume = 1;
+          clearTimeout(visionVideoStartTimeoutRef.current);
+          visionVideoStartTimeoutRef.current = setTimeout(() => {
+            if (visionIntroRef.current && video.readyState < 2) {
+              setVisionPlaybackError('Fuzz Vision intro is taking too long to load.');
+            }
+          }, 5000);
+          video.play().catch((error) => {
+            if (visionIntroRef.current) {
+              setVisionPlaybackError(error.message || 'Fuzz Vision video could not be played.');
+            }
+          });
+        }
       }
       const result = await window.fuzzDesktop.setFuzzVisionMode(enabled);
       if (Boolean(result?.enabled) !== enabled) {

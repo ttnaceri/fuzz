@@ -4,10 +4,21 @@ import useAuth from '../hooks/useAuth.js';
 import { useCart } from '../context/useCart.js';
 import { useLanguage } from '../context/useLanguage.js';
 import Navigation from './Navigation.jsx';
-import SearchBar from './SearchBar.jsx';
 import useToast from '../hooks/useToast.js';
 import UrlBar from './UrlBar.jsx';
 import { isMobileDevice, isMobileOrTabletDevice } from '../utils/device.js';
+import { api } from '../services/api.js';
+
+function getProfileImageUrl(user) {
+  const image = user?.avatar_url || user?.avatarUrl || user?.profile_image || user?.photo_url;
+  if (typeof image !== 'string' || !image.trim()) return '';
+  try {
+    const url = new URL(image, window.location.origin);
+    return url.origin === window.location.origin ? url.href : '';
+  } catch {
+    return '';
+  }
+}
 
 export default function Header() {
   const { user, isAuthenticated, isAdmin, switchAccount, signOut, getSavedAccounts } = useAuth();
@@ -24,7 +35,33 @@ export default function Header() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState([]);
+  const [proStatus, setProStatus] = useState(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const menuRef = useRef(null);
+  const avatarUrl = getProfileImageUrl(user);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) {
+      setProStatus(null);
+      return undefined;
+    }
+
+    let active = true;
+    setProStatus(null);
+    api.get('/api/account/pro-status')
+      .then((data) => {
+        if (active) setProStatus(data.status || null);
+      })
+      .catch((statusError) => {
+        if (active) console.warn('[header] Could not load account status:', statusError.message);
+      });
+
+    return () => { active = false; };
+  }, [isAuthenticated, user?.id]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.id, avatarUrl]);
 
   useEffect(() => {
     if (isDesktopApp || !isMobileOrTablet || isWebAppInstalled) return undefined;
@@ -122,34 +159,35 @@ export default function Header() {
 
   return (
     <>
-      <nav className="nav-div">
-        <div className="container nav-div__inner">
-          <a href="https://t.me/updateIncChat" target="_blank" rel="noopener noreferrer">
-            {t('header.chat')}
-          </a>
-          <a href="https://t.me/FuzzAppBot?text=%2Fhelp" target="_blank" rel="noopener noreferrer">
-            {t('header.supportBot')}
-          </a>
-          <div className="nav-div__about">
-            <button type="button" aria-haspopup="true">
-              {t('header.about')}
-            </button>
-            <div className="nav-div__socials">
-              <a href="https://github.com/ttnaceri/" target="_blank" rel="noopener noreferrer">GitHub</a>
-              <a href="https://t.me/updateDevNews" target="_blank" rel="noopener noreferrer">Telegram</a>
-              <a href="https://www.instagram.com/update.dev26/" target="_blank" rel="noopener noreferrer">Instagram</a>
+      {!isDesktopApp && (
+        <nav className="nav-div">
+          <div className="container nav-div__inner">
+            <a href="https://t.me/updateIncChat" target="_blank" rel="noopener noreferrer">
+              {t('header.chat')}
+            </a>
+            <a href="https://t.me/FuzzAppBot?text=%2Fhelp" target="_blank" rel="noopener noreferrer">
+              {t('header.supportBot')}
+            </a>
+            <div className="nav-div__about">
+              <button type="button" aria-haspopup="true">
+                {t('header.about')}
+              </button>
+              <div className="nav-div__socials">
+                <a href="https://github.com/ttnaceri/" target="_blank" rel="noopener noreferrer">GitHub</a>
+                <a href="https://t.me/updateDevNews" target="_blank" rel="noopener noreferrer">Telegram</a>
+                <a href="https://www.instagram.com/update.dev26/" target="_blank" rel="noopener noreferrer">Instagram</a>
+              </div>
             </div>
           </div>
-        </div>
-      </nav>
+        </nav>
+      )}
 
       <header className="header">
-        <div className="container header__inner" style={{ gap: '1rem' }}>
+        <div className="container header__inner" style={{ gap: '0.6rem' }}>
           {!isMobile && <Navigation />}
           <div style={{ flex: 1 }}></div>
-          {!isMobile && <SearchBar />}
 
-          <div className="header__actions" style={{ marginLeft: '1rem', flexShrink: 0 }}>
+          <div className="header__actions" style={{ marginLeft: '0.4rem', flexShrink: 0 }}>
             {!isDesktopApp && !isMobileOrTablet && (
               <a
                 href="https://github.com/ttnaceri/fuzz/releases/latest/download/FuzzSetup.exe"
@@ -178,9 +216,29 @@ export default function Header() {
 
             {isAuthenticated ? (
               <div style={{ position: 'relative' }} ref={menuRef}>
-                <button onClick={() => setIsMenuOpen(!isMenuOpen)} className="btn btn-ghost btn-sm" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <i className={isAdmin ? 'fa-solid fa-shield' : 'fa-solid fa-user'} />
+                <button
+                  type="button"
+                  onClick={() => setIsMenuOpen(!isMenuOpen)}
+                  className="btn btn-ghost btn-sm header__account-button"
+                  aria-label={user?.username || t('auth.account')}
+                  aria-expanded={isMenuOpen}
+                >
+                  <span className="header__user-avatar" aria-hidden="true">
+                    {avatarUrl && !avatarFailed
+                      ? <img src={avatarUrl} alt="" onError={() => setAvatarFailed(true)} />
+                      : (user?.username || '?').trim().charAt(0).toUpperCase()}
+                  </span>
                   <span className="d-none d-md-inline">{user?.username || t('auth.account')}</span>
+                  {user?.role === 'super_admin' && <i className="fa-solid fa-user-shield header__role-icon" title="Super Admin" aria-label="Super Admin" />}
+                  {user?.role !== 'super_admin' && isAdmin && <i className="fa-solid fa-shield-halved header__role-icon" title="Admin" aria-label="Admin" />}
+                  {user?.role_id && <i className="fa-solid fa-user-tag header__role-icon" title={user.roleName || 'Custom role'} aria-label={user.roleName || 'Custom role'} />}
+                  {proStatus && (
+                    <i
+                      className={`fa-solid ${proStatus.planId === 'infinity' || proStatus.plan_id === 'infinity' ? 'fa-infinity' : 'fa-crown'} header__pro-icon`}
+                      title={proStatus.planName || proStatus.plan_name || proStatus.name || 'Fuzz PRO'}
+                      aria-label={proStatus.planName || proStatus.plan_name || proStatus.name || 'Fuzz PRO'}
+                    />
+                  )}
                   <i className="fa-solid fa-caret-down" style={{ fontSize: '0.7rem' }}></i>
                 </button>
 

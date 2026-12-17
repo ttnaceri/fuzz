@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { hashPassword } from './utils/password.js';
 import { createOpaqueToken, hashOpaqueToken } from './utils/oneTimeTokens.js';
 import { createUserSessionToken } from './utils/authState.js';
-import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
+import { ensureFuzzLoginSchema, generateUniqueFuzzId, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureIgnoredUsersSchema, findIgnoredUserRule } from './utils/ignoredUsers.js';
 import {
   encryptFuzzSecureSecret,
@@ -142,6 +142,7 @@ app.post('/auth/register/start', async (c) => {
     const sessionToken = createOpaqueToken();
     const verificationToken = createOpaqueToken();
     const id = crypto.randomUUID();
+    const fuzzId = await generateUniqueFuzzId(c.env.DB);
     const appUrl = getPublicAppUrl(c.env);
     const result = await c.env.DB.prepare(`
       INSERT INTO registration_challenges
@@ -307,14 +308,15 @@ app.post('/auth/register/complete', async (c) => {
     const statements = [
       c.env.DB.prepare(`
         INSERT INTO users
-          (id, fuzz_login, username, email, password, role, telegram_id, telegram_username,
+          (id, fuzz_id, fuzz_login, username, email, password, role, telegram_id, telegram_username,
             secure_secret, secure_enabled_at, secure_first_login_completed)
-        SELECT ?, ?, ?, ?, ?, 'user', ?, ?, NULL, NULL, 1
+        SELECT ?, ?, ?, ?, ?, ?, 'user', ?, ?, NULL, NULL, 1
         WHERE EXISTS (
           SELECT 1 FROM registration_challenges WHERE id = ? AND used_at = ?
         )
       `).bind(
         id,
+        fuzzId,
         normalizedFuzzLogin,
         normalizedUsername,
         normalizedEmail,
@@ -340,7 +342,7 @@ app.post('/auth/register/complete', async (c) => {
     const token = await createUserSessionToken(c.env.DB, c.env, id, CREATE_SESSION_TTL_SECONDS);
     return c.json({
       token,
-      user: { id, fuzz_login: normalizedFuzzLogin, username: normalizedUsername, email: normalizedEmail, telegram_id: challengeClaim.telegram_id, role: 'user' },
+      user: { id, fuzz_id: fuzzId, fuzz_login: normalizedFuzzLogin, username: normalizedUsername, email: normalizedEmail, telegram_id: challengeClaim.telegram_id, role: 'user' },
       mode: 'my_device',
       ttlSeconds: CREATE_SESSION_TTL_SECONDS,
     }, 201);

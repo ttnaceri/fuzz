@@ -401,6 +401,9 @@ export default function GamePlayerPage() {
       try {
         let data;
         switch (request.action) {
+          case 'backend:url':
+            data = await api.get(`${basePath}/backend-url`);
+            break;
           case 'inventory:skins':
             data = await api.get(`${basePath}/inventory/skins`);
             break;

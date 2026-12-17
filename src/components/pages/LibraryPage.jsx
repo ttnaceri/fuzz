@@ -6,6 +6,7 @@ import { useLanguage } from '../context/useLanguage.js';
 import { installOwnedGame } from '../services/desktopGameService.js';
 import useToast from '../hooks/useToast.js';
 import GameActionContextMenu from '../common/GameActionContextMenu.jsx';
+import { realtimeClient } from '../services/realtimeClient.js';
 
 function getGameGenres(game) {
   const values = Array.isArray(game.genres)
@@ -92,6 +93,14 @@ export default function LibraryPage() {
       active = false;
     };
   }, [user, reloadKey, isDesktopApp, t]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    const reloadLibrary = () => {
+      setReloadKey((key) => key + 1);
+    };
+    return realtimeClient.subscribeWithFallback(['library.updated'], reloadLibrary);
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user) {

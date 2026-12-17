@@ -5,8 +5,47 @@ import { resolveGameId } from './utils/gameIds.js';
 import { ensureApiResaleSchema, API_RESALE_CONTRACT_VERSION } from './utils/apiResale.js';
 import { ensureFuzzSecureSchema, restoreExpiredUserBan } from './utils/fuzzSecure.js';
 import { isSecurityCooldownActive } from './utils/securityCooldown.js';
+import { publishRealtimeEvent } from './utils/realtimeEvents.js';
+import { isAdminRole } from './middleware/auth.js';
+import {
+  authenticateResellerApiKey,
+  centsToUsd,
+  ensureResellerSchema,
+  refundResellerOrder,
+  ResellerProviderAdapter,
+} from './utils/reseller.js';
+import { createResellerOrder } from './resellerIndex.js';
 
 const integrationApp = new Hono();
+const RESELLER_API_PAGE_SIZE = 100;
+
+async function authorizeResellerApi(c) {
+  const authorization = await authenticateResellerApiKey(c);
+  if (authorization.response) return { response: authorization.response };
+
+  const account = await c.env.DB.prepare(`
+    SELECT id, user_id, status FROM reseller_accounts WHERE id = ?
+  `).bind(authorization.accountId).first();
+  if (!account || account.status !== 'approved') {
+    return { response: c.json({ error: 'Reseller hisob faol emas' }, 403) };
+  }
+  await ensureFuzzSecureSchema(c.env.DB);
+  const owner = await c.env.DB.prepare(`
+    SELECT id, role, ban_reason, ban_expires_at, ban_previous_role, ban_previous_role_id,
+      security_restricted_until
+    FROM users WHERE id = ?
+  `).bind(account.user_id).first();
+  if (!owner) return { response: c.json({ error: 'Reseller egasi topilmadi' }, 403) };
+  const banState = await restoreExpiredUserBan(c.env.DB, owner);
+  if (!banState || banState.role === 'banned') {
+    return { response: c.json({ error: 'Reseller egasining akkaunti cheklangan' }, 403) };
+  }
+  if (!isAdminRole(banState.role) && isSecurityCooldownActive(banState)) {
+    return { response: c.json({ error: 'Reseller pul amallari vaqtincha cheklangan' }, 423) };
+  }
+  c.set('user', { id: account.user_id });
+  return { account, ownerUserId: account.user_id };
+}
 
 async function authorize(c, scope) {
   const result = await authorizeApiKey(c.env.DB, c.req.header('X-API-Key'), scope);
@@ -255,6 +294,10 @@ integrationApp.post('/wallet/transfers', async (c) => {
       });
       return c.json({ error: 'Pul o‘tkazmasi yakunlanmadi' }, 500);
     }
+    await Promise.all([
+      publishRealtimeEvent(c.env, ownerId, 'account.updated'),
+      publishRealtimeEvent(c.env, recipient.id, 'account.updated'),
+    ]);
     return c.json({
       transfer_id: transferId,
       recipient: recipient.fuzz_login,
@@ -280,6 +323,151 @@ integrationApp.post('/wallet/transfers', async (c) => {
     }
     console.error('[integration-api] Wallet transfer failed:', error?.message || error);
     return c.json({ error: 'Pul o‘tkazmasini bajarib bo‘lmadi' }, 500);
+  }
+});
+
+function serializeResellerOrder(order) {
+  return {
+    id: order.id,
+    service_id: order.service_id,
+    service_name: order.service_name,
+    quantity: Number(order.quantity),
+    target: order.target,
+    cost_usd: centsToUsd(order.cost_cents),
+    retail_usd: centsToUsd(order.retail_cents),
+    revenue_usd: centsToUsd(order.revenue_cents),
+    profit_usd: centsToUsd(order.profit_cents),
+    status: order.status,
+    created_at: order.created_at,
+    updated_at: order.updated_at,
+    completed_at: order.completed_at,
+  };
+}
+
+integrationApp.get('/reseller/services', async (c) => {
+  const authorization = await authorizeResellerApi(c);
+  if (authorization.response) return authorization.response;
+  try {
+    await ensureResellerSchema(c.env.DB);
+    const services = await c.env.DB.prepare(`
+      SELECT services.id, services.name, services.description, services.min_amount,
+        services.max_amount, services.wholesale_price_cents,
+        services.suggested_retail_price_cents,
+        COALESCE(prices.retail_price_cents, services.suggested_retail_price_cents) AS retail_price_cents
+      FROM reseller_services AS services
+      LEFT JOIN reseller_service_prices AS prices
+        ON prices.service_id = services.id AND prices.account_id = ?
+      WHERE services.status = 'active'
+      ORDER BY services.name, services.id
+      LIMIT ?
+    `).bind(authorization.account.id, RESELLER_API_PAGE_SIZE).all();
+    return c.json({
+      data: (services.results || []).map((service) => ({
+        id: service.id,
+        name: service.name,
+        description: service.description,
+        min_amount: Number(service.min_amount),
+        max_amount: Number(service.max_amount),
+        wholesale_price_usd: centsToUsd(service.wholesale_price_cents),
+        suggested_retail_price_usd: centsToUsd(service.suggested_retail_price_cents),
+        retail_price_usd: centsToUsd(service.retail_price_cents),
+      })),
+    });
+  } catch (error) {
+    console.error('[reseller-api] Could not load services:', error?.message || error);
+    return c.json({ error: 'Xizmatlar ro‘yxatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+integrationApp.post('/reseller/orders', async (c) => {
+  const authorization = await authorizeResellerApi(c);
+  if (authorization.response) return authorization.response;
+  try {
+    await ensureResellerSchema(c.env.DB);
+    const body = await c.req.json();
+    const result = await createResellerOrder(
+      c,
+      authorization.account,
+      body,
+      c.req.header('X-Idempotency-Key') || '',
+    );
+    return result;
+  } catch (error) {
+    console.error('[reseller-api] Could not create order:', error?.message || error);
+    return c.json({ error: 'Buyurtmani yaratib bo‘lmadi' }, 500);
+  }
+});
+
+integrationApp.get('/reseller/orders', async (c) => {
+  const authorization = await authorizeResellerApi(c);
+  if (authorization.response) return authorization.response;
+  try {
+    await ensureResellerSchema(c.env.DB);
+    const orders = await c.env.DB.prepare(`
+      SELECT id, service_id, service_name, quantity, target, cost_cents, retail_cents,
+        revenue_cents, profit_cents, status, created_at, updated_at, completed_at
+      FROM reseller_orders WHERE account_id = ?
+      ORDER BY created_at DESC LIMIT ?
+    `).bind(authorization.account.id, RESELLER_API_PAGE_SIZE).all();
+    return c.json({ data: (orders.results || []).map(serializeResellerOrder) });
+  } catch (error) {
+    console.error('[reseller-api] Could not list orders:', error?.message || error);
+    return c.json({ error: 'Buyurtmalarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+integrationApp.get('/reseller/orders/:id', async (c) => {
+  const authorization = await authorizeResellerApi(c);
+  if (authorization.response) return authorization.response;
+  try {
+    await ensureResellerSchema(c.env.DB);
+    let order = await c.env.DB.prepare(`
+      SELECT id, account_id, service_id, service_name, quantity, target, cost_cents, retail_cents,
+        revenue_cents, profit_cents, status, provider_order_id, created_at, updated_at, completed_at
+      FROM reseller_orders WHERE id = ? AND account_id = ?
+    `).bind(c.req.param('id'), authorization.account.id).first();
+    if (!order) return c.json({ error: 'Buyurtma topilmadi' }, 404);
+
+    if (['pending', 'processing'].includes(order.status) && order.provider_order_id) {
+      const provider = new ResellerProviderAdapter(c.env);
+      if (provider.isConfigured()) {
+        try {
+          const providerState = await provider.getOrder(order.provider_order_id);
+          if (providerState.status === 'failed') {
+            await refundResellerOrder(c.env.DB, order, authorization.ownerUserId, 'Provider reported order failure');
+            await publishRealtimeEvent(c.env, authorization.ownerUserId, 'reseller.updated');
+          } else {
+            const completedAt = providerState.status === 'completed' ? new Date().toISOString() : null;
+            await c.env.DB.prepare(`
+              UPDATE reseller_orders SET status = ?, updated_at = ?, completed_at = COALESCE(?, completed_at)
+              WHERE id = ? AND account_id = ? AND status IN ('pending', 'processing')
+            `).bind(
+              providerState.status,
+              new Date().toISOString(),
+              completedAt,
+              order.id,
+              authorization.account.id,
+            ).run();
+            await publishRealtimeEvent(c.env, authorization.ownerUserId, 'reseller.updated');
+          }
+          order = await c.env.DB.prepare(`
+            SELECT id, account_id, service_id, service_name, quantity, target, cost_cents, retail_cents,
+              revenue_cents, profit_cents, status, provider_order_id, created_at, updated_at, completed_at
+            FROM reseller_orders WHERE id = ? AND account_id = ?
+          `).bind(order.id, authorization.account.id).first();
+        } catch (error) {
+          console.error('[reseller-provider] Could not refresh order state:', {
+            orderId: order.id,
+            message: error?.message || 'Unknown provider error',
+          });
+        }
+      }
+    }
+
+    return c.json({ order: serializeResellerOrder(order) });
+  } catch (error) {
+    console.error('[reseller-api] Could not load order:', error?.message || error);
+    return c.json({ error: 'Buyurtma holatini olib bo‘lmadi' }, 500);
   }
 });
 

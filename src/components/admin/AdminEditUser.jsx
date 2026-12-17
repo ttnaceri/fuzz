@@ -9,10 +9,11 @@ export default function AdminEditUser() {
   const { user } = useAuth();
   const canAssignAdmin = user?.role === 'super_admin';
   const canEditFuzzLogin = user?.role === 'super_admin';
+  const canEditFuzzId = user?.role === 'super_admin';
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [form, setForm] = useState({ username: '', email: '', telegram_id: '', fuzz_login: '', balance: '', role: 'user', role_id: '' });
+  const [form, setForm] = useState({ username: '', email: '', telegram_id: '', fuzz_login: '', fuzz_id: '', balance: '', role: 'user', role_id: '' });
   const [roles, setRoles] = useState([]);
   const { success, error: toastError } = useToast();
   const [loading, setLoading] = useState(false);
@@ -52,6 +53,7 @@ export default function AdminEditUser() {
       email: user.email,
       telegram_id: user.telegram_id || '',
       fuzz_login: user.fuzz_login || '',
+      fuzz_id: user.fuzz_id || '',
       balance: user.balance.toString(),
       role: user.role,
       role_id: user.role_id || '',
@@ -64,6 +66,7 @@ export default function AdminEditUser() {
     try {
       const updates = { ...form };
       if (!updates.fuzz_login) delete updates.fuzz_login;
+      if (!canEditFuzzId) delete updates.fuzz_id;
       await api.put(`/api/admin/users/${selectedUser.id}`, updates);
       success("Foydalanuvchi ma'lumotlari yangilandi!");
       setSelectedUser(null);
@@ -82,7 +85,7 @@ export default function AdminEditUser() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Username, Email yoki Telegram ID orqali qidirish..."
+          placeholder="Username, Fuzz ID, Email yoki Telegram ID orqali qidirish..."
           style={{ flex: 1, padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }}
         />
         <button type="submit" disabled={loading} style={{ padding: '0.8rem 1.5rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
@@ -97,7 +100,7 @@ export default function AdminEditUser() {
             <div key={u.id} onClick={() => handleSelect(u)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem', backgroundColor: '#241411', border: '1px solid #48201a', borderRadius: '8px', cursor: 'pointer' }}>
               <div>
                 <div style={{ color: '#f5eeee', fontWeight: 'bold' }}>{u.username}</div>
-                <div style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>{u.email} | TG: {u.telegram_id || '—'}</div>
+                <div style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>Fuzz ID: {u.fuzz_id || '—'} | {u.email} | TG: {u.telegram_id || '—'}</div>
               </div>
               <div style={{ color: '#43b581', fontWeight: 'bold' }}>${u.balance}</div>
             </div>
@@ -136,6 +139,21 @@ export default function AdminEditUser() {
               />
             </div>
           )}
+
+          <div style={{ marginBottom: '1rem' }}>
+            <label style={{ color: '#b9a6a2', fontSize: '0.8rem', marginBottom: '0.3rem', display: 'block' }}>
+              {t('admin.fuzzId')}{canEditFuzzId ? '' : ' (read-only)'}
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={9}
+              value={form.fuzz_id}
+              readOnly={!canEditFuzzId}
+              onChange={(e) => setForm({ ...form, fuzz_id: e.target.value.replace(/\D/g, '').slice(0, 9) })}
+              style={{ width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px' }}
+            />
+          </div>
 
           <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem' }}>
             <div style={{ flex: 1 }}>

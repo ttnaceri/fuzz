@@ -29,7 +29,9 @@ describe('Fuzz Secure', () => {
     expect(secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(encrypted).not.toContain(secret);
     expect(await decryptFuzzSecureSecret(encrypted, env)).toBe(secret);
-    await expect(decryptFuzzSecureSecret(`${encrypted.slice(0, -1)}x`, env)).rejects.toThrow();
+    const [iv, ciphertext] = encrypted.split('.');
+    const replacement = ciphertext[0] === 'A' ? 'B' : 'A';
+    await expect(decryptFuzzSecureSecret(`${iv}.${replacement}${ciphertext.slice(1)}`, env)).rejects.toThrow();
   });
 
   it('restores a custom role when a temporary ban expires', async () => {

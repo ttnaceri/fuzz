@@ -1,6 +1,7 @@
 // src/components/context/AuthContext.jsx
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authService } from '../services/authService.js';
+import { realtimeClient } from '../services/realtimeClient.js';
 import { storage, saveAccount, removeAccount, getSavedAccounts } from '../utils/storage.js';
 import { STORAGE_KEYS } from '../utils/constants.js';
 
@@ -202,14 +203,38 @@ export function AuthProvider({ children }) {
   }, [user, refreshUser]);
 
   useEffect(() => {
+    if (!user?.id) {
+      realtimeClient.stop();
+      return undefined;
+    }
+
+    realtimeClient.start(user.id);
+    const unsubscribe = realtimeClient.subscribe('account.updated', () => {
+      refreshUser().catch((error) => {
+        console.error('[realtime] Could not refresh account data:', error);
+      });
+    });
+    const unsubscribeReconnect = realtimeClient.subscribe('connection.restored', () => {
+      refreshUser().catch((error) => {
+        console.error('[realtime] Could not resync account data:', error);
+      });
+    });
+    return () => {
+      unsubscribe();
+      unsubscribeReconnect();
+      realtimeClient.stop(user.id);
+    };
+  }, [user?.id, refreshUser]);
+
+  useEffect(() => {
     if (!user?.id) return undefined;
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
+      if (!realtimeClient.isConnected() && document.visibilityState === 'visible' && navigator.onLine) {
         refreshUser().catch((error) => {
           console.error('[auth] Could not refresh the signed-in user:', error);
         });
       }
-    }, 5000);
+    }, 30_000);
     return () => clearInterval(interval);
   }, [user?.id, refreshUser]);
 

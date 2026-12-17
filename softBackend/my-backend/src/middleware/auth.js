@@ -100,6 +100,7 @@ export function getAdminPermission(path, method) {
     ['/fuzz/api/admin/promocodes', 'manage_promocodes'],
     ['/fuzz/api/admin/api-keys', 'manage_api'],
     ['/fuzz/api/admin/api-plans', 'manage_api'],
+    ['/fuzz/api/admin/resellers', 'manage_api'],
     ['/fuzz/api/admin/webhooks', 'manage_webhooks'],
     ['/fuzz/api/admin/backend', 'manage_backend'],
     ['/fuzz/api/admin/multiplayer-backends', 'manage_backend'],
@@ -157,7 +158,7 @@ export async function getAuthUser(c) {
     await ensureAuthStateSchema(c.env.DB);
     await ensureIgnoredUsersSchema(c.env.DB);
     let user = await c.env.DB.prepare(`
-      SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
+      SELECT users.id, users.fuzz_id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         users.balance, users.telegram_id, users.telegram_username, users.language, users.created_at,
         users.auth_version,
         users.secure_first_login_completed,
@@ -176,7 +177,7 @@ export async function getAuthUser(c) {
     if (!banState || banState.role === 'banned') return null;
     if (banState.role !== user.role || banState.role_id !== user.role_id) {
       user = await c.env.DB.prepare(`
-        SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
+        SELECT users.id, users.fuzz_id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
           users.balance, users.telegram_id, users.language, users.created_at,
           users.auth_version, users.secure_first_login_completed,
           CASE WHEN users.secure_secret IS NULL THEN 0 ELSE 1 END AS secure_enabled,

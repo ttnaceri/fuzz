@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../services/api.js';
 import { config } from '../config/config.js';
 import { useLanguage } from '../context/useLanguage.js';
@@ -10,6 +11,7 @@ export default function WalletTopUpPage() {
   const { t } = useLanguage();
   const { user } = useAuth();
   const { info, success } = useToast();
+  const [searchParams] = useSearchParams();
 
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [selectedMethod, setSelectedMethod] = useState(null);
@@ -41,6 +43,15 @@ export default function WalletTopUpPage() {
       .then(data => setUzumCard(data))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const requestedUsd = Number(searchParams.get('usd'));
+    if (!Number.isFinite(requestedUsd) || requestedUsd <= 0 || requestedUsd > 5000) return;
+    const usd = Math.round(requestedUsd * 100) / 100;
+    const exact = starsRates.find((item) => Number(item.amount_usd) === usd);
+    setStarsUsd(String(usd));
+    setStarsAmount(exact ? Number(exact.stars_amount) : Math.max(1, Math.round(usd * 10)));
+  }, [searchParams, starsRates]);
 
   const handleUsdChange = (v) => {
     const clean = v.replace(/[^\d.]/g, '').replace(/^(\d*\.\d*)\..*/, '$1');

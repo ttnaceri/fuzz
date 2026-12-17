@@ -33,6 +33,9 @@ import {
   getProStatusPlans,
 } from './utils/proStatus.js';
 import { ensurePaymentReceiptSchema } from './utils/paymentReceipts.js';
+import { publishRealtimeEvents, publishRealtimeEvent } from './utils/realtimeEvents.js';
+import { createToken, verifyToken } from './utils/jwt.js';
+import resellerApp from './resellerIndex.js';
 
 const userApp = new Hono();
 const multiplayerSkinInventoryCache = new Map();
@@ -130,6 +133,7 @@ userApp.post('/account/pro-status/purchase', async (c) => {
     if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1) {
       return c.json({ error: 'Balansingizda mablag‘ yetarli emas' }, 402);
     }
+    await publishRealtimeEvent(c.env, user.id, 'account.updated');
     return c.json({
       success: true,
       status: await getActiveProStatus(c.env.DB, user.id),
@@ -181,6 +185,7 @@ userApp.post('/account/pro-status/cancel', async (c) => {
         WHERE id = ?
       `).bind(refundedAt, refundAmount, refundedAt, status.purchase_id),
     ]);
+    await publishRealtimeEvent(c.env, user.id, 'account.updated');
     return c.json({ success: true, refundAmount });
   } catch (error) {
     console.error('[pro-status] Could not cancel status:', error?.message || error);
@@ -301,6 +306,7 @@ userApp.post('/account/api-resale/subscribe', async (c) => {
     }
     const updatedBalance = await c.env.DB.prepare('SELECT balance FROM users WHERE id = ?')
       .bind(user.id).first();
+    await publishRealtimeEvent(c.env, user.id, 'account.updated');
     return c.json({ plan_id: plan.id, expires_at: expiresAt, balance: Number(updatedBalance?.balance || 0) });
   } catch (error) {
     console.error('[api-resale] Could not purchase API plan:', error?.message || error);
@@ -395,7 +401,7 @@ async function getMultiplayerContext(c, gameIdValue) {
   ).bind(gameId).first();
   if (!game) return { response: c.json({ error: 'O‘yin topilmadi' }, 404) };
   const backend = await c.env.DB.prepare(
-    'SELECT id, game_id, max_players, status, allowed_origins FROM multiplayer_backends WHERE game_id = ?'
+    'SELECT id, game_id, max_players, status, allowed_origins, backend_url FROM multiplayer_backends WHERE game_id = ?'
   ).bind(gameId).first();
   if (!backend || backend.status !== 'active') {
     return { response: c.json({ error: 'Bu o‘yin uchun multiplayer backend yoqilmagan' }, 404) };
@@ -539,9 +545,14 @@ userApp.post('/gifts/game', async (c) => {
     const sender = c.get('user');
     const { recipient, gameId } = await c.req.json();
     const result = await transferGame(c.env.DB, sender.id, recipient, gameId);
+    await publishRealtimeEvents(c.env, sender.id, ['account.updated', 'library.updated']);
+    if (result.recipientId) {
+      await publishRealtimeEvent(c.env, result.recipientId, 'library.updated');
+    }
+    const { recipientId, ...publicResult } = result;
     return c.json({
-      message: `${result.gameTitle} o‘yini ${result.recipientUsername} foydalanuvchisiga yuborildi.`,
-      ...result,
+      message: `${publicResult.gameTitle} o‘yini ${publicResult.recipientUsername} foydalanuvchisiga yuborildi.`,
+      ...publicResult,
     });
   } catch (error) {
     return giftErrorResponse(c, error);
@@ -553,9 +564,14 @@ userApp.post('/gifts/card', async (c) => {
     const sender = c.get('user');
     const { recipient, amount } = await c.req.json();
     const result = await transferGiftCard(c.env.DB, sender.id, recipient, amount);
+    await publishRealtimeEvent(c.env, sender.id, 'account.updated');
+    if (result.recipientId) {
+      await publishRealtimeEvent(c.env, result.recipientId, 'account.updated');
+    }
+    const { recipientId, ...publicResult } = result;
     return c.json({
-      message: `$${result.amount} ${result.recipientUsername} foydalanuvchisiga muvaffaqiyatli yuborildi.`,
-      ...result,
+      message: `$${publicResult.amount} ${publicResult.recipientUsername} foydalanuvchisiga muvaffaqiyatli yuborildi.`,
+      ...publicResult,
     });
   } catch (error) {
     return giftErrorResponse(c, error);
@@ -575,6 +591,7 @@ userApp.put('/users/:userId/username', async (c) => {
     await c.env.DB.prepare('UPDATE users SET username = ? WHERE id = ?')
       .bind(username.trim(), userId).run();
 
+    await publishRealtimeEvent(c.env, userId, 'account.updated');
     return c.json({ success: true, username: username.trim() });
   } catch (err) {
     return c.json({ error: 'Xato: ' + err.message }, 500);
@@ -591,6 +608,7 @@ userApp.put('/users/:userId/email', async (c) => {
       ...body,
       userId,
     });
+    if (!result.error) await publishRealtimeEvent(c.env, userId, 'account.updated');
     return c.json(result.error ? { error: result.error } : result, result.status);
   } catch (error) {
     console.error('[account-email] Profile update failed:', error?.message || error);
@@ -628,6 +646,7 @@ userApp.post('/users/:userId/telegram/verify', async (c) => {
       oldCode: body.oldCode,
       newCode: body.newCode,
     });
+    if (!result.error) await publishRealtimeEvent(c.env, userId, 'account.updated');
     return c.json(result.error ? { error: result.error } : result, result.status);
   } catch (error) {
     console.error('[account-telegram] Change verification failed:', error?.message || error);
@@ -676,6 +695,7 @@ userApp.post('/store/buy', async (c) => {
     if (!gameId) return c.json({ error: 'Ma\'lumot yetarli emas' }, 400);
     const resolvedGameId = await resolveGameId(c.env.DB, gameId);
     const purchase = await checkoutGames(c.env.DB, me.id, [resolvedGameId], promoCode);
+    await publishRealtimeEvents(c.env, me.id, ['account.updated', 'library.updated']);
     return c.json({ message: 'Sotib olindi!', ...purchase });
   } catch (err) {
     if (err instanceof CheckoutError) return c.json({ error: err.message }, err.status);
@@ -692,6 +712,7 @@ userApp.post('/store/checkout', async (c) => {
       ? await Promise.all(gameIds.map((gameId) => resolveGameId(c.env.DB, gameId)))
       : gameIds;
     const purchase = await checkoutGames(c.env.DB, me.id, resolvedGameIds, promoCode);
+    await publishRealtimeEvents(c.env, me.id, ['account.updated', 'library.updated']);
     return c.json({ message: 'Savat muvaffaqiyatli xarid qilindi!', ...purchase });
   } catch (err) {
     if (err instanceof CheckoutError) return c.json({ error: err.message }, err.status);
@@ -731,6 +752,7 @@ userApp.post('/promocodes/redeem', async (c) => {
     const me = await getAuthUser(c);
     const { code } = await c.req.json();
     const state = await redeemPromoCode(c.env.DB, me.id, code);
+    if (state.creditGranted) await publishRealtimeEvent(c.env, me.id, 'account.updated');
     return c.json({
       valid: true,
       code: state.promo.code,
@@ -820,6 +842,22 @@ userApp.get('/games/:id/multiplayer/rooms', async (c) => {
   } catch (error) {
     console.error('[multiplayer] Failed to list rooms:', error);
     return c.json({ error: 'Xonalarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.get('/games/:id/multiplayer/backend-url', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    if (!context.backend.backend_url) {
+      return c.json({ error: 'Ushbu o‘yin uchun tashqi multiplayer backend URL sozlanmagan' }, 503);
+    }
+    return c.json({ backendUrl: context.backend.backend_url }, 200, {
+      'Cache-Control': 'private, max-age=300',
+    });
+  } catch (error) {
+    console.error('[multiplayer] Failed to load game backend URL:', error?.message || error);
+    return c.json({ error: 'Multiplayer backend URLni yuklab bo‘lmadi' }, 500);
   }
 });
 
@@ -1374,12 +1412,20 @@ userApp.post('/console/command', async (c) => {
             gameSelector = gameSelector.slice(1, -1);
           }
           const result = await transferGame(c.env.DB, me.id, gameGift[1], gameSelector);
+          await publishRealtimeEvents(c.env, me.id, ['account.updated', 'library.updated']);
+          if (result.recipientId) {
+            await publishRealtimeEvent(c.env, result.recipientId, 'library.updated');
+          }
           return c.json({ message: `${result.gameTitle} o‘yini ${result.recipientUsername} ga o‘tkazildi.` });
         }
 
         const cardGift = command.match(/^gift\s+card\s+(\S+)\s+(\d+(?:\.\d+)?)$/i);
         if (cardGift) {
           const result = await transferGiftCard(c.env.DB, me.id, cardGift[1], cardGift[2]);
+          await publishRealtimeEvent(c.env, me.id, 'account.updated');
+          if (result.recipientId) {
+            await publishRealtimeEvent(c.env, result.recipientId, 'account.updated');
+          }
           return c.json({ message: `$${result.amount} ${result.recipientUsername} ga yuborildi.` });
         }
         return c.json({ error: 'Ishlatish: gift game <Fuzz Login> "<o‘yin nomi>" | gift card <Fuzz Login> <miqdor>' }, 400);
@@ -1544,6 +1590,78 @@ userApp.post('/console/command', async (c) => {
 // ==========================================
 // USER PAYMENTS (Xaridlar tarixi uchun)
 // ==========================================
+userApp.post('/realtime/ticket', requireAuth, async (c) => {
+  const user = c.get('user');
+  if (!c.env.USER_REALTIME_HUB) {
+    return c.json({ error: 'Real-time xizmati sozlanmagan' }, 503);
+  }
+
+  try {
+    const jti = crypto.randomUUID();
+    const ticket = await createToken({
+      purpose: 'user-realtime',
+      user_id: String(user.id),
+      jti,
+    }, c.env, 60);
+    const claims = await verifyToken(ticket, c.env);
+    const id = c.env.USER_REALTIME_HUB.idFromName(String(user.id));
+    const response = await c.env.USER_REALTIME_HUB.get(id).fetch(
+      'https://user-realtime.internal/ticket',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jti, expiresAt: claims.exp * 1000 }),
+      },
+    );
+    if (!response.ok) {
+      return c.json({ error: 'Real-time ulanish ruxsatini yaratib bo‘lmadi' }, response.status);
+    }
+    return c.json({ ticket, expiresAt: claims.exp * 1000 }, 201);
+  } catch (error) {
+    console.error('[realtime] Could not issue a connection ticket:', error?.message || error);
+    return c.json({ error: 'Real-time ulanish ruxsatini yaratib bo‘lmadi' }, 500);
+  }
+});
+
+userApp.get('/realtime/connect', async (c) => {
+  const origin = c.req.header('Origin');
+  const allowedOrigins = new Set([
+    'https://fuzz-tau.vercel.app',
+    'http://localhost:5173',
+    'http://localhost:3000',
+    'fuzz://app',
+  ]);
+  if (origin && !allowedOrigins.has(origin)) {
+    return c.json({ error: 'Bu origin uchun WebSocket ruxsati yo‘q' }, 403);
+  }
+  if (c.req.header('Upgrade')?.toLowerCase() !== 'websocket') {
+    return c.json({ error: 'WebSocket upgrade talab qilinadi' }, 426);
+  }
+
+  const ticket = new URL(c.req.url).searchParams.get('ticket') || '';
+  if (!ticket || ticket.length > 2048) {
+    return c.json({ error: 'Ulanish ruxsati noto‘g‘ri yoki muddati tugagan' }, 401);
+  }
+  let claims;
+  try {
+    claims = await verifyToken(ticket, c.env);
+  } catch {
+    return c.json({ error: 'Ulanish ruxsati noto‘g‘ri yoki muddati tugagan' }, 401);
+  }
+  if (
+    claims?.purpose !== 'user-realtime'
+    || typeof claims.user_id !== 'string'
+    || !/^[0-9a-f-]{36}$/i.test(String(claims.jti || ''))
+    || !c.env.USER_REALTIME_HUB
+  ) {
+    return c.json({ error: 'Real-time ulanishi mavjud emas' }, 404);
+  }
+  const id = c.env.USER_REALTIME_HUB.idFromName(claims.user_id);
+  return c.env.USER_REALTIME_HUB.get(id).fetch(c.req.raw);
+});
+
+userApp.route('/reseller', resellerApp);
+
 userApp.get('/users/:userId/payments', async (c) => {
   try {
     const userId = c.req.param('userId');

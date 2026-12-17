@@ -48,6 +48,7 @@ import CreatorLegalPage from './pages/CreatorLegalPage.jsx';
 import WalletTopUpPage from './pages/WalletTopUpPage.jsx';
 import WalletRefundPage from './pages/WalletRefundPage.jsx';
 import ApiResalePage from './pages/ApiResalePage.jsx';
+import ResellerDashboardPage from './pages/ResellerDashboardPage.jsx';
 import ProStatusPage from './pages/ProStatusPage.jsx';
 
 // --- AUTH PAGES ---
@@ -93,6 +94,7 @@ import AdminApi from './admin/AdminApi.jsx';
 import AdminWebhooks from './admin/AdminWebhooks.jsx';
 import AdminBackend from './admin/AdminBackend.jsx';
 import AdminMultiplayerBackends from './admin/AdminMultiplayerBackends.jsx';
+import AdminResellers from './admin/AdminResellers.jsx';
 import AdminUserLogs from './admin/AdminUserLogs.jsx';
 import AdminRoles from './admin/AdminRoles.jsx';
 import AdminPermissions from './admin/AdminPermissions.jsx';
@@ -188,6 +190,7 @@ export const router = createBrowserRouter([
       { path: 'wallet/topup', element: <ProtectedRoute><WalletTopUpPage /></ProtectedRoute> },
       { path: 'wallet/refund', element: <ProtectedRoute><WalletRefundPage /></ProtectedRoute> },
       { path: 'api-resale', element: <ProtectedRoute><ApiResalePage /></ProtectedRoute> },
+      { path: 'reseller', element: <ProtectedRoute><ResellerDashboardPage /></ProtectedRoute> },
       { path: 'pro-status', element: <ProtectedRoute><ProStatusPage /></ProtectedRoute> },
 
       { path: 'community', element: <CommunityPage /> },
@@ -258,6 +261,7 @@ export const router = createBrowserRouter([
       { path: 'telegram-subscriptions', element: <AdminTelegramSubscriptions /> },
       { path: 'api', element: <AdminApi /> },
       { path: 'api-plans', element: <AdminApiPlans /> },
+      { path: 'resellers', element: <AdminResellers /> },
       { path: 'webhooks', element: <AdminWebhooks /> },
       { path: 'backend', element: <AdminBackend /> },
       { path: 'multiplayer', element: <AdminMultiplayerBackends /> },

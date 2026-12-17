@@ -15,6 +15,7 @@ import {
   readMarketplaceAssetBody,
 } from './utils/marketplace.js';
 import { requireSecurityCooldown } from './userIndex.js';
+import { publishRealtimeEvents, publishRealtimeEvent } from './utils/realtimeEvents.js';
 
 const marketplaceApp = new Hono();
 
@@ -465,6 +466,8 @@ marketplaceApp.post('/marketplace/:itemId/purchase', requireAuth, requireSecurit
       return c.json({ error: 'Xarid yakunlanmadi; mablag‘ balansingizga qaytarildi' }, 409);
     }
 
+    await publishRealtimeEvents(c.env, user.id, ['account.updated', 'library.updated']);
+    await publishRealtimeEvent(c.env, item.seller_id, 'account.updated');
     return c.json({
       success: true,
       purchaseId,

@@ -11,6 +11,7 @@ const LINKS = [
   { to: '/cart', label: 'Cart', icon: 'fa-cart-shopping' },
   { to: '/purchases', label: 'Purchases', icon: 'fa-receipt' },
   { to: '/api-resale', labelKey: 'wallet.apiResale', icon: 'fa-right-left' },
+  { to: '/reseller', labelKey: 'wallet.reseller', icon: 'fa-store' },
   { to: '/pro-status', labelKey: 'proStatus.title', icon: 'fa-crown' },
   { to: '/settings', label: 'Settings', icon: 'fa-gear' },
   { to: '/security', label: 'Security', icon: 'fa-shield-halved' },

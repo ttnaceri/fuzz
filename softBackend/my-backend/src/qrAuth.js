@@ -17,6 +17,7 @@ const TOKEN_RE = /^[a-f0-9]{64}$/;
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
 const publicUser = (u) => ({
   id: u.id,
+  fuzz_id: u.fuzz_id,
   fuzz_login: u.fuzz_login || null,
   username: u.username,
   email: u.email,

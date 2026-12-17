@@ -42,10 +42,13 @@ import {
   hashActivationCode,
   normalizeActivationCode,
 } from './utils/firstPasswordSetup.js';
-import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
+import { ensureFuzzLoginSchema, generateUniqueFuzzId, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureNumericGameIds, resolveGameId } from './utils/gameIds.js';
 import { ensureMarketplaceSchema } from './utils/marketplace.js';
 import { ensureIgnoredUsersSchema, findIgnoredUserRule } from './utils/ignoredUsers.js';
+import { ensurePaymentReceiptSchema } from './utils/paymentReceipts.js';
+import { UserRealtimeHub } from './userRealtimeHub.js';
+import { publishRealtimeEvent } from './utils/realtimeEvents.js';
 import {
   formatTelegramCurrency,
   resolveTelegramLanguage,
@@ -151,6 +154,7 @@ async function hashTelegramSecureCode(env, challengeId, code) {
 // YANGILANDI: email qo'shildi
 const publicUser = (u) => ({
   id: u.id,
+  fuzz_id: u.fuzz_id,
   fuzz_login: u.fuzz_login || null,
   username: u.username,
   email: u.email,
@@ -573,6 +577,7 @@ app.get('/fuzz/api/init-db', async (c) => {
         id TEXT PRIMARY KEY, user_id TEXT, amount_usd REAL, stars_paid INTEGER, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
+    await ensurePaymentReceiptSchema(c.env.DB);
 
     await c.env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS support_messages (
@@ -1420,13 +1425,14 @@ app.post('/fuzz/api/admin/console', async (c) => {
       if (!newName || !isNameValid(newName)) return c.json({ error: 'Nom noto\'g\'ri!' }, 400);
       const id = crypto.randomUUID();
       await ensureFuzzLoginSchema(c.env.DB);
+      const fuzzId = await generateUniqueFuzzId(c.env.DB);
       await ensureFirstPasswordTable(c.env.DB);
       const activationCode = generateActivationCode();
       const now = Date.now();
       const codeHash = await hashActivationCode(activationCode);
       await c.env.DB.batch([
-        c.env.DB.prepare('INSERT INTO users (id, username, email, password, role, balance) VALUES (?, ?, ?, ?, ?, ?)')
-          .bind(id, newName, `account-${id}@pending.fuzz.invalid`, await randomPasswordHash(), 'user', newBalance),
+        c.env.DB.prepare('INSERT INTO users (id, fuzz_id, username, email, password, role, balance) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, fuzzId, newName, `account-${id}@pending.fuzz.invalid`, await randomPasswordHash(), 'user', newBalance),
         c.env.DB.prepare(`
           INSERT INTO first_password_codes (user_id, code_hash, attempts, expires_at, used_at, created_at)
           VALUES (?, ?, 0, ?, NULL, ?)
@@ -1628,6 +1634,7 @@ app.post('/fuzz/telegram/webhook', async (c) => {
           await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'paymentFailed'));
           return c.json({ ok: true });
         }
+        await publishRealtimeEvent(c.env, user.id, 'account.updated');
         await sendTelegramMessage(BOT_TOKEN, chatId, telegramBotText(language, 'paymentSuccess', {
           amount: round2(amountUsd).toFixed(2),
           recipient: user.fuzz_login || recipientTelegramId,
@@ -2234,3 +2241,4 @@ export default {
 };
 
 export { MultiplayerRooms } from './multiplayerRooms.js';
+export { UserRealtimeHub };

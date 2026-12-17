@@ -105,6 +105,7 @@ export default function AdminUsers() {
               <tr>
                 <th style={{ padding: '0.65rem 0.75rem' }}>Username</th>
                 <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.fuzzLogin')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.fuzzId')}</th>
                 <th style={{ padding: '0.65rem 0.75rem' }}>Email</th>
                 <th style={{ padding: '0.65rem 0.75rem' }}>Telegram ID</th>
                 <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.lastSeen')}</th>
@@ -119,6 +120,7 @@ export default function AdminUsers() {
                 <tr key={u.id} style={{ borderTop: '1px solid #48201a', color: '#f5eeee' }}>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.username}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
+                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.fuzz_id || '—'}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.email}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.telegram_id || '—'}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>

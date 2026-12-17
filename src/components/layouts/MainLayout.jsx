@@ -3,8 +3,10 @@ import { useState, useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import useAuth from '../hooks/useAuth.js';
 import Header from '../common/Header.jsx';
+import GameFilterBar from '../common/GameFilterBar.jsx';
 import Footer from '../common/Footer.jsx';
 import BottomNav from '../common/BottomNav.jsx';
+import UserConsole from '../common/UserConsole.jsx';
 import MobileApprovalNotice from '../common/MobileApprovalNotice.jsx';
 import Loading from '../common/Loading.jsx';
 
@@ -27,6 +29,7 @@ export default function MainLayout() {
     <div className="layout">
       <MobileApprovalNotice />
       <Header />
+      <GameFilterBar />
       {/* Ortiqcha paddinglar olib tashlandi */}
       <main className="layout__main">
         <div className="container">
@@ -37,7 +40,7 @@ export default function MainLayout() {
       
       {/* BottomNav o'zi App bo'lmasa ko'rinmaydi */}
       <BottomNav />
-
+      <UserConsole />
     </div>
   );
 }

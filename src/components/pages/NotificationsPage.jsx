@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLanguage } from '../context/useLanguage.js';
 import useToast from '../hooks/useToast.js';
 import { api } from '../services/api.js';
+import { realtimeClient } from '../services/realtimeClient.js';
 
 export default function NotificationsPage() {
   const { t } = useLanguage();
@@ -11,17 +12,24 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     let active = true;
-    api.get('/api/creator/notices')
-      .then((data) => {
-        if (active) setNotices(data.notices || []);
-      })
-      .catch((error) => {
-        if (active) toastError(error.message || t('common.error'));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
+    const loadNotices = () => {
+      api.get('/api/creator/notices')
+        .then((data) => {
+          if (active) setNotices(data.notices || []);
+        })
+        .catch((error) => {
+          if (active) toastError(error.message || t('common.error'));
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    };
+    loadNotices();
+    const unsubscribe = realtimeClient.subscribeWithFallback(['creator.notice.created'], loadNotices);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [t, toastError]);
 
   const markRead = async (notice) => {

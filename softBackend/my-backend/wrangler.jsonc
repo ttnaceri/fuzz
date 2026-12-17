@@ -15,6 +15,10 @@
 			{
 				"name": "MULTIPLAYER_ROOMS",
 				"class_name": "MultiplayerRooms"
+			},
+			{
+				"name": "USER_REALTIME_HUB",
+				"class_name": "UserRealtimeHub"
 			}
 		]
 	},
@@ -22,6 +26,10 @@
 		{
 			"tag": "v1",
 			"new_sqlite_classes": ["MultiplayerRooms"]
+		},
+		{
+			"tag": "v2",
+			"new_sqlite_classes": ["UserRealtimeHub"]
 		}
 	],
 	

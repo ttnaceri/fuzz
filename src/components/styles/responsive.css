@@ -35,19 +35,20 @@
     max-width: none;
   }
   .urlbar {
-    padding: 0.4rem 0;
+    padding: 0.2rem 0;
   }
   .urlbar__inner {
     gap: 0.25rem;
   }
   .urlbar__button {
-    flex-basis: 32px;
-    width: 32px;
-    height: 32px;
+    flex-basis: 28px;
+    width: 28px;
+    height: 28px;
   }
   .urlbar__address {
     gap: 0.4rem;
-    padding: 0 0.55rem;
+    height: 28px;
+    padding: 0 0.5rem;
   }
   .urlbar__text {
     font-size: 0.7rem;
@@ -98,17 +99,27 @@
     display: none !important;
   }
 
-  /* SearchBar yashiriladi (ixtiyoriy) */
-  .header__inner .searchbar {
-    display: none;
-  }
-  
   .container {
     padding: 0 0.75rem;
   }
 
   .header__inner {
     justify-content: space-between;
+  }
+
+  .game-filter-bar__inner {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .game-filter-bar .searchbar {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+  }
+  .game-filter-bar__filters {
+    width: 100%;
+    padding-bottom: 0.15rem;
   }
 
   /* Bottom Nav (Mobil menyu) */
@@ -191,8 +202,7 @@
 }
 
 .app-shell--mobile .urlbar,
-.app-shell--mobile .header__nav,
-.app-shell--mobile .header__inner .searchbar {
+.app-shell--mobile .header__nav {
   display: none !important;
 }
 
@@ -279,10 +289,6 @@
     display: none !important;
   }
 
-  .header__inner .searchbar {
-    display: none;
-  }
-  
   .container {
     padding: 0 0.75rem;
   }

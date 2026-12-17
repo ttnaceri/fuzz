@@ -96,7 +96,11 @@ export async function transferGame(db, senderId, recipientInput, gameSelector) {
   if (results?.[0]?.meta?.changes !== 1 || !(results?.[1]?.meta?.changes > 0)) {
     throw new GiftTransferError('O‘yin egaligi o‘zgardi. Inventarni yangilab qayta urinib ko‘ring', 409);
   }
-  return { gameTitle: game.title, recipientUsername: recipient.username };
+  return {
+    gameTitle: game.title,
+    recipientId: recipient.id,
+    recipientUsername: recipient.username,
+  };
 }
 
 export async function transferGiftCard(db, senderId, recipientInput, amountInput) {
@@ -139,5 +143,9 @@ export async function transferGiftCard(db, senderId, recipientInput, amountInput
   if (result?.meta?.changes !== 2) {
     throw new GiftTransferError('Balans o‘zgargan. Qayta tekshirib urinib ko‘ring', 409);
   }
-  return { amount, recipientUsername: recipient.username };
+  return {
+    amount,
+    recipientId: recipient.id,
+    recipientUsername: recipient.username,
+  };
 }

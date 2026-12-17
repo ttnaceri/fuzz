@@ -32,3 +32,15 @@ describe('Marketplace skin and mod translations', () => {
     }
   });
 });
+
+describe('Game filter and public user ID translations', () => {
+  it('provides filter labels and account ID labels in every supported language', () => {
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of ['title', 'search', 'allGames', 'freeGames', 'popular', 'newReleases', 'specialOffers', 'categories']) {
+        assert.ok(translations[language].gameFilter[key], `${language}.gameFilter.${key} should be translated`);
+      }
+      assert.ok(translations[language].account.fuzzId, `${language}.account.fuzzId should be translated`);
+      assert.ok(translations[language].admin.fuzzId, `${language}.admin.fuzzId should be translated`);
+    }
+  });
+});

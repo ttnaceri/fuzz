@@ -28,10 +28,18 @@ import {
   generateActivationCode,
   hashActivationCode,
 } from './utils/firstPasswordSetup.js';
-import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
+import {
+  ensureFuzzLoginSchema,
+  generateUniqueFuzzId,
+  isValidFuzzId,
+  isValidFuzzLogin,
+} from './utils/fuzzLogin.js';
 import { ensureResetTable } from './resetAuth.js';
 import { ensureNumericGameIds, generateUniqueGameId, resolveGameId } from './utils/gameIds.js';
-import { ensureMultiplayerBackendTable } from './utils/multiplayerBackends.js';
+import {
+  ensureMultiplayerBackendTable,
+  normalizeMultiplayerBackendUrl,
+} from './utils/multiplayerBackends.js';
 import { ensureApiResaleSchema } from './utils/apiResale.js';
 import { ensureMarketplaceSchema } from './utils/marketplace.js';
 import {
@@ -51,8 +59,17 @@ import {
   getProStatusPlans,
 } from './utils/proStatus.js';
 import { ensurePaymentReceiptSchema } from './utils/paymentReceipts.js';
+import { publishRealtimeEvent } from './utils/realtimeEvents.js';
+import {
+  centsToUsd,
+  ensureResellerSchema,
+  refundResellerOrder,
+  toUsdCents,
+} from './utils/reseller.js';
+import resellerAdminApp from './resellerAdminIndex.js';
 
 const adminApp = new Hono();
+adminApp.route('/admin/resellers', resellerAdminApp);
 const round2 = (num) => Math.round(Number(num) * 100) / 100;
 const normalizePermissions = (permissions) => (
   Array.isArray(permissions) ? [...new Set(permissions)] : []
@@ -304,6 +321,7 @@ adminApp.post('/admin/users/:id/ban', async (c) => {
     if (!(await banUser(c.env.DB, userId, { reason, expiresAt }))) {
       return c.json({ error: 'Foydalanuvchini bloklab bo‘lmadi' }, 409);
     }
+    await publishRealtimeEvent(c.env, userId, 'account.updated');
     return c.json({ success: true, expiresAt, reason });
   } catch (error) {
     console.error('[admin/users] Ban qo‘yilmadi:', error?.message || error);
@@ -325,6 +343,7 @@ adminApp.post('/admin/users/:id/unban', async (c) => {
     if (permissionError) return c.json({ error: permissionError }, 403);
     if (target.role !== 'banned') return c.json({ error: 'Foydalanuvchi bloklanmagan' }, 409);
     if (!(await unbanUser(c.env.DB, userId))) return c.json({ error: 'Blokni olib tashlab bo‘lmadi' }, 409);
+    await publishRealtimeEvent(c.env, userId, 'account.updated');
     return c.json({ success: true });
   } catch (error) {
     console.error('[admin/users] Ban olib tashlanmadi:', error?.message || error);
@@ -401,6 +420,7 @@ adminApp.post('/admin/users', async (c) => {
     if (existing) return c.json({ error: 'Bu email band!' }, 409);
 
     const id = crypto.randomUUID();
+    const fuzzId = await generateUniqueFuzzId(c.env.DB);
     const code = generateActivationCode();
     const now = Date.now();
     const expiresAt = now + ACTIVATION_CODE_TTL_MS;
@@ -409,16 +429,16 @@ adminApp.post('/admin/users', async (c) => {
 
     await c.env.DB.batch([
       c.env.DB.prepare(`
-        INSERT INTO users (id, username, email, password, role, balance, telegram_id)
-        VALUES (?, ?, ?, ?, 'user', ?, ?)
-      `).bind(id, normalizedUsername, normalizedEmail, passwordHash, normalizedBalance, normalizedTelegramId),
+        INSERT INTO users (id, username, email, password, role, balance, telegram_id, fuzz_id)
+        VALUES (?, ?, ?, ?, 'user', ?, ?, ?)
+      `).bind(id, normalizedUsername, normalizedEmail, passwordHash, normalizedBalance, normalizedTelegramId, fuzzId),
       c.env.DB.prepare(`
         INSERT INTO first_password_codes (user_id, code_hash, attempts, expires_at, used_at, created_at)
         VALUES (?, ?, 0, ?, NULL, ?)
       `).bind(id, codeHash, expiresAt, now),
     ]);
 
-    return c.json({ user: { id, username: normalizedUsername, fuzz_login: null }, activationCode: code, expiresAt }, 201);
+    return c.json({ user: { id, fuzz_id: fuzzId, username: normalizedUsername, fuzz_login: null }, activationCode: code, expiresAt }, 201);
   } catch (err) {
     if (/UNIQUE constraint failed/i.test(String(err?.message || err))) {
       return c.json({ error: 'Bu username yoki email band!' }, 409);
@@ -468,7 +488,7 @@ adminApp.get('/admin/users', async (c) => {
     await ensureFuzzSecureSchema(c.env.DB);
     await restoreExpiredUserBans(c.env.DB);
     const users = await c.env.DB.prepare(`
-      SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
+      SELECT users.id, users.fuzz_id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at,
         users.last_seen_at, users.last_login_at,
         users.ban_reason, users.ban_expires_at, users.secure_enabled_at,
@@ -487,11 +507,11 @@ adminApp.get('/admin/users/search', async (c) => {
     const query = c.req.query('q');
     if (!query) return c.json({ users: [] });
     const users = await c.env.DB.prepare(
-      `SELECT users.id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
+      `SELECT users.id, users.fuzz_id, users.fuzz_login, users.username, users.email, users.role, users.role_id,
         roles.name AS custom_role_name, users.balance, users.telegram_id, users.language, users.created_at
        FROM users LEFT JOIN roles ON roles.id = users.role_id
-       WHERE users.username LIKE ? OR users.fuzz_login LIKE ? OR users.email LIKE ? OR users.telegram_id LIKE ?`
-    ).bind(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`).all();
+       WHERE users.username LIKE ? OR users.fuzz_login LIKE ? OR users.fuzz_id LIKE ? OR users.email LIKE ? OR users.telegram_id LIKE ?`
+    ).bind(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`).all();
     return c.json({ users: (users.results || []).map(u => ({ ...u, balance: round2(u.balance || 0) })) });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
 });
@@ -506,7 +526,7 @@ adminApp.put('/admin/users/:id', async (c) => {
       return c.json({ error: 'Role ID noto‘g‘ri' }, 400);
     }
     let targetUser = await c.env.DB.prepare(`
-      SELECT id, role, role_id, fuzz_login, ban_previous_role, ban_previous_role_id, ban_expires_at
+      SELECT id, role, role_id, fuzz_id, fuzz_login, ban_previous_role, ban_previous_role_id, ban_expires_at
       FROM users WHERE id = ?
     `)
       .bind(c.req.param('id')).first();
@@ -531,6 +551,20 @@ adminApp.put('/admin/users/:id', async (c) => {
         'SELECT id FROM users WHERE lower(fuzz_login) = lower(?) AND id != ?',
       ).bind(updatedFuzzLogin, c.req.param('id')).first();
       if (duplicateFuzzLogin) return c.json({ error: 'Bu Fuzz Login band' }, 409);
+    }
+    let updatedFuzzId = targetUser.fuzz_id;
+    if (Object.hasOwn(body, 'fuzz_id')) {
+      if (actor.role !== 'super_admin') {
+        return c.json({ error: 'Fuzz IDni faqat Super Admin o‘zgartira oladi' }, 403);
+      }
+      updatedFuzzId = String(body.fuzz_id || '').trim();
+      if (!isValidFuzzId(updatedFuzzId)) {
+        return c.json({ error: 'Fuzz ID aynan 9 ta raqamdan iborat bo‘lishi kerak' }, 400);
+      }
+      const duplicateFuzzId = await c.env.DB.prepare(
+        'SELECT id FROM users WHERE fuzz_id = ? AND id != ?',
+      ).bind(updatedFuzzId, c.req.param('id')).first();
+      if (duplicateFuzzId) return c.json({ error: 'Bu Fuzz ID boshqa foydalanuvchiga biriktirilgan' }, 409);
     }
     if (!isAdminRole(actor.role)) {
       if (targetRole !== 'user') return c.json({ error: 'Bu foydalanuvchi role ini faqat admin tahrirlay oladi' }, 403);
@@ -572,8 +606,9 @@ adminApp.put('/admin/users/:id', async (c) => {
       const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(email, c.req.param('id')).first();
       if (existing) return c.json({ error: 'Bu email band!' }, 409);
     }
-    await c.env.DB.prepare('UPDATE users SET username = ?, email = ?, balance = ?, role = ?, role_id = ?, telegram_id = ?, fuzz_login = ? WHERE id = ?')
-      .bind(username, email || null, round2(balance || 0), role, role_id || null, telegram_id || null, updatedFuzzLogin, c.req.param('id')).run();
+    await c.env.DB.prepare('UPDATE users SET username = ?, email = ?, balance = ?, role = ?, role_id = ?, telegram_id = ?, fuzz_login = ?, fuzz_id = ? WHERE id = ?')
+      .bind(username, email || null, round2(balance || 0), role, role_id || null, telegram_id || null, updatedFuzzLogin, updatedFuzzId, c.req.param('id')).run();
+    await publishRealtimeEvent(c.env, c.req.param('id'), 'account.updated');
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
 });
@@ -705,14 +740,12 @@ adminApp.get('/admin/multiplayer-backends/games', async (c) => {
 adminApp.post('/admin/multiplayer-backends', async (c) => {
   try {
     await ensureMultiplayerBackendTable(c.env.DB);
-    const { game_id, max_players = 8 } = await c.req.json();
+    const { game_id, backend_url } = await c.req.json();
     if (typeof game_id !== 'string' || !game_id.trim()) {
       return c.json({ error: 'Game ID kiriting' }, 400);
     }
-    const playerLimit = Number(max_players);
-    if (!Number.isInteger(playerLimit) || playerLimit < 2 || playerLimit > 32) {
-      return c.json({ error: 'O‘yinchilar soni 2-32 oralig‘ida bo‘lishi kerak' }, 400);
-    }
+    const backendUrl = normalizeMultiplayerBackendUrl(backend_url);
+    if (!backendUrl) return c.json({ error: 'HTTPS/WSS backend URL kiriting (HTTP/WS faqat localhost uchun)' }, 400);
 
     const gameId = await resolveGameId(c.env.DB, game_id.trim());
     const game = await c.env.DB.prepare('SELECT id, game_url FROM games WHERE id = ?').bind(gameId).first();
@@ -733,9 +766,9 @@ adminApp.post('/admin/multiplayer-backends', async (c) => {
     const allowedOrigins = [...new Set([gameOrigin, new URL(c.req.url).origin, 'fuzz://app'])];
     try {
       await c.env.DB.prepare(`
-        INSERT INTO multiplayer_backends (id, game_id, max_players, allowed_origins)
+        INSERT INTO multiplayer_backends (id, game_id, backend_url, allowed_origins)
         VALUES (?, ?, ?, ?)
-      `).bind(id, gameId, playerLimit, JSON.stringify(allowedOrigins)).run();
+      `).bind(id, gameId, backendUrl, JSON.stringify(allowedOrigins)).run();
     } catch (error) {
       if (String(error?.message || error).toLowerCase().includes('unique')) {
         return c.json({ error: 'Bu o‘yin uchun multiplayer backend allaqachon yaratilgan' }, 409);
@@ -747,7 +780,7 @@ adminApp.post('/admin/multiplayer-backends', async (c) => {
     return c.json({
       id,
       game_id: gameId,
-      max_players: playerLimit,
+      backend_url: backendUrl,
       status: 'active',
       http_url: `${apiOrigin}/fuzz/api/games/${gameId}/multiplayer`,
       websocket_url: `${apiOrigin.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:')}/fuzz/api/games/${gameId}/multiplayer/connect`,
@@ -755,6 +788,23 @@ adminApp.post('/admin/multiplayer-backends', async (c) => {
   } catch (error) {
     console.error('[admin-multiplayer] Failed to create backend:', error);
     return c.json({ error: 'Multiplayer backend yaratishda xatolik' }, 500);
+  }
+});
+
+adminApp.put('/admin/multiplayer-backends/:id', async (c) => {
+  try {
+    await ensureMultiplayerBackendTable(c.env.DB);
+    const body = await c.req.json();
+    const backendUrl = normalizeMultiplayerBackendUrl(body?.backend_url);
+    if (!backendUrl) return c.json({ error: 'HTTPS/WSS backend URL kiriting (HTTP/WS faqat localhost uchun)' }, 400);
+    const result = await c.env.DB.prepare(`
+      UPDATE multiplayer_backends SET backend_url = ? WHERE id = ?
+    `).bind(backendUrl, c.req.param('id')).run();
+    if (result.meta?.changes !== 1) return c.json({ error: 'Multiplayer backend topilmadi' }, 404);
+    return c.json({ success: true, backend_url: backendUrl });
+  } catch (error) {
+    console.error('[admin-multiplayer] Failed to update backend URL:', error);
+    return c.json({ error: 'Multiplayer backend URLni yangilab bo‘lmadi' }, 500);
   }
 });
 
@@ -1016,6 +1066,7 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
       return c.json({ error: 'So‘rov parallel ravishda ko‘rib chiqilgan bo‘lishi mumkin; ro‘yxatni yangilang' }, 409);
     }
 
+    await publishRealtimeEvent(c.env, application.user_id, 'creator.notice.created');
     return c.json({ success: true, noticeId });
   } catch (error) {
     console.error('[admin/creator-applications] Could not process submission:', error?.message || error);
@@ -2032,6 +2083,7 @@ adminApp.post('/admin/payment-requests/approve', async (c) => {
         ),
         c.env.DB.prepare('DELETE FROM payment_requests WHERE id = ?').bind(id)
       ]);
+      await publishRealtimeEvent(c.env, user.id, 'account.updated');
 
       if (user.telegram_id && c.env.BOT_TOKEN) {
         const bonusText = diffMinutes > 15 ? `\n\n(Bonus: +15%)` : '';

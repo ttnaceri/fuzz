@@ -9,6 +9,8 @@ import { ensureFuzzLoginSchema, isValidFuzzLogin } from './utils/fuzzLogin.js';
 import { ensureGameArchiveUrlColumn } from './utils/gameMetadata.js';
 import { resolveGameId } from './utils/gameIds.js';
 import { ensureMultiplayerBackendTable, parseAllowedOrigins } from './utils/multiplayerBackends.js';
+import { ensureMarketplaceSchema } from './utils/marketplace.js';
+import { getOrCreateGamePlayerIdentity } from './utils/gamePlayerIdentity.js';
 import {
   changeProfileEmail,
   completeTelegramIdChange,
@@ -32,6 +34,9 @@ import {
 } from './utils/proStatus.js';
 
 const userApp = new Hono();
+const multiplayerSkinInventoryCache = new Map();
+const MULTIPLAYER_SKIN_INVENTORY_CACHE_TTL_MS = 60_000;
+const MULTIPLAYER_SKIN_INVENTORY_CACHE_LIMIT = 500;
 
 userApp.use('/users/:userId/*', requireSelfOrAdmin('userId'));
 export async function requireSecurityCooldown(c, next) {
@@ -814,6 +819,65 @@ userApp.get('/games/:id/multiplayer/rooms', async (c) => {
   } catch (error) {
     console.error('[multiplayer] Failed to list rooms:', error);
     return c.json({ error: 'Xonalarni yuklab bo‘lmadi' }, 500);
+  }
+});
+
+userApp.get('/games/:id/multiplayer/inventory/skins', async (c) => {
+  try {
+    const context = await getMultiplayerContext(c, c.req.param('id'));
+    if (context.response) return context.response;
+    const identity = await getOrCreateGamePlayerIdentity(c.env.DB, context.user.id);
+
+    const now = Date.now();
+    const cacheKey = `${context.user.id}:${context.gameId}`;
+    const cached = multiplayerSkinInventoryCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return c.json({
+        user: identity,
+        skins: cached.skins,
+      }, 200, { 'Cache-Control': 'private, max-age=60' });
+    }
+    multiplayerSkinInventoryCache.delete(cacheKey);
+
+    await ensureMarketplaceSchema(c.env.DB);
+    const result = await c.env.DB.prepare(`
+      SELECT DISTINCT items.skin_id AS id
+      FROM marketplace_purchases AS purchases
+      JOIN marketplace_items AS items ON items.id = purchases.item_id
+      WHERE purchases.buyer_id = ?
+        AND items.game_id = ?
+        AND items.item_type = 'skin'
+        AND items.skin_id IS NOT NULL
+        AND items.skin_id != ''
+        AND (purchases.expires_at IS NULL OR julianday(purchases.expires_at) > julianday('now'))
+      ORDER BY items.skin_id
+      LIMIT 200
+    `).bind(context.user.id, context.gameId).all();
+    const skins = (result.results || [])
+      .map((item) => item.id)
+      .filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id))
+      .slice(0, 200)
+      .map((id) => ({ id }));
+
+    for (const [key, value] of multiplayerSkinInventoryCache) {
+      if (value.expiresAt <= now) multiplayerSkinInventoryCache.delete(key);
+    }
+    if (multiplayerSkinInventoryCache.size >= MULTIPLAYER_SKIN_INVENTORY_CACHE_LIMIT) {
+      const oldestKey = multiplayerSkinInventoryCache.keys().next().value;
+      if (oldestKey) multiplayerSkinInventoryCache.delete(oldestKey);
+    }
+    multiplayerSkinInventoryCache.set(cacheKey, {
+      skins,
+      expiresAt: now + MULTIPLAYER_SKIN_INVENTORY_CACHE_TTL_MS,
+    });
+
+    return c.json({
+      user: identity,
+      skins,
+    }, 200, { 'Cache-Control': 'private, max-age=60' });
+  } catch (error) {
+    console.error('[multiplayer] Failed to load skin inventory:', error?.message || error);
+    return c.json({ error: 'Skin inventarini yuklab bo‘lmadi' }, 500);
   }
 });
 

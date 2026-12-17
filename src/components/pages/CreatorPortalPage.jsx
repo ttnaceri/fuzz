@@ -28,7 +28,10 @@ export default function CreatorPortalPage({ type }) {
     description: '',
     price: '',
     itemType: 'skin',
+    skinId: '',
     weaponType: '',
+    skinModelAssetKey: '',
+    skinJsonAssetKey: '',
     gameId: '',
     imageUrl: '',
     assetKey: '',
@@ -131,10 +134,12 @@ export default function CreatorPortalPage({ type }) {
           description: form.description,
           price: Number(form.price),
           itemType: form.itemType,
+          skinId: form.skinId,
           weaponType: form.weaponType,
           gameId: form.gameId || null,
           imageUrl: form.imageUrl,
-          assetKey: form.assetKey,
+          assetKey: form.itemType === 'skin' ? form.skinModelAssetKey : form.assetKey,
+          skinJsonAssetKey: form.skinJsonAssetKey,
         });
       } else {
         await api.post('/api/creator/developer-applications', {
@@ -361,9 +366,42 @@ export default function CreatorPortalPage({ type }) {
                   <option value="other">{t('discover.otherItem')}</option>
                 </select>
               </div>
+              {form.itemType === 'skin' && (
+                <>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="creator-skin-id">{t('discover.skinFolderId')}</label>
+                    <input
+                      id="creator-skin-id"
+                      className="form-input"
+                      required
+                      maxLength={64}
+                      pattern="[A-Za-z0-9_-]+"
+                      value={form.skinId}
+                      onChange={updateForm('skinId')}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="creator-skin-weapon">{t('discover.weaponType')}</label>
+                    <input
+                      id="creator-skin-weapon"
+                      className="form-input"
+                      required
+                      maxLength={160}
+                      value={form.weaponType}
+                      onChange={updateForm('weaponType')}
+                    />
+                  </div>
+                </>
+              )}
               <div className="form-group">
                 <label className="form-label" htmlFor="creator-game">{t('discover.gameOptional')}</label>
-                <select id="creator-game" className="form-input" value={form.gameId} onChange={updateForm('gameId')}>
+                <select
+                  id="creator-game"
+                  className="form-input"
+                  required={form.itemType === 'skin'}
+                  value={form.gameId}
+                  onChange={updateForm('gameId')}
+                >
                   <option value="">{t('discover.noGame')}</option>
                   {games.map((game) => <option key={game.id} value={game.id}>{game.title}</option>)}
                 </select>
@@ -412,11 +450,31 @@ export default function CreatorPortalPage({ type }) {
           <div className="form-group">
             <ImageUploader label={t('discover.coverImage')} value={form.imageUrl} onChange={(imageUrl) => setForm((current) => ({ ...current, imageUrl }))} />
           </div>
-          {isMerchant && (
+          {isMerchant && form.itemType === 'skin' && (
+            <>
+              <CreatorAssetUploader
+                label={t('discover.skinModelFile')}
+                value={form.skinModelAssetKey}
+                accept=".glb,.fbx"
+                maxBytes={10_000_000}
+                uploadParams={{ assetType: 'skin-model' }}
+                onChange={(skinModelAssetKey) => setForm((current) => ({ ...current, skinModelAssetKey }))}
+              />
+              <CreatorAssetUploader
+                label={t('discover.skinJsonFile')}
+                value={form.skinJsonAssetKey}
+                accept=".json,application/json"
+                maxBytes={10_000_000}
+                uploadParams={{ assetType: 'skin-json' }}
+                onChange={(skinJsonAssetKey) => setForm((current) => ({ ...current, skinJsonAssetKey }))}
+              />
+            </>
+          )}
+          {isMerchant && form.itemType !== 'skin' && (
             <CreatorAssetUploader
               label={t('discover.productFile')}
               value={form.assetKey}
-              accept={form.itemType === 'skin' ? '.glb,.fbx' : '.zip,.rar,.7z'}
+              accept=".zip,.rar,.7z"
               onChange={(assetKey) => setForm((current) => ({ ...current, assetKey }))}
             />
           )}
@@ -424,7 +482,11 @@ export default function CreatorPortalPage({ type }) {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={busy || (isMerchant && !form.assetKey)}
+            disabled={busy || (isMerchant && (
+              form.itemType === 'skin'
+                ? !form.skinModelAssetKey || !form.skinJsonAssetKey
+                : !form.assetKey
+            ))}
           >
             {busy ? t('common.loading') : t('discover.submitApplication')}
           </button>

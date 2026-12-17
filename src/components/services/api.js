@@ -137,9 +137,10 @@ async function request(method, path, {
 export const api = {
   get: (path, opts) => request('GET', path, opts),
   post: (path, body, opts) => request('POST', path, { ...opts, body }),
-  postFile: (path, file) => request('POST', path, {
+  postFile: (path, file, opts = {}) => request('POST', path, {
+    ...opts,
     rawBody: file,
-    params: { filename: file.name },
+    params: { filename: file.name, ...opts.params },
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
   }),
   patch: (path, body, opts) => request('PATCH', path, { ...opts, body }),

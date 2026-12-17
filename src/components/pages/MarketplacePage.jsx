@@ -63,10 +63,11 @@ export default function MarketplacePage() {
     }
   };
 
-  const handleDownload = async (purchase) => {
-    setBusyId(purchase.purchase_id);
+  const handleDownload = async (purchase, assetKey = purchase.asset_key) => {
+    const downloadId = `${purchase.purchase_id}:${assetKey}`;
+    setBusyId(downloadId);
     try {
-      const file = await api.download(`/api/marketplace/assets/${purchase.asset_key}`);
+      const file = await api.download(`/api/marketplace/assets/${assetKey}`);
       saveBlobAsFile(file.blob, file.fileName || `${purchase.title}.zip`);
     } catch (downloadError) {
       toastError(downloadError.message || t('common.error'));
@@ -113,14 +114,40 @@ export default function MarketplacePage() {
                     <div className="discover-card__footer">
                       <strong>{formatPrice(item.price)}</strong>
                       {isOwned ? (
-                        <button
-                          className="btn btn-primary"
-                          type="button"
-                          disabled={busyId === item.id}
-                          onClick={() => handleDownload(purchases.find((purchase) => String(purchase.item_id) === String(item.id)))}
-                        >
-                          {t('discover.download')}
-                        </button>
+                        item.item_type === 'skin' ? (
+                          <div className="creator-review-card__actions">
+                            <button
+                              className="btn btn-primary"
+                              type="button"
+                              disabled={Boolean(busyId)}
+                              onClick={() => handleDownload(
+                                purchases.find((purchase) => String(purchase.item_id) === String(item.id)),
+                              )}
+                            >
+                              {t('discover.downloadSkinModel')}
+                            </button>
+                            <button
+                              className="btn btn-secondary"
+                              type="button"
+                              disabled={Boolean(busyId) || !purchases.find((purchase) => String(purchase.item_id) === String(item.id))?.skin_json_asset_key}
+                              onClick={() => {
+                                const purchase = purchases.find((entry) => String(entry.item_id) === String(item.id));
+                                if (purchase) handleDownload(purchase, purchase.skin_json_asset_key);
+                              }}
+                            >
+                              {t('discover.downloadSkinJson')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            className="btn btn-primary"
+                            type="button"
+                            disabled={Boolean(busyId)}
+                            onClick={() => handleDownload(purchases.find((purchase) => String(purchase.item_id) === String(item.id)))}
+                          >
+                            {t('discover.download')}
+                          </button>
+                        )
                       ) : isSeller ? (
                         <span className="text-muted">{t('discover.yourListing')}</span>
                       ) : (
@@ -152,11 +179,23 @@ export default function MarketplacePage() {
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  disabled={busyId === purchase.purchase_id}
+                  disabled={Boolean(busyId)}
                   onClick={() => handleDownload(purchase)}
                 >
-                  {busyId === purchase.purchase_id ? t('common.loading') : t('discover.download')}
+                  {busyId ? t('common.loading') : t(
+                    purchase.item_type === 'skin' ? 'discover.downloadSkinModel' : 'discover.download',
+                  )}
                 </button>
+                {purchase.item_type === 'skin' && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={Boolean(busyId) || !purchase.skin_json_asset_key}
+                    onClick={() => handleDownload(purchase, purchase.skin_json_asset_key)}
+                  >
+                    {busyId ? t('common.loading') : t('discover.downloadSkinJson')}
+                  </button>
+                )}
               </div>
             ))}
           </div>

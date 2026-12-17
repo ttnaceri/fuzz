@@ -895,20 +895,63 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
     ];
 
     if (decision === 'approve' && application.application_type === 'merchant') {
+      if (request.itemType === 'skin') {
+        const duplicateSkin = await c.env.DB.prepare(`
+          SELECT 1 AS found FROM marketplace_items
+          WHERE game_id = ? AND skin_id = ?
+          UNION ALL
+          SELECT 1 AS found FROM creator_applications
+          WHERE id != ? AND application_type = 'merchant'
+            AND json_extract(request_data, '$.gameId') = ?
+            AND json_extract(request_data, '$.skinId') = ?
+          LIMIT 1
+        `).bind(
+          request.gameId,
+          request.skinId,
+          application.id,
+          request.gameId,
+          request.skinId,
+        ).first();
+        if (duplicateSkin) return c.json({ error: 'Bu o‘yinda skin ID allaqachon ishlatilgan' }, 409);
+      }
       const asset = await c.env.DB.prepare(`
-        SELECT owner_id, file_data IS NOT NULL AS has_file
+        SELECT owner_id, file_name,
+          (file_data IS NOT NULL OR EXISTS (
+            SELECT 1 FROM creator_asset_chunks WHERE asset_key = creator_assets.asset_key
+          )) AS has_file
         FROM creator_assets WHERE asset_key = ?
       `).bind(application.asset_key).first();
-      if (!asset || asset.owner_id !== application.user_id || !Number(asset.has_file)) {
+      if (
+        !asset
+        || asset.owner_id !== application.user_id
+        || !Number(asset.has_file)
+        || request.itemType === 'skin'
+          && !['.glb', '.fbx'].some((extension) => String(asset.file_name || '').toLowerCase().endsWith(extension))
+      ) {
         return c.json({ error: 'Mahsulot fayli D1 bazasida topilmadi' }, 409);
+      }
+      if (request.itemType === 'skin') {
+        const skinJsonAsset = await c.env.DB.prepare(`
+          SELECT owner_id, file_name,
+            (file_data IS NOT NULL OR EXISTS (
+              SELECT 1 FROM creator_asset_chunks WHERE asset_key = creator_assets.asset_key
+            )) AS has_file
+          FROM creator_assets WHERE asset_key = ?
+        `).bind(request.skinJsonAssetKey).first();
+        if (
+          !skinJsonAsset
+          || skinJsonAsset.owner_id !== application.user_id
+          || !Number(skinJsonAsset.has_file)
+          || !String(skinJsonAsset.file_name || '').toLowerCase().endsWith('.json')
+        ) return c.json({ error: 'Skin JSON fayli topilmadi' }, 409);
       }
       const itemId = crypto.randomUUID();
       statements.push(c.env.DB.prepare(`
         INSERT INTO marketplace_items (
-          id, seller_id, title, description, item_type, game_id,
-          price, image_url, asset_key, weapon_type, status
+          id, seller_id, title, description, item_type, game_id, skin_id,
+          price, image_url, asset_key, skin_json_asset_key, weapon_type, status
         )
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active' WHERE changes() = 1
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active' WHERE changes() = 1
       `).bind(
         itemId,
         application.user_id,
@@ -916,9 +959,11 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
         request.description,
         request.itemType,
         request.gameId,
+        request.skinId || null,
         request.price,
         request.imageUrl,
         application.asset_key,
+        request.skinJsonAssetKey || null,
         request.weaponType || '',
       ));
     }
@@ -955,6 +1000,16 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
       SELECT ?, ?, ?, ? WHERE changes() = 1
     `).bind(noticeId, application.user_id, `creator_${decision}`, noticeText));
     if (decision === 'reject') {
+      if (request.skinJsonAssetKey) {
+        statements.push(c.env.DB.prepare('DELETE FROM creator_asset_chunks WHERE asset_key = ?')
+          .bind(request.skinJsonAssetKey));
+        statements.push(c.env.DB.prepare('DELETE FROM creator_assets WHERE asset_key = ?')
+          .bind(request.skinJsonAssetKey));
+      }
+      if (application.asset_key) {
+        statements.push(c.env.DB.prepare('DELETE FROM creator_asset_chunks WHERE asset_key = ?')
+          .bind(application.asset_key));
+      }
       statements.push(c.env.DB.prepare('DELETE FROM creator_assets WHERE asset_key = ?')
         .bind(application.asset_key || ''));
     }

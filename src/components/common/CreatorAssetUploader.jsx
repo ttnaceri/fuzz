@@ -4,6 +4,7 @@ import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 
 const MAX_FILE_BYTES = 1_500_000;
+const MAX_SKIN_FILE_BYTES = 10_000_000;
 const DEFAULT_ACCEPTED_FILES = '.zip,.7z,.rar,.png,.jpg,.jpeg,.webp,.glb,.fbx';
 
 export default function CreatorAssetUploader({
@@ -13,6 +14,7 @@ export default function CreatorAssetUploader({
   disabled = false,
   accept = DEFAULT_ACCEPTED_FILES,
   maxBytes = MAX_FILE_BYTES,
+  uploadParams,
 }) {
   const [uploading, setUploading] = useState(false);
   const { error: toastError } = useToast();
@@ -22,14 +24,14 @@ export default function CreatorAssetUploader({
     const file = event.target.files?.[0];
     if (!file) return;
     if (file.size > maxBytes) {
-      toastError(t('discover.uploadTooLarge'));
+      toastError(t(maxBytes === MAX_SKIN_FILE_BYTES ? 'discover.skinUploadTooLarge' : 'discover.uploadTooLarge'));
       event.target.value = '';
       return;
     }
 
     setUploading(true);
     try {
-      const result = await api.postFile('/api/marketplace/assets', file);
+      const result = await api.postFile('/api/marketplace/assets', file, { params: uploadParams });
       onChange(result.assetKey);
     } catch (uploadError) {
       toastError(uploadError.message || t('discover.uploadFailed'));

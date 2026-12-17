@@ -49,10 +49,10 @@ export default function AdminCreatorRequests() {
     }
   };
 
-  const handleDownload = async (application) => {
+  const handleDownload = async (application, assetKey = application.asset_key) => {
     setBusyId(application.id);
     try {
-      const file = await api.download(`/api/marketplace/assets/${application.asset_key}`);
+      const file = await api.download(`/api/marketplace/assets/${assetKey}`);
       saveBlobAsFile(file.blob, file.fileName || `${application.title}.zip`);
     } catch (error) {
       toastError(error.message || t('common.error'));
@@ -106,6 +106,9 @@ export default function AdminCreatorRequests() {
                     <>
                       <div><dt>{t('discover.productType')}</dt><dd>{t(data.itemType === 'skin' ? 'discover.skin' : 'discover.otherItem')}</dd></div>
                       <div><dt>{t('discover.gameOptional')}</dt><dd>{data.gameId || t('discover.noGame')}</dd></div>
+                      {data.itemType === 'skin' && (
+                        <div><dt>{t('discover.skinFolderId')}</dt><dd><code>{data.skinId}</code></dd></div>
+                      )}
                     </>
                   ) : (
                     <>
@@ -118,14 +121,35 @@ export default function AdminCreatorRequests() {
                 </dl>
 
                 {application.asset_key && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={busyId === application.id}
-                    onClick={() => handleDownload(application)}
-                  >
-                    {t('discover.reviewAsset')}
-                  </button>
+                  isMerchant && data.itemType === 'skin' ? (
+                    <div className="creator-review-card__actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busyId === application.id}
+                        onClick={() => handleDownload(application, application.asset_key)}
+                      >
+                        {t('discover.downloadSkinModel')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busyId === application.id || !data.skinJsonAssetKey}
+                        onClick={() => handleDownload(application, data.skinJsonAssetKey)}
+                      >
+                        {t('discover.downloadSkinJson')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={busyId === application.id}
+                      onClick={() => handleDownload(application)}
+                    >
+                      {t('discover.reviewAsset')}
+                    </button>
+                  )
                 )}
                 <label className="form-group">
                   <span className="form-label">{t('discover.adminNote')}</span>

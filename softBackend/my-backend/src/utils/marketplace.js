@@ -5,6 +5,8 @@ const CREATOR_AGE_REQUIREMENT_MS = 7 * 24 * 60 * 60 * 1000;
 const CREATOR_TOP_UP_REQUIREMENT_CENTS = 498;
 
 export const MARKETPLACE_ASSET_MAX_BYTES = 1_500_000;
+export const MARKETPLACE_SKIN_ASSET_MAX_BYTES = 10_000_000;
+export const MARKETPLACE_ASSET_CHUNK_BYTES = 1_000_000;
 export const CREATOR_TERMS_VERSION = '2026-12-13';
 export const CREATOR_PRIVACY_VERSION = '2026-12-14';
 
@@ -18,6 +20,7 @@ const ASSET_TYPES = new Map([
   ['.webp', 'image/webp'],
   ['.glb', 'model/gltf-binary'],
   ['.fbx', 'application/octet-stream'],
+  ['.json', 'application/json'],
 ]);
 
 export function normalizeMarketplaceAssetName(value) {
@@ -31,7 +34,7 @@ export function normalizeMarketplaceAssetName(value) {
   return { fileName: safeName, contentType };
 }
 
-export async function readMarketplaceAssetBody(body) {
+export async function readMarketplaceAssetBody(body, maxBytes = MARKETPLACE_ASSET_MAX_BYTES) {
   if (!body) throw new Error('ASSET_BODY_REQUIRED');
 
   const reader = body.getReader();
@@ -42,7 +45,7 @@ export async function readMarketplaceAssetBody(body) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MARKETPLACE_ASSET_MAX_BYTES) {
+      if (size > maxBytes) {
         try {
           await reader.cancel();
         } catch (error) {
@@ -166,6 +169,12 @@ export async function ensureMarketplaceSchema(db) {
           is_linked INTEGER NOT NULL DEFAULT 0,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )`,
+        `CREATE TABLE IF NOT EXISTS creator_asset_chunks (
+          asset_key TEXT NOT NULL,
+          chunk_index INTEGER NOT NULL,
+          file_data BLOB NOT NULL,
+          PRIMARY KEY (asset_key, chunk_index)
+        )`,
         `CREATE TABLE IF NOT EXISTS marketplace_items (
           id TEXT PRIMARY KEY,
           seller_id TEXT NOT NULL,
@@ -173,6 +182,8 @@ export async function ensureMarketplaceSchema(db) {
           description TEXT NOT NULL DEFAULT '',
           item_type TEXT NOT NULL DEFAULT 'skin',
           game_id TEXT,
+          skin_id TEXT,
+          skin_json_asset_key TEXT,
           price REAL NOT NULL CHECK (price >= 0),
           image_url TEXT NOT NULL DEFAULT '',
           asset_key TEXT NOT NULL,
@@ -186,6 +197,7 @@ export async function ensureMarketplaceSchema(db) {
           buyer_id TEXT NOT NULL,
           seller_id TEXT NOT NULL,
           price REAL NOT NULL CHECK (price >= 0),
+          expires_at DATETIME,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           UNIQUE (item_id, buyer_id)
         )`,
@@ -232,6 +244,14 @@ export async function ensureMarketplaceSchema(db) {
       await ensureColumn(db, 'addons', 'mod_type', "TEXT NOT NULL DEFAULT 'other'");
       await ensureColumn(db, 'addons', 'weapon_type', "TEXT NOT NULL DEFAULT ''");
       await ensureColumn(db, 'marketplace_items', 'weapon_type', "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn(db, 'marketplace_items', 'skin_id', 'TEXT');
+      await ensureColumn(db, 'marketplace_items', 'skin_json_asset_key', 'TEXT');
+      await ensureColumn(db, 'marketplace_purchases', 'expires_at', 'DATETIME');
+      await db.prepare(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_marketplace_items_game_skin_id
+        ON marketplace_items(game_id, skin_id)
+        WHERE item_type = 'skin' AND skin_id IS NOT NULL
+      `).run();
       await ensureColumn(db, 'addons', 'developer_id', 'TEXT');
       await ensureColumn(db, 'games', 'developer_id', 'TEXT');
       await ensureColumn(db, 'creator_assets', 'file_name', "TEXT NOT NULL DEFAULT 'download.bin'");

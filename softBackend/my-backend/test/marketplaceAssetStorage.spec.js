@@ -18,6 +18,21 @@ describe('marketplace D1 asset storage', () => {
       .rejects.toThrow('ASSET_SIZE_LIMIT_EXCEEDED');
   });
 
+  it('accepts skin files up to 10 MB without changing the general asset limit', async () => {
+    const skin = new Uint8Array(10_000_000);
+    const result = await readMarketplaceAssetBody(new Response(skin).body, 10_000_000);
+    expect(result.byteLength).toBe(10_000_000);
+
+    await expect(readMarketplaceAssetBody(
+      new Response(new Uint8Array(10_000_001)).body,
+      10_000_000,
+    )).rejects.toThrow('ASSET_SIZE_LIMIT_EXCEEDED');
+
+    await expect(readMarketplaceAssetBody(
+      new Response(new Uint8Array(1_500_001)).body,
+    )).rejects.toThrow('ASSET_SIZE_LIMIT_EXCEEDED');
+  });
+
   it('round-trips an uploaded file as a D1 BLOB', async () => {
     await env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS games (

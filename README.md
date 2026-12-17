@@ -17,6 +17,15 @@ origin and never exposes the Fuzz bearer token to that iframe. Configure that ex
 **Admin → Multiplayer backends** for the game. The signed-in Fuzz account supplies room identity;
 the game must not submit an arbitrary account ID. The Battle Face bridge sends only public profile
 fields (ID and nickname) for display and keeps its single-player mode available when the backend is offline.
+Battle Face can request owned skins with `{ "type": "fuzz:multiplayer:request", "requestId": "...",
+"action": "inventory:skins" }`; the response contains the authenticated user's display name, stable
+nine-digit game ID, and owned skin folder IDs (no email, token, or balance). Marketplace skin
+submissions must select a game and provide its exact `skins/` folder name, a 3D model, and a valid
+JSON file (each up to 10 MB). Large skin files are stored in D1 chunks to stay within D1's 2 MB
+per-row limit. The authenticated Fuzz session determines ownership; the response includes that
+user's display name, a stable nine-digit game ID, and owned skin IDs, and is cached for up to 60 seconds.
+The response data shape is `{ "user": { "id": "123456789", "name": "Player" },
+"skins": [{ "id": "firedancer" }] }`. Legacy skin listings without a folder ID are not returned.
 
 The existing production database has legacy migration names that do not match this checkout.
 Apply only the additive game-session migration rather than replaying unrelated historical migrations:

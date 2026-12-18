@@ -15,6 +15,10 @@ export function isNotificationSoundEnabled() {
   return getPreferences().notificationSound !== false;
 }
 
+export function isConsoleButtonEnabled() {
+  return getPreferences().consoleButton !== false;
+}
+
 export function getNotificationVolume() {
   const savedVolume = getPreferences().notificationVolume;
   if (savedVolume == null || !Number.isFinite(Number(savedVolume))) return 50;

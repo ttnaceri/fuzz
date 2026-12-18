@@ -3,6 +3,7 @@ import { api } from '../services/api.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { Link } from 'react-router-dom';
+import { getLastLoginDisplay } from '../utils/lastLoginDisplay.js';
 
 export default function AdminUsers() {
   const [users, setUsers] = useState([]);
@@ -13,7 +14,7 @@ export default function AdminUsers() {
   const [banExpiresAt, setBanExpiresAt] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const { success, error: toastError } = useToast();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
 
   const issueActivationCode = async (user) => {
     try {
@@ -116,18 +117,24 @@ export default function AdminUsers() {
               </tr>
             </thead>
             <tbody>
-              {users.map(u => (
-                <tr key={u.id} style={{ borderTop: '1px solid #48201a', color: '#f5eeee' }}>
+              {users.map((u) => {
+                const lastLogin = getLastLoginDisplay(u.last_login_at, u.last_seen_at, Date.now(), lang);
+                return <tr key={u.id} style={{ borderTop: '1px solid #48201a', color: '#f5eeee' }}>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.username}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.fuzz_id || '—'}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.email}</td>
                   <td style={{ padding: '0.65rem 0.75rem' }}>{u.telegram_id || '—'}</td>
-                  <td style={{ padding: '0.65rem 0.75rem' }}>
-                    {Number.isFinite(Number(u.last_login_at || u.last_seen_at))
-                      && Number(u.last_login_at || u.last_seen_at) > 0
-                      ? new Date(Number(u.last_login_at || u.last_seen_at)).toLocaleString()
-                      : '—'}
+                  <td
+                    title={lastLogin.timestamp
+                      ? new Date(lastLogin.timestamp).toLocaleString()
+                      : undefined}
+                    style={{
+                      padding: '0.65rem 0.75rem',
+                      color: lastLogin.online ? '#43b581' : '#f5eeee',
+                    }}
+                  >
+                    {lastLogin.label}
                   </td>
                   <td style={{ padding: '0.65rem 0.75rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>
                     {u.custom_role_name || u.role}
@@ -181,8 +188,8 @@ export default function AdminUsers() {
                       </button>
                     )}
                   </td>
-                </tr>
-              ))}
+                </tr>;
+              })}
             </tbody>
           </table>
         </div>

@@ -104,10 +104,25 @@ export default function AdminCreatorRequests() {
                 <dl className="creator-review-details">
                   {isMerchant ? (
                     <>
-                      <div><dt>{t('discover.productType')}</dt><dd>{t(data.itemType === 'skin' ? 'discover.skin' : 'discover.otherItem')}</dd></div>
+                      <div><dt>{t('discover.productType')}</dt><dd>{t(
+                        data.itemType === 'skin' ? 'discover.skin'
+                          : data.itemType === 'case' ? 'discover.case'
+                            : 'discover.otherItem',
+                      )}</dd></div>
                       <div><dt>{t('discover.gameOptional')}</dt><dd>{data.gameId || t('discover.noGame')}</dd></div>
                       {data.itemType === 'skin' && (
                         <div><dt>{t('discover.skinFolderId')}</dt><dd><code>{data.skinId}</code></dd></div>
+                      )}
+                      {data.itemType === 'case' && (
+                        <div>
+                          <dt>{t('discover.caseContents')}</dt>
+                          <dd>{(data.caseContents || []).map((content) => {
+                            const skin = application.case_skins?.find(
+                              (item) => item.id === content.skinItemId,
+                            );
+                            return `${skin?.title || content.skinItemId} (${Number(content.probability).toFixed(2)}% · $${Number(skin?.price || 0).toFixed(2)})`;
+                          }).join(', ') || '—'}</dd>
+                        </div>
                       )}
                     </>
                   ) : (

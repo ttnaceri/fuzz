@@ -31,6 +31,27 @@ describe('Marketplace skin and mod translations', () => {
       }
     }
   });
+
+  it('provides case creation, purchase, and opening messages in every language', () => {
+    const keys = [
+      'case',
+      'caseContents',
+      'caseRewardSkin',
+      'caseProbability',
+      'casePurchaseConfirm',
+      'casePurchaseSuccess',
+      'caseOpenSuccess',
+      'buyCase',
+      'openCase',
+      'caseSellerPaymentNote',
+    ];
+
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of keys) {
+        assert.ok(translations[language].discover[key], `${language}.discover.${key} should be translated`);
+      }
+    }
+  });
 });
 
 describe('Game filter and public user ID translations', () => {

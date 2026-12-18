@@ -47,3 +47,34 @@ test('web Fuzz Client sessions remain scoped to browser session storage', async 
   assert.deepEqual(storage.getAuthSession(), auth);
   assert.equal(localStorage.getItem('fuzz.auth.session'), null);
 });
+
+test('preserves account sign-in order when accounts are switched', async () => {
+  const localStorage = createStorage();
+  globalThis.localStorage = localStorage;
+  globalThis.window = { localStorage, sessionStorage: createStorage() };
+  const { getSavedAccounts, saveAccount } = await import('./storage.js?account-order');
+
+  saveAccount({ id: 'first', username: 'First' }, 'first-token');
+  saveAccount({ id: 'second', username: 'Second' }, 'second-token');
+  saveAccount({ id: 'first', username: 'First' }, 'updated-first-token');
+
+  const accountsByOrder = getSavedAccounts().sort((left, right) => left.accountOrder - right.accountOrder);
+  assert.deepEqual(accountsByOrder.map((account) => account.user.id), ['first', 'second']);
+  assert.equal(accountsByOrder[0].token, 'updated-first-token');
+});
+
+test('assigns stable order to older saved accounts during migration', async () => {
+  const localStorage = createStorage();
+  globalThis.localStorage = localStorage;
+  globalThis.window = { localStorage, sessionStorage: createStorage() };
+  localStorage.setItem('fuzz_accounts', JSON.stringify([
+    { user: { id: 'recent', username: 'Recent' }, token: 'recent-token', lastUsed: 200 },
+    { user: { id: 'older', username: 'Older' }, token: 'older-token', lastUsed: 100 },
+  ]));
+  const { getSavedAccounts, saveAccount } = await import('./storage.js?account-order-migration');
+
+  saveAccount({ id: 'recent', username: 'Recent' }, 'recent-token');
+
+  const accountsByOrder = getSavedAccounts().sort((left, right) => left.accountOrder - right.accountOrder);
+  assert.deepEqual(accountsByOrder.map((account) => account.user.id), ['older', 'recent']);
+});

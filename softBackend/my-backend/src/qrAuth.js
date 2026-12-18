@@ -248,7 +248,7 @@ qrApp.get('/auth/qr/status', async (c) => {
         FROM users LEFT JOIN roles ON roles.id = users.role_id
         WHERE users.id = ?
       `).bind(consumed.user_id).first();
-      if (!user || user.role === 'banned' || !user.secure_secret) return c.json({ status: 'expired' });
+      if (!user || user.role === 'banned') return c.json({ status: 'expired' });
 
       const ttl = getSessionTtlSeconds(consumed.mode, consumed.guest_hours);
       const jwt = await createUserSessionToken(c.env.DB, c.env, user.id, ttl);

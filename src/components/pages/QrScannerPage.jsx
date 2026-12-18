@@ -88,6 +88,8 @@ export default function QrScannerPage() {
       // Muvaffaqiyat — skanni to'xtatamiz
       scanningRef.current = false;
       cleanup();
+      setCameraRequested(false);
+      setCameraReady(false);
       if (payload.type === 'secure') {
         setSecureSeed(payload);
       } else {
@@ -220,6 +222,12 @@ export default function QrScannerPage() {
     }
   };
 
+  const toggleCamera = () => {
+    setError('');
+    setCameraReady(false);
+    setCameraRequested((requested) => !requested);
+  };
+
   if (!isPhone) {
     return (
       <div style={{ minHeight: '70vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '1rem', padding: '2rem', color: '#f5eeee', textAlign: 'center' }}>
@@ -242,10 +250,7 @@ export default function QrScannerPage() {
       {!cameraRequested ? (
         <button
           type="button"
-          onClick={() => {
-            setError('');
-            setCameraRequested(true);
-          }}
+          onClick={toggleCamera}
           style={{
             width: '100%',
             maxWidth: '400px',
@@ -271,9 +276,18 @@ export default function QrScannerPage() {
         <div style={{ color: '#ed5555', backgroundColor: 'rgba(237,85,85,0.1)', padding: '1rem', borderRadius: '8px', border: '1px solid #ed5555', maxWidth: '360px', textAlign: 'center' }}>
           <i className="fa-solid fa-camera-slash" style={{ fontSize: '2rem', display: 'block', marginBottom: '0.5rem' }} />
           {error}
+          <button type="button" onClick={toggleCamera} style={{ display: 'block', margin: '1rem auto 0', padding: '0.6rem 1rem', background: '#48201a', border: 0, borderRadius: 6, color: '#f5eeee', cursor: 'pointer' }}>
+            Kamerani yopish
+          </button>
         </div>
       ) : (
-        <div style={{ position: 'relative', width: '100%', maxWidth: '400px', aspectRatio: '1', borderRadius: '12px', overflow: 'hidden', border: '2px solid #48201a', backgroundColor: '#000' }}>
+        <button
+          type="button"
+          onClick={toggleCamera}
+          aria-label="Kamerani to‘xtatish"
+          title="Kamerani to‘xtatish"
+          style={{ position: 'relative', display: 'block', width: '100%', maxWidth: '400px', aspectRatio: '1', borderRadius: '12px', overflow: 'hidden', border: '2px solid #48201a', backgroundColor: '#000', padding: 0, cursor: 'pointer' }}
+        >
           <video
             ref={videoRef}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: cameraReady ? 'block' : 'none' }}
@@ -287,7 +301,10 @@ export default function QrScannerPage() {
             </div>
           )}
           <div style={{ position: 'absolute', inset: '15%', border: '2px solid #8a1200', borderRadius: '8px', pointerEvents: 'none' }}></div>
-        </div>
+          <span style={{ position: 'absolute', bottom: '0.75rem', left: 0, right: 0, color: '#fff', fontSize: '0.85rem', textShadow: '0 1px 4px #000', pointerEvents: 'none' }}>
+            O‘chirish uchun kamerani bosing
+          </span>
+        </button>
       )}
 
       {secureSeed && (

@@ -41,7 +41,11 @@ import {
   normalizeMultiplayerBackendUrl,
 } from './utils/multiplayerBackends.js';
 import { ensureApiResaleSchema } from './utils/apiResale.js';
-import { ensureMarketplaceSchema } from './utils/marketplace.js';
+import {
+  ensureMarketplaceSchema,
+  getActiveMarketplaceSkins,
+  normalizeMarketplaceCaseContents,
+} from './utils/marketplace.js';
 import {
   ensureTelegramSubscriptionsSchema,
   normalizeTelegramSubscription,
@@ -896,10 +900,26 @@ adminApp.get('/admin/creator-applications', async (c) => {
       ORDER BY applications.created_at ASC
       LIMIT 200
     `).bind(type || '', type || '').all();
+    const parsedApplications = (applications.results || []).map((application) => ({
+      ...application,
+      request_data: JSON.parse(application.request_data),
+    }));
+    const caseSkinIds = [...new Set(parsedApplications
+      .filter((application) => application.request_data.itemType === 'case')
+      .flatMap((application) => (application.request_data.caseContents || [])
+        .map((content) => content.skinItemId)))];
+    const caseSkins = caseSkinIds.length
+      ? await c.env.DB.prepare(`
+        SELECT id, title, price FROM marketplace_items WHERE id IN (${caseSkinIds.map(() => '?').join(', ')})
+      `).bind(...caseSkinIds).all()
+      : { results: [] };
+    const caseSkinsById = new Map((caseSkins.results || []).map((skin) => [skin.id, skin]));
     return c.json({
-      applications: (applications.results || []).map((application) => ({
+      applications: parsedApplications.map((application) => ({
         ...application,
-        request_data: JSON.parse(application.request_data),
+        case_skins: (application.request_data.caseContents || [])
+          .map((content) => caseSkinsById.get(content.skinItemId))
+          .filter(Boolean),
       })),
     });
   } catch (error) {
@@ -936,8 +956,12 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
     const statements = [
       c.env.DB.prepare('DELETE FROM creator_applications WHERE id = ?').bind(application.id),
     ];
+    let publicationIndex = -1;
 
     if (decision === 'approve' && application.application_type === 'merchant') {
+      if (!['skin', 'other', 'case'].includes(request.itemType)) {
+        return c.json({ error: 'Mahsulot turi noto‘g‘ri' }, 409);
+      }
       if (request.itemType === 'skin') {
         const duplicateSkin = await c.env.DB.prepare(`
           SELECT 1 AS found FROM marketplace_items
@@ -957,21 +981,23 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
         ).first();
         if (duplicateSkin) return c.json({ error: 'Bu o‘yinda skin ID allaqachon ishlatilgan' }, 409);
       }
-      const asset = await c.env.DB.prepare(`
-        SELECT owner_id, file_name,
-          (file_data IS NOT NULL OR EXISTS (
-            SELECT 1 FROM creator_asset_chunks WHERE asset_key = creator_assets.asset_key
-          )) AS has_file
-        FROM creator_assets WHERE asset_key = ?
-      `).bind(application.asset_key).first();
-      if (
-        !asset
-        || asset.owner_id !== application.user_id
-        || !Number(asset.has_file)
-        || request.itemType === 'skin'
-          && !['.glb', '.fbx'].some((extension) => String(asset.file_name || '').toLowerCase().endsWith(extension))
-      ) {
-        return c.json({ error: 'Mahsulot fayli D1 bazasida topilmadi' }, 409);
+      if (request.itemType !== 'case') {
+        const asset = await c.env.DB.prepare(`
+          SELECT owner_id, file_name,
+            (file_data IS NOT NULL OR EXISTS (
+              SELECT 1 FROM creator_asset_chunks WHERE asset_key = creator_assets.asset_key
+            )) AS has_file
+          FROM creator_assets WHERE asset_key = ?
+        `).bind(application.asset_key).first();
+        if (
+          !asset
+          || asset.owner_id !== application.user_id
+          || !Number(asset.has_file)
+          || request.itemType === 'skin'
+            && !['.glb', '.fbx'].some((extension) => String(asset.file_name || '').toLowerCase().endsWith(extension))
+        ) {
+          return c.json({ error: 'Mahsulot fayli D1 bazasida topilmadi' }, 409);
+        }
       }
       if (request.itemType === 'skin') {
         const skinJsonAsset = await c.env.DB.prepare(`
@@ -988,7 +1014,23 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
           || !String(skinJsonAsset.file_name || '').toLowerCase().endsWith('.json')
         ) return c.json({ error: 'Skin JSON fayli topilmadi' }, 409);
       }
+      let caseContents = [];
+      let caseSkins = [];
+      if (request.itemType === 'case') {
+        caseContents = normalizeMarketplaceCaseContents(request.caseContents);
+        if (!caseContents) return c.json({ error: 'Case mukofotlari noto‘g‘ri' }, 409);
+        caseSkins = await getActiveMarketplaceSkins(c.env.DB, caseContents);
+        if (caseSkins.length !== caseContents.length) {
+          return c.json({ error: 'Case’dagi ayrim skinlar endi faol marketplace mahsuloti emas' }, 409);
+        }
+        const casePrice = Number(request.price);
+        const highestPrizePrice = Math.max(...caseSkins.map((skin) => Number(skin.price) || 0));
+        if (!Number.isFinite(casePrice) || casePrice < highestPrizePrice) {
+          return c.json({ error: 'Case narxi ichidagi eng qimmat skin narxidan kam bo‘lmasligi kerak' }, 409);
+        }
+      }
       const itemId = crypto.randomUUID();
+      publicationIndex = statements.length;
       statements.push(c.env.DB.prepare(`
         INSERT INTO marketplace_items (
           id, seller_id, title, description, item_type, game_id, skin_id,
@@ -1005,16 +1047,29 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
         request.skinId || null,
         request.price,
         request.imageUrl,
-        application.asset_key,
+        application.asset_key || '',
         request.skinJsonAssetKey || null,
         request.weaponType || '',
       ));
+      if (request.itemType === 'case') {
+        const skinsById = new Map(caseSkins.map((skin) => [skin.id, skin]));
+        for (const content of caseContents) {
+          const skin = skinsById.get(content.skinItemId);
+          statements.push(c.env.DB.prepare(`
+            INSERT INTO marketplace_case_contents (
+              case_item_id, skin_item_id, probability, skin_price
+            )
+            SELECT ?, ?, ?, ? WHERE changes() = 1
+          `).bind(itemId, skin.id, content.probability, Number(skin.price)));
+        }
+      }
     }
 
     if (decision === 'approve' && application.application_type === 'developer') {
       await ensureGameReleaseDateColumn(c.env.DB);
       await ensureGameArchiveUrlColumn(c.env.DB);
       const gameId = await generateUniqueGameId(c.env.DB);
+      publicationIndex = statements.length;
       statements.push(c.env.DB.prepare(`
         INSERT INTO games (
           id, title, price, genre, image, game_url, archive_url,
@@ -1037,7 +1092,7 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
       ));
     }
 
-    const publicationIndex = statements.length - 1;
+    const noticeIndex = statements.length;
     statements.push(c.env.DB.prepare(`
       INSERT INTO creator_notices (id, user_id, notice_type, message)
       SELECT ?, ?, ?, ? WHERE changes() = 1
@@ -1060,8 +1115,8 @@ adminApp.post('/admin/creator-applications/:id/decision', async (c) => {
     const results = await c.env.DB.batch(statements);
     const requestRemoved = Number(results?.[0]?.meta?.changes || 0) === 1;
     const publicationCreated = decision === 'reject'
-      || Number(results?.[publicationIndex]?.meta?.changes || 0) === 1;
-    const noticeCreated = Number(results?.[publicationIndex + 1]?.meta?.changes || 0) === 1;
+      || publicationIndex >= 0 && Number(results?.[publicationIndex]?.meta?.changes || 0) === 1;
+    const noticeCreated = Number(results?.[noticeIndex]?.meta?.changes || 0) === 1;
     if (!requestRemoved || !publicationCreated || !noticeCreated) {
       return c.json({ error: 'So‘rov parallel ravishda ko‘rib chiqilgan bo‘lishi mumkin; ro‘yxatni yangilang' }, 409);
     }

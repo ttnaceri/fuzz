@@ -16,7 +16,15 @@ function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure
     secure_first_login_completed: 0,
     ban_expires_at: null,
   };
-  const challenge = { token: QR_TOKEN, status: 'pending', expires_at: expiresAt, auth_attempts: 0 };
+  const challenge = {
+    token: QR_TOKEN,
+    status: 'pending',
+    expires_at: expiresAt,
+    auth_attempts: 0,
+    user_id: null,
+    mode: 'fuzz_client',
+    guest_hours: 1,
+  };
   const statements = [];
   const db = {
     prepare(sql) {
@@ -39,6 +47,9 @@ function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure
           if (sql.includes("UPDATE qr_sessions SET status = 'approved'")) {
             if (challenge.status === 'pending' && challenge.expires_at > this.args[4]) {
               challenge.status = 'approved';
+              challenge.user_id = this.args[0];
+              challenge.mode = this.args[1];
+              challenge.guest_hours = this.args[2];
               return { meta: { changes: 1 } };
             }
             return { meta: { changes: 0 } };
@@ -46,6 +57,20 @@ function createDb({ expiresAt = Date.now() + 60_000, secureSecret = 'test-secure
           return { meta: { changes: 1 } };
         },
         async first() {
+          if (sql.includes("UPDATE qr_sessions SET status = 'consumed'")) {
+            if (challenge.status !== 'approved' || challenge.expires_at <= this.args[1]) return null;
+            challenge.status = 'consumed';
+            return {
+              user_id: challenge.user_id,
+              mode: challenge.mode,
+              guest_hours: challenge.guest_hours,
+            };
+          }
+          if (sql.includes('SELECT status, expires_at FROM qr_sessions')) {
+            return { status: challenge.status, expires_at: challenge.expires_at };
+          }
+          if (sql.includes('SELECT users.*, roles.name AS custom_role_name')) return user;
+          if (sql.includes('SELECT auth_version FROM users')) return { auth_version: 0 };
           if (sql.includes('SELECT token, expires_at, auth_attempts')) {
             return challenge.status === 'pending' && challenge.expires_at > this.args[1] ? challenge : null;
           }
@@ -84,6 +109,10 @@ async function post(db, path, body, token) {
     headers,
     body: JSON.stringify(body),
   }, { DB: db, JWT_SECRET });
+}
+
+async function get(db, path) {
+  return qrApp.request(path, { method: 'GET' }, { DB: db, JWT_SECRET });
 }
 
 describe('password approval for QR login', () => {
@@ -171,5 +200,12 @@ describe('password approval for QR login', () => {
     }, result.approvalToken);
     expect(approvedWithoutSetup.status).toBe(200);
     expect(unconfigured.challenge.status).toBe('approved');
+
+    const loginStatus = await get(unconfigured.db, `/auth/qr/status?token=${QR_TOKEN}`);
+    const loginResult = await loginStatus.json();
+    expect(loginStatus.status).toBe(200);
+    expect(loginResult.status).toBe('approved');
+    expect(loginResult.token).toBeTruthy();
+    expect(loginResult.user.secure_enabled).toBe(false);
   });
 });

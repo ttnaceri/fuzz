@@ -8,6 +8,7 @@ const {
   shouldBlockGameRestartShortcut,
   shouldBlockReloadOrFullscreenShortcut,
   shouldBlockCloseShortcut,
+  shouldPreventGameWindowClose,
 } = require('./game-shortcuts.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
@@ -62,6 +63,13 @@ test('blocks Shift+F1 only while the game player is active', () => {
     shift: true,
     control: true,
   }, true), false);
+});
+
+test('prevents closing the game window except for authorized closes and application shutdown', () => {
+  assert.equal(shouldPreventGameWindowClose(true, false, false), true);
+  assert.equal(shouldPreventGameWindowClose(true, true, false), false);
+  assert.equal(shouldPreventGameWindowClose(true, false, true), false);
+  assert.equal(shouldPreventGameWindowClose(false, false, false), false);
 });
 
 test('builds a Windows jump list with recent games and Fuzz navigation tasks', () => {

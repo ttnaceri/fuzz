@@ -19,6 +19,8 @@ export default function CreatorPortalPage({ type }) {
   const [games, setGames] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [mods, setMods] = useState([]);
+  const [caseSkins, setCaseSkins] = useState([]);
+  const [caseContents, setCaseContents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -61,13 +63,15 @@ export default function CreatorPortalPage({ type }) {
       api.get('/api/games'),
       isMerchant ? Promise.resolve({ companies: [] }) : api.get('/api/companies'),
       isMerchant ? Promise.resolve({ mods: [] }) : api.get('/api/creator/mods'),
+      isMerchant ? api.get('/api/marketplace') : Promise.resolve({ items: [] }),
     ])
-      .then(([creatorStatus, gameData, companyData, modData]) => {
+      .then(([creatorStatus, gameData, companyData, modData, marketplaceData]) => {
         if (!active) return;
         setStatus(creatorStatus);
         setGames(gameData.games || []);
         setCompanies(companyData.companies || []);
         setMods(modData.mods || []);
+        setCaseSkins((marketplaceData.items || []).filter((item) => item.item_type === 'skin'));
         setLoadError('');
       })
       .catch((error) => {
@@ -100,8 +104,27 @@ export default function CreatorPortalPage({ type }) {
     { key: 'topUpRequirement', met: eligibility?.minimumTopUp?.met },
     { key: 'banCooldownRequirement', met: eligibility?.banCooldown?.met },
   ];
+  const selectedCaseSkins = caseContents
+    .map((content) => caseSkins.find((skin) => String(skin.id) === content.skinItemId))
+    .filter(Boolean);
+  const caseMinimumPrice = Math.max(0.01, ...selectedCaseSkins.map((skin) => Number(skin.price) || 0));
+  const caseProbabilityTotal = Math.round(caseContents.reduce(
+    (total, content) => total + (Number(content.probability) || 0),
+    0,
+  ) * 100) / 100;
+  const caseContentsValid = caseContents.length > 0
+    && caseContents.length <= 50
+    && caseContents.every((content) => (
+      content.skinItemId
+      && Number(content.probability) > 0
+      && Number(content.probability) <= 100
+      && Math.round(Number(content.probability) * 100) === Number(content.probability) * 100
+    ))
+    && new Set(caseContents.map((content) => content.skinItemId)).size === caseContents.length
+    && caseProbabilityTotal === 100
+    && Number(form.price) >= caseMinimumPrice;
   const minPrice = isMerchant
-    ? form.itemType === 'skin' ? '0.03' : '0.01'
+    ? form.itemType === 'skin' ? '0.03' : form.itemType === 'case' ? caseMinimumPrice.toFixed(2) : '0.01'
     : '0';
 
   const saveConsent = async () => {
@@ -143,6 +166,12 @@ export default function CreatorPortalPage({ type }) {
           imageUrl: form.imageUrl,
           assetKey: form.itemType === 'skin' ? form.skinModelAssetKey : form.assetKey,
           skinJsonAssetKey: form.skinJsonAssetKey,
+          caseContents: form.itemType === 'case'
+            ? caseContents.map((content) => ({
+              skinItemId: content.skinItemId,
+              probability: Number(content.probability),
+            }))
+            : [],
         });
       } else {
         await api.post('/api/creator/developer-applications', {
@@ -366,6 +395,7 @@ export default function CreatorPortalPage({ type }) {
                 <label className="form-label" htmlFor="creator-type">{t('discover.productType')}</label>
                 <select id="creator-type" className="form-input" value={form.itemType} onChange={updateForm('itemType')}>
                   <option value="skin">{t('discover.skin')}</option>
+                  <option value="case">{t('discover.case')}</option>
                   <option value="other">{t('discover.otherItem')}</option>
                 </select>
               </div>
@@ -396,19 +426,95 @@ export default function CreatorPortalPage({ type }) {
                   </div>
                 </>
               )}
-              <div className="form-group">
-                <label className="form-label" htmlFor="creator-game">{t('discover.gameOptional')}</label>
-                <select
-                  id="creator-game"
-                  className="form-input"
-                  required={form.itemType === 'skin'}
-                  value={form.gameId}
-                  onChange={updateForm('gameId')}
-                >
-                  <option value="">{t('discover.noGame')}</option>
-                  {games.map((game) => <option key={game.id} value={game.id}>{game.title}</option>)}
-                </select>
-              </div>
+              {form.itemType !== 'case' && (
+                <div className="form-group">
+                  <label className="form-label" htmlFor="creator-game">{t('discover.gameOptional')}</label>
+                  <select
+                    id="creator-game"
+                    className="form-input"
+                    required={form.itemType === 'skin'}
+                    value={form.gameId}
+                    onChange={updateForm('gameId')}
+                  >
+                    <option value="">{t('discover.noGame')}</option>
+                    {games.map((game) => <option key={game.id} value={game.id}>{game.title}</option>)}
+                  </select>
+                </div>
+              )}
+              {form.itemType === 'case' && (
+                <section className="form-group" aria-labelledby="creator-case-contents-title">
+                  <h3 id="creator-case-contents-title">{t('discover.caseContents')}</h3>
+                  <p className="discover-page__note">{t('discover.caseContentsInfo')}</p>
+                  {caseSkins.length === 0 ? (
+                    <p className="form-error" role="status">{t('discover.caseNeedsSkins')}</p>
+                  ) : (
+                    <>
+                      {caseContents.map((content, index) => {
+                        const selectedIds = new Set(caseContents.map((entry) => entry.skinItemId));
+                        return (
+                          <div className="creator-review-card" key={`case-content-${index}`}>
+                            <div className="form-group">
+                              <label className="form-label" htmlFor={`case-skin-${index}`}>{t('discover.caseRewardSkin')}</label>
+                              <select
+                                id={`case-skin-${index}`}
+                                className="form-input"
+                                required
+                                value={content.skinItemId}
+                                onChange={(event) => setCaseContents((current) => current.map((entry, entryIndex) => (
+                                  entryIndex === index ? { ...entry, skinItemId: event.target.value } : entry
+                                )))}
+                              >
+                                <option value="">{t('discover.selectSkin')}</option>
+                                {caseSkins
+                                  .filter((skin) => !selectedIds.has(String(skin.id)) || String(skin.id) === content.skinItemId)
+                                  .map((skin) => (
+                                    <option key={skin.id} value={skin.id}>
+                                      {skin.title}{skin.game_title ? ` · ${skin.game_title}` : ''} · ${Number(skin.price).toFixed(2)}
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                            <div className="form-group">
+                              <label className="form-label" htmlFor={`case-probability-${index}`}>{t('discover.caseProbability')}</label>
+                              <input
+                                id={`case-probability-${index}`}
+                                className="form-input"
+                                type="number"
+                                min="0.01"
+                                max="100"
+                                step="0.01"
+                                required
+                                value={content.probability}
+                                onChange={(event) => setCaseContents((current) => current.map((entry, entryIndex) => (
+                                  entryIndex === index ? { ...entry, probability: event.target.value } : entry
+                                )))}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() => setCaseContents((current) => current.filter((_, entryIndex) => entryIndex !== index))}
+                            >
+                              {t('discover.caseRemoveReward')}
+                            </button>
+                          </div>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={caseContents.length >= Math.min(50, caseSkins.length)}
+                        onClick={() => setCaseContents((current) => [...current, { skinItemId: '', probability: '' }])}
+                      >
+                        {t('discover.caseAddReward')}
+                      </button>
+                      <p role="status" className={caseProbabilityTotal === 100 ? 'creator-check' : 'form-error'}>
+                        {t('discover.caseProbabilityTotal')}: {caseProbabilityTotal.toFixed(2)}%
+                      </p>
+                    </>
+                  )}
+                </section>
+              )}
               <div className="form-group">
                 <label className="form-label" htmlFor="creator-description">{t('discover.description')}</label>
                 <textarea id="creator-description" className="form-input" required maxLength={3000} rows={4} value={form.description} onChange={updateForm('description')} />
@@ -473,7 +579,7 @@ export default function CreatorPortalPage({ type }) {
               />
             </>
           )}
-          {isMerchant && form.itemType !== 'skin' && (
+          {isMerchant && form.itemType === 'other' && (
             <CreatorAssetUploader
               label={t('discover.productFile')}
               value={form.assetKey}
@@ -481,14 +587,20 @@ export default function CreatorPortalPage({ type }) {
               onChange={(assetKey) => setForm((current) => ({ ...current, assetKey }))}
             />
           )}
-          <p className="discover-page__note">{t(isMerchant ? 'discover.sellerPaymentNote' : 'discover.developerReviewNote')}</p>
+          <p className="discover-page__note">{t(
+            isMerchant
+              ? form.itemType === 'case' ? 'discover.caseSellerPaymentNote' : 'discover.sellerPaymentNote'
+              : 'discover.developerReviewNote',
+          )}</p>
           <button
             type="submit"
             className="btn btn-primary"
             disabled={busy || (isMerchant && (
               form.itemType === 'skin'
                 ? !form.skinModelAssetKey || !form.skinJsonAssetKey
-                : !form.assetKey
+                : form.itemType === 'case'
+                  ? !caseContentsValid
+                  : !form.assetKey
             ))}
           >
             {busy ? t('common.loading') : t('discover.submitApplication')}

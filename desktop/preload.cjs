@@ -20,6 +20,13 @@ contextBridge.exposeInMainWorld('fuzzDesktop', {
   },
   setWindowMode: (mode) => ipcRenderer.invoke('fuzz:set-window-mode', mode),
   openGameWindow: (gameId) => ipcRenderer.invoke('fuzz:open-game-window', gameId),
+  getGameWindowState: () => ipcRenderer.invoke('fuzz:get-game-window-state'),
+  onGameWindowState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('fuzz:game-window-state', listener);
+    return () => ipcRenderer.removeListener('fuzz:game-window-state', listener);
+  },
+  focusLibraryWindow: () => ipcRenderer.invoke('fuzz:focus-library-window'),
   recordRecentGame: (game) => ipcRenderer.invoke('fuzz:record-recent-game', game),
   closeGameWindow: () => ipcRenderer.invoke('fuzz:close-game-window'),
   ensureAccountData: (user) => ipcRenderer.invoke('fuzz:ensure-account-data', user),
@@ -30,7 +37,6 @@ contextBridge.exposeInMainWorld('fuzzDesktop', {
   installGame: (game) => ipcRenderer.invoke('fuzz:install-game', game),
   installLocalGame: (game) => ipcRenderer.invoke('fuzz:install-local-game', game),
   setGamePlayerActive: (active) => ipcRenderer.invoke('fuzz:set-game-player-active', active),
-  setBreakMenuWindowMode: (enabled) => ipcRenderer.invoke('fuzz:set-break-menu-window-mode', enabled),
   onBreakMenuToggle: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('fuzz:toggle-break-menu', listener);

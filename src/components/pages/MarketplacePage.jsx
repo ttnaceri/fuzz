@@ -63,6 +63,49 @@ export default function MarketplacePage() {
     }
   };
 
+  const handleCasePurchase = async (item) => {
+    if (!user) {
+      navigate('/login', { state: { from: '/marketplace' } });
+      return;
+    }
+    const confirmation = t('discover.casePurchaseConfirm')
+      .replace('{title}', item.title)
+      .replace('{price}', formatPrice(item.price));
+    if (!window.confirm(confirmation)) return;
+    setBusyId(item.id);
+    try {
+      await api.post(`/api/marketplace/${item.id}/case-purchase`, {
+        idempotencyKey: crypto.randomUUID(),
+      });
+      await refreshUser();
+      const data = await api.get('/api/marketplace/purchases');
+      setPurchases(data.purchases || []);
+      success(t('discover.casePurchaseSuccess'));
+    } catch (purchaseError) {
+      toastError(purchaseError.message || t('common.error'));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleOpenCase = async (purchase) => {
+    setBusyId(purchase.purchase_id);
+    try {
+      const result = await api.post(
+        `/api/marketplace/case-purchases/${purchase.purchase_id}/open`,
+        {},
+      );
+      await refreshUser();
+      const data = await api.get('/api/marketplace/purchases');
+      setPurchases(data.purchases || []);
+      success(t('discover.caseOpenSuccess').replace('{reward}', result.rewardTitle));
+    } catch (openError) {
+      toastError(openError.message || t('common.error'));
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const handleDownload = async (purchase, assetKey = purchase.asset_key) => {
     const downloadId = `${purchase.purchase_id}:${assetKey}`;
     setBusyId(downloadId);
@@ -76,7 +119,9 @@ export default function MarketplacePage() {
     }
   };
 
-  const ownedIds = new Set(purchases.map((purchase) => String(purchase.item_id)));
+  const ownedIds = new Set(purchases
+    .filter((purchase) => purchase.item_type !== 'case')
+    .map((purchase) => String(purchase.item_id)));
 
   return (
     <div className="page discover-page">
@@ -99,21 +144,51 @@ export default function MarketplacePage() {
                   {item.image_url ? (
                     <img src={item.image_url} alt="" className="discover-card__image" loading="lazy" />
                   ) : (
-                    <div className="discover-card__placeholder"><i className="fa-solid fa-shirt" aria-hidden="true" /></div>
+                    <div className="discover-card__placeholder">
+                      <i className={`fa-solid ${item.item_type === 'case' ? 'fa-box-open' : 'fa-shirt'}`} aria-hidden="true" />
+                    </div>
                   )}
                   <div className="discover-card__body">
                     <div className="discover-card__meta">
-                      <span>{t(item.item_type === 'skin' ? 'discover.skin' : 'discover.otherItem')}</span>
+                      <span>{t(
+                        item.item_type === 'skin' ? 'discover.skin'
+                          : item.item_type === 'case' ? 'discover.case'
+                            : 'discover.otherItem',
+                      )}</span>
                       {item.game_title && <span>{item.game_title}</span>}
                     </div>
                     <h3>{item.title}</h3>
                     <p>{item.description}</p>
                     {item.weapon_type && <small>{t('discover.weaponType')}: {item.weapon_type}</small>}
+                    {item.item_type === 'case' && (
+                      <div className="discover-case-contents">
+                        <strong>{t('discover.caseContents')}</strong>
+                        {(item.case_contents || []).map((content) => (
+                          <small key={content.skin_item_id}>
+                            {content.skin_title} · {Number(content.probability).toFixed(2)}%
+                            {' · '}{formatPrice(content.skin_price)}
+                          </small>
+                        ))}
+                      </div>
+                    )}
                     <small>{t('discover.seller')}: {item.seller_name}</small>
                     <small>{t('discover.itemId')}: <code>{item.id}</code></small>
                     <div className="discover-card__footer">
                       <strong>{formatPrice(item.price)}</strong>
-                      {isOwned ? (
+                      {item.item_type === 'case' ? (
+                        isSeller ? (
+                          <span className="text-muted">{t('discover.yourListing')}</span>
+                        ) : (
+                          <button
+                            className="btn btn-primary"
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => handleCasePurchase(item)}
+                          >
+                            {busyId === item.id ? t('common.loading') : t('discover.buyCase')}
+                          </button>
+                        )
+                      ) : isOwned ? (
                         item.item_type === 'skin' ? (
                           <div className="creator-review-card__actions">
                             <button
@@ -175,17 +250,37 @@ export default function MarketplacePage() {
           <div className="discover-purchase-list">
             {purchases.map((purchase) => (
               <div className="discover-purchase" key={purchase.purchase_id}>
-                <span>{purchase.title}</span>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={Boolean(busyId)}
-                  onClick={() => handleDownload(purchase)}
-                >
-                  {busyId ? t('common.loading') : t(
-                    purchase.item_type === 'skin' ? 'discover.downloadSkinModel' : 'discover.download',
-                  )}
-                </button>
+                <span>
+                  {purchase.title}
+                  {purchase.item_type === 'case' && purchase.opened
+                    ? ` · ${t('discover.caseReward')}: ${purchase.reward_title}`
+                    : ''}
+                </span>
+                {purchase.item_type === 'case' ? (
+                  purchase.opened ? (
+                    <span className="text-muted">{t('discover.caseOpened')}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={Boolean(busyId)}
+                      onClick={() => handleOpenCase(purchase)}
+                    >
+                      {busyId === purchase.purchase_id ? t('common.loading') : t('discover.openCase')}
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={Boolean(busyId)}
+                    onClick={() => handleDownload(purchase)}
+                  >
+                    {busyId ? t('common.loading') : t(
+                      purchase.item_type === 'skin' ? 'discover.downloadSkinModel' : 'discover.download',
+                    )}
+                  </button>
+                )}
                 {purchase.item_type === 'skin' && (
                   <button
                     type="button"

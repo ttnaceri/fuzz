@@ -4,6 +4,7 @@ import {
   ensureMarketplaceSchema,
   MARKETPLACE_ASSET_MAX_BYTES,
   normalizeMarketplaceAssetBytes,
+  normalizeMarketplaceCaseContents,
   parseMarketplacePrice,
   readMarketplaceAssetBody,
 } from '../src/utils/marketplace.js';
@@ -14,6 +15,23 @@ describe('marketplace D1 asset storage', () => {
     expect(parseMarketplacePrice(0.03, { minimum: 0.03 })).toBe(0.03);
     expect(parseMarketplacePrice(0, { allowFree: true })).toBe(0);
     expect(parseMarketplacePrice(0, { minimum: 0.01 })).toBeNull();
+  });
+
+  it('requires unique case prizes whose probabilities total exactly 100%', () => {
+    expect(normalizeMarketplaceCaseContents([
+      { skinItemId: 'skin-a', probability: 25.5 },
+      { skinItemId: 'skin-b', probability: 74.5 },
+    ])).toEqual([
+      { skinItemId: 'skin-a', probability: 25.5 },
+      { skinItemId: 'skin-b', probability: 74.5 },
+    ]);
+    expect(normalizeMarketplaceCaseContents([
+      { skinItemId: 'skin-a', probability: 50 },
+      { skinItemId: 'skin-a', probability: 50 },
+    ])).toBeNull();
+    expect(normalizeMarketplaceCaseContents([
+      { skinItemId: 'skin-a', probability: 99.99 },
+    ])).toBeNull();
   });
 
   it('accepts files up to 1.5 MB and rejects larger streamed uploads', async () => {

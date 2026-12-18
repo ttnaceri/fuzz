@@ -370,14 +370,6 @@ export default function GamePlayerPage() {
   }, [gameUrl, isDesktopApp]);
 
   useEffect(() => {
-    if (!isDesktopApp) return undefined;
-    window.fuzzDesktop.setBreakMenuWindowMode(isBreakMenuOpen).catch((error) => {
-      console.error('[GamePlayer] Could not resize Break Menu window:', error);
-    });
-    return undefined;
-  }, [isBreakMenuOpen, isDesktopApp]);
-
-  useEffect(() => {
     if (!gameUrl || !iframeRef.current) return undefined;
     let gameOrigin;
     try {
@@ -542,12 +534,13 @@ export default function GamePlayerPage() {
   }, [id]);
 
   const handleReturn = () => {
-    if (document.fullscreenElement) document.exitFullscreen();
     if (isDesktopApp && isStandaloneGameWindow) {
-      window.fuzzDesktop.closeGameWindow().catch((closeError) => {
-        console.error('[GamePlayer] Could not close game player window:', closeError);
-        setError(closeError.message || t('common.error'));
-      });
+      window.fuzzDesktop.focusLibraryWindow()
+        .then(() => setIsBreakMenuOpen(false))
+        .catch((focusError) => {
+          console.error('[GamePlayer] Could not return focus to the Library:', focusError);
+          setError(focusError.message || t('common.error'));
+        });
       return;
     }
     navigate('/library');
@@ -562,25 +555,25 @@ export default function GamePlayerPage() {
     );
   }
 
-  if (loading) return <div style={{ color: '#fff', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{t('game.launching')}</div>;
-  if (error) return <div style={{ color: '#ed5555', textAlign: 'center', marginTop: '20vh', backgroundColor: '#000', height: '100vh' }}>{error}</div>;
+  if (loading) return <div className="game-player-page game-player-page--message" role="status">{t('game.launching')}</div>;
+  if (error) return <div className="game-player-page game-player-page--message" role="alert">{error}</div>;
 
   return (
-    <div style={{ position: 'fixed', inset: 0, backgroundColor: '#000', overflow: 'hidden', zIndex: 9999 }}>
-      <div style={{ width: '100%', height: '100%' }}>
+    <div className="game-player-page">
+      <div className="game-player-page__frame">
         <iframe
           ref={iframeRef}
           src={gameUrl}
           title="Fuzz Game"
           onLoad={handleGameLoaded}
-          style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
+          className="game-player-page__iframe"
           allowFullScreen
         />
       </div>
 
       {/* Break Menu Overlay */}
       {isBreakMenuOpen && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(16, 11, 10, 0.98)', zIndex: 99999, overflowY: 'auto', padding: '2rem' }}>
+        <div className="game-player-page__break-menu">
           <BreakMenu
             secondsPlayed={secondsPlayed}
             networkSamples={networkSamples}

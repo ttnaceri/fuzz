@@ -6,15 +6,17 @@ import {
   CREATOR_TERMS_VERSION,
   ensureMarketplaceSchema,
   getCreatorEligibility,
+  getActiveMarketplaceSkins,
   MARKETPLACE_ASSET_MAX_BYTES,
   MARKETPLACE_ASSET_CHUNK_BYTES,
   MARKETPLACE_SKIN_ASSET_MAX_BYTES,
   normalizeMarketplaceAssetBytes,
   normalizeMarketplaceAssetName,
+  normalizeMarketplaceCaseContents,
   parseMarketplacePrice,
   readMarketplaceAssetBody,
 } from './utils/marketplace.js';
-import { requireSecurityCooldown } from './userIndex.js';
+import { invalidateMultiplayerSkinInventoryCache, requireSecurityCooldown } from './userIndex.js';
 import { publishRealtimeEvents, publishRealtimeEvent } from './utils/realtimeEvents.js';
 
 const marketplaceApp = new Hono();
@@ -25,6 +27,26 @@ function text(value, maxLength) {
 
 function readAssetKey(value) {
   return typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value) ? value : '';
+}
+
+function secureIntegerBelow(maximum) {
+  const range = 0x100000000;
+  const limit = Math.floor(range / maximum) * maximum;
+  const value = new Uint32Array(1);
+  do {
+    crypto.getRandomValues(value);
+  } while (value[0] >= limit);
+  return value[0] % maximum;
+}
+
+function chooseMarketplaceCaseReward(contents) {
+  const draw = secureIntegerBelow(10000);
+  let threshold = 0;
+  for (const content of contents) {
+    threshold += Math.round(Number(content.probability) * 100);
+    if (draw < threshold) return content;
+  }
+  throw new Error('MARKETPLACE_CASE_PROBABILITIES_INVALID');
 }
 
 async function getOwnedUnlinkedAsset(db, key, userId) {
@@ -69,7 +91,32 @@ marketplaceApp.get('/marketplace', async (c) => {
       ORDER BY items.created_at DESC
       LIMIT 200
     `).all();
-    return c.json({ items: items.results || [] });
+    const listings = items.results || [];
+    const caseIds = listings.filter((item) => item.item_type === 'case').map((item) => item.id);
+    const caseContents = caseIds.length
+      ? await c.env.DB.prepare(`
+        SELECT contents.case_item_id, contents.skin_item_id, contents.probability,
+          contents.skin_price, skins.title AS skin_title, skins.skin_id,
+          skins.game_id, games.title AS game_title
+        FROM marketplace_case_contents AS contents
+        JOIN marketplace_items AS skins ON skins.id = contents.skin_item_id
+        LEFT JOIN games ON games.id = skins.game_id
+        WHERE contents.case_item_id IN (${caseIds.map(() => '?').join(', ')})
+        ORDER BY contents.case_item_id, skins.title
+      `).bind(...caseIds).all()
+      : { results: [] };
+    const contentsByCase = new Map();
+    for (const content of caseContents.results || []) {
+      const contents = contentsByCase.get(content.case_item_id) || [];
+      contents.push(content);
+      contentsByCase.set(content.case_item_id, contents);
+    }
+    return c.json({
+      items: listings.map((item) => ({
+        ...item,
+        case_contents: contentsByCase.get(item.id) || [],
+      })),
+    });
   } catch (error) {
     console.error('[marketplace] Could not load listings:', error?.message || error);
     return c.json({ error: 'Marketplace e’lonlarini yuklab bo‘lmadi' }, 500);
@@ -379,7 +426,9 @@ marketplaceApp.get('/marketplace/assets/:key', requireAuth, async (c) => {
 marketplaceApp.get('/marketplace/purchases', requireAuth, async (c) => {
   try {
     await ensureMarketplaceSchema(c.env.DB);
-    const purchases = await c.env.DB.prepare(`
+    const userId = c.get('user').id;
+    const [purchases, casePurchases] = await Promise.all([
+      c.env.DB.prepare(`
       SELECT purchases.id AS purchase_id, purchases.price, purchases.created_at,
         items.id AS item_id, items.title, items.image_url, items.asset_key,
         items.item_type, items.skin_json_asset_key
@@ -388,8 +437,30 @@ marketplaceApp.get('/marketplace/purchases', requireAuth, async (c) => {
       WHERE purchases.buyer_id = ?
       ORDER BY purchases.created_at DESC
       LIMIT 200
-    `).bind(c.get('user').id).all();
-    return c.json({ purchases: purchases.results || [] });
+    `).bind(userId).all(),
+      c.env.DB.prepare(`
+        SELECT purchases.id AS purchase_id, purchases.price, purchases.created_at,
+          items.id AS item_id, items.title, items.image_url, items.item_type,
+          openings.skin_item_id AS reward_item_id, skins.title AS reward_title,
+          skins.skin_id AS reward_skin_id
+        FROM marketplace_case_purchases AS purchases
+        JOIN marketplace_items AS items ON items.id = purchases.item_id
+        LEFT JOIN marketplace_case_openings AS openings ON openings.purchase_id = purchases.id
+        LEFT JOIN marketplace_items AS skins ON skins.id = openings.skin_item_id
+        WHERE purchases.buyer_id = ?
+        ORDER BY purchases.created_at DESC
+        LIMIT 200
+      `).bind(userId).all(),
+    ]);
+    return c.json({
+      purchases: [
+        ...(purchases.results || []),
+        ...(casePurchases.results || []).map((purchase) => ({
+          ...purchase,
+          opened: Boolean(purchase.reward_item_id),
+        })),
+      ].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 200),
+    });
   } catch (error) {
     console.error('[marketplace] Could not load purchases:', error?.message || error);
     return c.json({ error: 'Xaridlar tarixini yuklab bo‘lmadi' }, 500);
@@ -407,6 +478,9 @@ marketplaceApp.post('/marketplace/:itemId/purchase', requireAuth, requireSecurit
       SELECT id, seller_id, price, status, item_type FROM marketplace_items WHERE id = ?
     `).bind(itemId).first();
     if (!item || item.status !== 'active') return c.json({ error: 'E’lon topilmadi' }, 404);
+    if (item.item_type === 'case') {
+      return c.json({ error: 'Case mahsulotini alohida xarid qilish endpointidan oling' }, 400);
+    }
     if (item.seller_id === user.id) return c.json({ error: 'O‘z mahsulotingizni sotib ololmaysiz' }, 400);
 
     const existing = await c.env.DB.prepare(`
@@ -477,6 +551,218 @@ marketplaceApp.post('/marketplace/:itemId/purchase', requireAuth, requireSecurit
   } catch (error) {
     console.error('[marketplace] Purchase failed:', error?.message || error);
     return c.json({ error: 'Marketplace xaridini yakunlab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/marketplace/:itemId/case-purchase', requireAuth, requireSecurityCooldown, async (c) => {
+  const user = c.get('user');
+  const itemId = c.req.param('itemId');
+  let idempotencyKey = '';
+
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const body = await c.req.json();
+    idempotencyKey = text(body?.idempotencyKey, 100);
+    if (!/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey)) {
+      return c.json({ error: 'Idempotency key noto‘g‘ri' }, 400);
+    }
+    const priorPurchase = await c.env.DB.prepare(`
+      SELECT id, item_id FROM marketplace_case_purchases WHERE buyer_id = ? AND idempotency_key = ?
+    `).bind(user.id, idempotencyKey).first();
+    if (priorPurchase) {
+      if (priorPurchase.item_id !== itemId) {
+        return c.json({ error: 'Idempotency key boshqa case xaridida ishlatilgan' }, 409);
+      }
+      return c.json({ success: true, purchaseId: priorPurchase.id, replayed: true });
+    }
+
+    const item = await c.env.DB.prepare(`
+      SELECT id, seller_id, price, status, item_type FROM marketplace_items WHERE id = ?
+    `).bind(itemId).first();
+    if (!item || item.item_type !== 'case' || item.status !== 'active') {
+      return c.json({ error: 'Case topilmadi' }, 404);
+    }
+    if (item.seller_id === user.id) return c.json({ error: 'O‘z mahsulotingizni sotib ololmaysiz' }, 400);
+    const price = parseMarketplacePrice(item.price, { minimum: 0.01 });
+    if (price == null) return c.json({ error: 'Case narxi noto‘g‘ri' }, 400);
+
+    const purchaseId = crypto.randomUUID();
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) - ?, 2)
+        WHERE id = ? AND COALESCE(balance, 0) >= ?
+          AND EXISTS (
+            SELECT 1 FROM marketplace_items
+            WHERE id = ? AND item_type = 'case' AND status = 'active'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM marketplace_case_purchases
+            WHERE buyer_id = ? AND idempotency_key = ?
+          )
+      `).bind(price, user.id, price, itemId, user.id, idempotencyKey),
+      c.env.DB.prepare(`
+        INSERT INTO marketplace_case_purchases (
+          id, item_id, buyer_id, seller_id, price, idempotency_key
+        )
+        SELECT ?, ?, ?, ?, ?, ?
+        WHERE changes() = 1 AND EXISTS (
+          SELECT 1 FROM marketplace_items
+          WHERE id = ? AND seller_id = ? AND item_type = 'case' AND status = 'active'
+        )
+      `).bind(purchaseId, itemId, user.id, item.seller_id, price, idempotencyKey, itemId, item.seller_id),
+    ]);
+    if (Number(results?.[1]?.meta?.changes || 0) !== 1) {
+      const replay = await c.env.DB.prepare(`
+        SELECT id, item_id FROM marketplace_case_purchases WHERE buyer_id = ? AND idempotency_key = ?
+      `).bind(user.id, idempotencyKey).first();
+      if (replay) {
+        if (replay.item_id !== itemId) {
+          return c.json({ error: 'Idempotency key boshqa case xaridida ishlatilgan' }, 409);
+        }
+        return c.json({ success: true, purchaseId: replay.id, replayed: true });
+      }
+      if (Number(results?.[0]?.meta?.changes || 0) === 1) {
+        await c.env.DB.prepare(`
+          UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2) WHERE id = ?
+        `).bind(price, user.id).run();
+      }
+      return c.json({ error: 'Case xaridi amalga oshmadi; balans yetarli yoki e’lon faol ekanini tekshiring' }, 409);
+    }
+
+    const balance = await c.env.DB.prepare('SELECT balance FROM users WHERE id = ?').bind(user.id).first();
+    await publishRealtimeEvent(c.env, user.id, 'account.updated');
+    return c.json({ success: true, purchaseId, price, newBalance: Number(balance?.balance || 0) }, 201);
+  } catch (error) {
+    if (String(error?.message || error).toLowerCase().includes('unique')) {
+      const replay = await c.env.DB.prepare(`
+        SELECT id, item_id FROM marketplace_case_purchases WHERE buyer_id = ? AND idempotency_key = ?
+      `).bind(user.id, idempotencyKey).first();
+      if (replay && replay.item_id === itemId) {
+        return c.json({ success: true, purchaseId: replay.id, replayed: true });
+      }
+      if (replay) return c.json({ error: 'Idempotency key boshqa case xaridida ishlatilgan' }, 409);
+    }
+    console.error('[marketplace] Case purchase failed:', error?.message || error);
+    return c.json({ error: 'Case xaridini yakunlab bo‘lmadi' }, 500);
+  }
+});
+
+marketplaceApp.post('/marketplace/case-purchases/:purchaseId/open', requireAuth, requireSecurityCooldown, async (c) => {
+  const user = c.get('user');
+  const purchaseId = c.req.param('purchaseId');
+
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const existingOpening = await c.env.DB.prepare(`
+      SELECT openings.skin_item_id AS rewardItemId, skins.title AS rewardTitle,
+        skins.skin_id AS rewardSkinId, skins.game_id AS rewardGameId
+      FROM marketplace_case_openings AS openings
+      JOIN marketplace_items AS skins ON skins.id = openings.skin_item_id
+      WHERE openings.purchase_id = ? AND openings.buyer_id = ?
+    `).bind(purchaseId, user.id).first();
+    if (existingOpening) return c.json({ success: true, ...existingOpening, replayed: true });
+
+    const purchase = await c.env.DB.prepare(`
+      SELECT purchases.id, purchases.item_id, purchases.seller_id, purchases.price,
+        items.title AS case_title
+      FROM marketplace_case_purchases AS purchases
+      JOIN marketplace_items AS items ON items.id = purchases.item_id
+      WHERE purchases.id = ? AND purchases.buyer_id = ?
+    `).bind(purchaseId, user.id).first();
+    if (!purchase) return c.json({ error: 'Xarid qilingan case topilmadi' }, 404);
+    const contents = await c.env.DB.prepare(`
+      SELECT contents.skin_item_id, contents.probability, contents.skin_price,
+        skins.title AS reward_title, skins.skin_id AS reward_skin_id,
+        skins.game_id AS reward_game_id, skins.seller_id AS reward_seller_id
+      FROM marketplace_case_contents AS contents
+      JOIN marketplace_items AS skins ON skins.id = contents.skin_item_id
+      WHERE contents.case_item_id = ?
+    `).bind(purchase.item_id).all();
+    const rewards = contents.results || [];
+    if (!rewards.length) return c.json({ error: 'Case ichidagi skinlar topilmadi' }, 409);
+    const reward = chooseMarketplaceCaseReward(rewards);
+    const rewardPrice = Number(reward.skin_price);
+    const caseSellerPayout = Math.round((Number(purchase.price) - rewardPrice) * 100) / 100;
+    if (!Number.isFinite(rewardPrice) || rewardPrice < 0 || caseSellerPayout < 0) {
+      return c.json({ error: 'Case mukofoti yoki narxi noto‘g‘ri' }, 409);
+    }
+    const sellers = await c.env.DB.prepare(`
+      SELECT id FROM users WHERE id IN (?, ?)
+    `).bind(reward.reward_seller_id, purchase.seller_id).all();
+    if ((sellers.results || []).length < new Set([reward.reward_seller_id, purchase.seller_id]).size) {
+      return c.json({ error: 'Mukofot sotuvchisi yoki case sotuvchisi akkaunti topilmadi' }, 409);
+    }
+
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare(`
+        INSERT INTO marketplace_case_openings (
+          purchase_id, buyer_id, case_item_id, skin_item_id, reward_price,
+          case_seller_payout, skin_seller_payout
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM marketplace_case_purchases
+          WHERE id = ? AND buyer_id = ?
+        ) AND NOT EXISTS (
+          SELECT 1 FROM marketplace_case_openings WHERE purchase_id = ?
+        )
+      `).bind(
+        purchaseId, user.id, purchase.item_id, reward.skin_item_id, rewardPrice,
+        caseSellerPayout, rewardPrice, purchaseId, user.id, purchaseId,
+      ),
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2)
+        WHERE id = ? AND changes() = 1
+      `).bind(rewardPrice, reward.reward_seller_id),
+      c.env.DB.prepare(`
+        UPDATE users SET balance = ROUND(COALESCE(balance, 0) + ?, 2)
+        WHERE id = ? AND changes() = 1
+          AND EXISTS (SELECT 1 FROM marketplace_case_openings WHERE purchase_id = ?)
+      `).bind(caseSellerPayout, purchase.seller_id, purchaseId),
+    ]);
+    if (Number(results?.[0]?.meta?.changes || 0) !== 1) {
+      const opened = await c.env.DB.prepare(`
+        SELECT openings.skin_item_id AS rewardItemId, skins.title AS rewardTitle,
+          skins.skin_id AS rewardSkinId, skins.game_id AS rewardGameId
+        FROM marketplace_case_openings AS openings
+        JOIN marketplace_items AS skins ON skins.id = openings.skin_item_id
+        WHERE openings.purchase_id = ? AND openings.buyer_id = ?
+      `).bind(purchaseId, user.id).first();
+      if (opened) return c.json({ success: true, ...opened, replayed: true });
+      return c.json({ error: 'Case’ni ochib bo‘lmadi' }, 409);
+    }
+    if (Number(results?.[1]?.meta?.changes || 0) !== 1
+      || Number(results?.[2]?.meta?.changes || 0) !== 1) {
+      console.error('[marketplace] Case opening payout was incomplete:', purchaseId);
+      return c.json({ error: 'Case mukofotini to‘lashda xatolik yuz berdi' }, 500);
+    }
+
+    invalidateMultiplayerSkinInventoryCache(user.id, reward.reward_game_id);
+    await publishRealtimeEvent(c.env, user.id, 'account.updated');
+    await publishRealtimeEvent(c.env, reward.reward_seller_id, 'account.updated');
+    await publishRealtimeEvent(c.env, purchase.seller_id, 'account.updated');
+    return c.json({
+      success: true,
+      rewardItemId: reward.skin_item_id,
+      rewardTitle: reward.reward_title,
+      rewardSkinId: reward.reward_skin_id,
+      rewardGameId: reward.reward_game_id,
+      rewardPrice,
+      caseSellerPayout,
+    }, 201);
+  } catch (error) {
+    if (String(error?.message || error).toLowerCase().includes('unique')) {
+      const replay = await c.env.DB.prepare(`
+        SELECT openings.skin_item_id AS rewardItemId, skins.title AS rewardTitle,
+          skins.skin_id AS rewardSkinId, skins.game_id AS rewardGameId
+        FROM marketplace_case_openings AS openings
+        JOIN marketplace_items AS skins ON skins.id = openings.skin_item_id
+        WHERE openings.purchase_id = ? AND openings.buyer_id = ?
+      `).bind(purchaseId, user.id).first();
+      if (replay) return c.json({ success: true, ...replay, replayed: true });
+    }
+    console.error('[marketplace] Case opening failed:', error?.message || error);
+    return c.json({ error: 'Case’ni ochib bo‘lmadi' }, 500);
   }
 });
 
@@ -594,17 +880,18 @@ marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => 
     const body = await c.req.json();
     const title = text(body?.title, 120);
     const description = text(body?.description, 3000);
-    const itemType = ['skin', 'other'].includes(body?.itemType) ? body.itemType : '';
+    const itemType = ['skin', 'other', 'case'].includes(body?.itemType) ? body.itemType : '';
     const weaponType = itemType === 'skin' ? text(body?.weaponType, 160) : '';
     const skinId = itemType === 'skin' ? text(body?.skinId, 64) : '';
     const skinJsonAssetKey = itemType === 'skin' ? readAssetKey(body?.skinJsonAssetKey) : '';
-    const gameId = text(body?.gameId, 32);
+    const gameId = itemType === 'case' ? '' : text(body?.gameId, 32);
     const imageUrl = text(body?.imageUrl, 2048);
+    const caseContents = itemType === 'case' ? normalizeMarketplaceCaseContents(body?.caseContents) : [];
     const price = parseMarketplacePrice(body?.price, {
       minimum: itemType === 'skin' ? 0.03 : 0.01,
     });
-    const assetKey = readAssetKey(body?.assetKey);
-    if (!title || !description || !itemType || price == null || !assetKey
+    const assetKey = itemType === 'case' ? '' : readAssetKey(body?.assetKey);
+    if (!title || !description || !itemType || price == null || (itemType !== 'case' && !assetKey)
       || (itemType === 'skin' && !gameId)
       || (itemType === 'skin' && (
         !weaponType
@@ -614,8 +901,21 @@ marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => 
       ))) {
       return c.json({ error: 'Mahsulot nomi, tavsifi, narxi va faylini to‘ldiring' }, 400);
     }
+    if (itemType === 'case' && !caseContents) {
+      return c.json({ error: 'Case skinlari va ehtimollari jami 100% bo‘lishi kerak' }, 400);
+    }
     if (gameId && !(await c.env.DB.prepare('SELECT 1 AS found FROM games WHERE id = ?').bind(gameId).first())) {
       return c.json({ error: 'Tanlangan o‘yin topilmadi' }, 404);
+    }
+    if (itemType === 'case') {
+      const prizeSkins = await getActiveMarketplaceSkins(c.env.DB, caseContents);
+      if (prizeSkins.length !== caseContents.length) {
+        return c.json({ error: 'Faqat mavjud, tasdiqlangan marketplace skinlarini case’ga qo‘shish mumkin' }, 400);
+      }
+      const highestPrizePrice = Math.max(...prizeSkins.map((skin) => Number(skin.price) || 0));
+      if (price < highestPrizePrice) {
+        return c.json({ error: 'Case narxi ichidagi eng qimmat skin narxidan kam bo‘lmasligi kerak' }, 400);
+      }
     }
     if (itemType === 'skin') {
       const duplicateSkin = await c.env.DB.prepare(`
@@ -632,32 +932,39 @@ marketplaceApp.post('/creator/merchant-applications', requireAuth, async (c) => 
     }
     if (imageUrl && !/^https?:\/\//i.test(imageUrl)) return c.json({ error: 'Cover URL noto‘g‘ri' }, 400);
 
-    const asset = await getOwnedUnlinkedAsset(c.env.DB, assetKey, user.id);
+    const asset = assetKey ? await getOwnedUnlinkedAsset(c.env.DB, assetKey, user.id) : null;
     const skinJsonAsset = itemType === 'skin'
       ? await getOwnedUnlinkedAsset(c.env.DB, skinJsonAssetKey, user.id)
       : null;
     const modelExtension = asset?.file_name?.slice(asset.file_name.lastIndexOf('.')).toLowerCase();
     const jsonExtension = skinJsonAsset?.file_name?.slice(skinJsonAsset.file_name.lastIndexOf('.')).toLowerCase();
-    if (!asset || !skinJsonAsset && itemType === 'skin'
-      || itemType === 'skin' && (!['.glb', '.fbx'].includes(modelExtension) || jsonExtension !== '.json')) {
+    if (itemType !== 'case' && (
+      !asset
+      || !skinJsonAsset && itemType === 'skin'
+      || itemType === 'skin' && (!['.glb', '.fbx'].includes(modelExtension) || jsonExtension !== '.json')
+    )) {
       return c.json({ error: 'Model yoki JSON fayli topilmadi yoki yaroqsiz' }, 400);
     }
     const applicationId = crypto.randomUUID();
-    await c.env.DB.batch([
+    const statements = [
       c.env.DB.prepare(`
         INSERT INTO creator_applications (id, user_id, application_type, title, request_data, asset_key)
         VALUES (?, ?, 'merchant', ?, ?, ?)
       `).bind(applicationId, user.id, title, JSON.stringify({
         title, description, itemType, weaponType, skinId, gameId: gameId || null, imageUrl, price,
         skinJsonAssetKey: skinJsonAssetKey || null,
-      }), assetKey),
-      c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
-        .bind(assetKey, user.id),
-      ...(itemType === 'skin' ? [
-        c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
-          .bind(skinJsonAssetKey, user.id),
-      ] : []),
-    ]);
+        caseContents,
+      }), assetKey || null),
+    ];
+    if (assetKey) {
+      statements.push(c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
+        .bind(assetKey, user.id));
+    }
+    if (skinJsonAssetKey) {
+      statements.push(c.env.DB.prepare('UPDATE creator_assets SET is_linked = 1 WHERE asset_key = ? AND owner_id = ?')
+        .bind(skinJsonAssetKey, user.id));
+    }
+    await c.env.DB.batch(statements);
     return c.json({ success: true, applicationId }, 201);
   } catch (error) {
     if (String(error?.message || error).toLowerCase().includes('unique')) {

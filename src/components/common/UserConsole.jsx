@@ -5,6 +5,7 @@ import { useTheme } from '../context/useTheme.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { api } from '../services/api.js';
 import { isMobileOrTabletDevice } from '../utils/device.js';
+import { isConsoleButtonEnabled, updatePreferences } from '../utils/preferences.js';
 
 const HELP = {
   status: 'Shows your account status and the next scheduled payment (if any).',
@@ -19,7 +20,10 @@ const HELP = {
   logout: 'Signs you out of this account.',
   '/logout': 'Signs you out of this account.',
   help: 'Shows all commands, or details for one command.',
+  login: 'Use "/login <fuzz_login>" to sign into another saved account. Password and Fuzz Secure code are entered in private fields.',
+  changeaccount: 'Run "/changeaccount" to list saved accounts. Use "/changeaccount <number> true" to switch; false cancels.',
   fuzzvision: 'Use "fuzzvision true" to enter Fuzz Vision or "fuzzvision false" to exit.',
+  'set console button': 'Use "/set console button true" to show the floating button or "false" to hide it. The keyboard shortcut remains available.',
   purchases: 'Shows your five most recent payments.',
   notifications: 'Reports whether notification history is available.',
   'download status': 'Shows whether Fuzz is currently tracking downloads.',
@@ -91,7 +95,10 @@ const COMMAND_COMPLETIONS = [
   { match: 'lang', value: 'lang ', label: 'lang <uz|ru|en>' },
   { match: 'logout', value: 'logout', label: 'logout' },
   { match: '/logout', value: '/logout', label: '/logout' },
+  { match: 'login', value: 'login ', label: 'login <fuzz_login>' },
+  { match: '/changeaccount', value: '/changeaccount ', label: '/changeaccount <number> <true|false>' },
   { match: 'fuzzvision', value: 'fuzzvision ', label: 'fuzzvision <true|false>' },
+  { match: 'set console button', value: 'set console button ', label: '/set console button <true|false>' },
   { match: 'purchases', value: 'purchases', label: 'purchases' },
   { match: 'notifications', value: 'notifications', label: 'notifications' },
   { match: 'download status', value: 'download status', label: 'download status' },
@@ -116,6 +123,7 @@ const ARGUMENT_COMPLETIONS = {
   fuzzvision: ['true', 'false'],
   darkmode: ['true', 'false'],
   refill: ['stars', 'card'],
+  'set console button': ['true', 'false'],
 };
 
 function getRecipientQuery(input) {
@@ -132,11 +140,11 @@ function getAutocompleteSuggestions(input, userSuggestions) {
     }));
   }
 
-  const argumentMatch = input.match(/^(\/?)(help|open|theme|language|lang|fuzzvision|darkmode|refill)\s+(.*)$/i);
+  const argumentMatch = input.match(/^(\/?)(help|open|theme|language|lang|fuzzvision|darkmode|refill|set\s+console\s+button)\s+(.*)$/i);
   if (argumentMatch) {
     const [prefix, command, partial] = [
       argumentMatch[1],
-      argumentMatch[2].toLowerCase(),
+      argumentMatch[2].toLowerCase().replace(/\s+/g, ' '),
       argumentMatch[3].toLowerCase(),
     ];
     return (ARGUMENT_COMPLETIONS[command] || [])
@@ -190,14 +198,17 @@ function clampBounds(bounds) {
 }
 
 export default function UserConsole() {
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated, logout, switchAccount, getSavedAccounts } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const isMobileOrTablet = isMobileOrTabletDevice();
   const { theme, setTheme } = useTheme();
   const { lang, setLang, t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
+  const [consoleButtonVisible, setConsoleButtonVisible] = useState(isConsoleButtonEnabled);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [loginFlow, setLoginFlow] = useState(null);
+  const [loginCredential, setLoginCredential] = useState('');
   const [input, setInput] = useState('');
   const [history, setHistory] = useState([
     { type: 'output', text: 'Fuzz Console · Type "help" to see available commands.' },
@@ -244,11 +255,14 @@ export default function UserConsole() {
   }, [isOpen, recipientQuery]);
 
   const closeConsole = useCallback(async () => {
+    if (busy) return;
     if (document.fullscreenElement === panelRef.current) {
       await document.exitFullscreen();
     }
+    setLoginFlow(null);
+    setLoginCredential('');
     setIsOpen(false);
-  }, []);
+  }, [busy]);
 
   const handlePointerMove = useCallback((event) => {
     const interaction = interactionRef.current;
@@ -329,6 +343,7 @@ export default function UserConsole() {
       if (event.repeat) return;
 
       if (isOpen) {
+        if (busy) return;
         event.preventDefault();
         closeConsole();
         return;
@@ -340,7 +355,7 @@ export default function UserConsole() {
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [closeConsole, isMobileOrTablet, isOpen, location.pathname]);
+  }, [busy, closeConsole, isMobileOrTablet, isOpen, location.pathname]);
 
   useEffect(() => {
     if (!isAuthenticated) setIsOpen(false);
@@ -392,6 +407,66 @@ export default function UserConsole() {
     }
   };
 
+  const submitLoginCredential = async (event) => {
+    event.preventDefault();
+    const credential = loginFlow?.step === 'password' ? loginCredential : loginCredential.trim();
+    if (!loginFlow || !credential || busy) return;
+
+    setBusy(true);
+    setLoginCredential('');
+    try {
+      if (loginFlow.step === 'password') {
+        const challenge = await api.post('/api/auth/login', {
+          fuzzLogin: loginFlow.fuzzLogin,
+          password: credential,
+          mode: 'my_device',
+        });
+
+        if (challenge?.secureSetupRequired) {
+          setLoginFlow(null);
+          appendOutput('This account needs Fuzz Secure setup. Finish signing in from the Login page before using console account switching.');
+          return;
+        }
+        if (challenge?.secureRequired && challenge.challengeToken) {
+          setLoginFlow({
+            ...loginFlow,
+            step: 'secure',
+            challengeToken: challenge.challengeToken,
+          });
+          appendOutput('Password accepted. Enter the Fuzz Secure authenticator or recovery code below.');
+          return;
+        }
+        if (challenge?.token && challenge?.user) {
+          switchAccount(challenge.user, challenge.token);
+          setLoginFlow(null);
+          appendOutput(`Signed in as ${challenge.user.fuzz_login || challenge.user.username}. This account is now available in the account menu.`);
+          navigate('/account', { replace: true });
+          return;
+        }
+        throw new Error('Login did not return a valid security challenge.');
+      }
+
+      const session = await api.post('/api/auth/secure/verify', {
+        challengeToken: loginFlow.challengeToken,
+        code: credential,
+      });
+      if (!session?.token || !session?.user) {
+        throw new Error('Fuzz Secure verification did not return a valid session.');
+      }
+
+      switchAccount(session.user, session.token);
+      setLoginFlow(null);
+      appendOutput(`Signed in as ${session.user.fuzz_login || session.user.username}. This account is now available in the account menu.`);
+      navigate('/account', { replace: true });
+    } catch (error) {
+      appendOutput(`Login failed: ${error.message || 'Check the credentials and try again.'}`);
+      if (error?.status === 410 || error?.status === 429) setLoginFlow(null);
+    } finally {
+      setBusy(false);
+      inputRef.current?.focus();
+    }
+  };
+
   const toggleFullscreen = async () => {
     try {
       if (document.fullscreenElement === panelRef.current) {
@@ -421,6 +496,83 @@ export default function UserConsole() {
       } else {
         appendOutput(`Commands:\n${Object.keys(HELP).join(', ')}\n\nAfter "refill card", enter: <last 4 digits> <amount in UZS>`);
       }
+      return;
+    }
+    const loginMatch = normalized.match(/^login\s+([a-z0-9_]{3,24})$/);
+    if (loginMatch) {
+      setLoginFlow({ fuzzLogin: loginMatch[1], step: 'password' });
+      setLoginCredential('');
+      appendOutput('Enter the account password in the private field below. Passwords and security codes are not added to console history.');
+      return;
+    }
+    if (normalized === 'login' || normalized.startsWith('login ')) {
+      appendOutput('Usage: /login <fuzz_login>');
+      return;
+    }
+    if (normalized === 'changeaccount' || normalized.startsWith('changeaccount ')) {
+      const changeAccountMatch = normalized.match(/^changeaccount\s+(\d+)\s+(true|false)$/);
+      const savedAccounts = (getSavedAccounts() || [])
+        .filter((account) => account?.user?.id && account.token)
+        .map((account, index) => ({
+          account,
+          index,
+          order: Number.isSafeInteger(account.accountOrder) && account.accountOrder > 0
+            ? account.accountOrder
+            : index + 1,
+        }))
+        .sort((left, right) => left.order - right.order || left.index - right.index);
+      if (normalized === 'changeaccount') {
+        if (savedAccounts.length === 0) {
+          appendOutput('No saved accounts are available.');
+          return;
+        }
+        appendOutput(savedAccounts
+          .map(({ account, order }) => `${order}. ${account.user.fuzz_login || account.user.username || 'Unknown account'}${String(account.user.id) === String(user?.id) ? ' (current)' : ''}`)
+          .join('\n'));
+        return;
+      }
+
+      if (!changeAccountMatch) {
+        appendOutput('Usage: /changeaccount <number> <true|false>');
+        return;
+      }
+      const accountNumber = Number(changeAccountMatch[1]);
+      const selectedEntry = savedAccounts.find(({ order }) => order === accountNumber);
+      if (!Number.isSafeInteger(accountNumber) || !selectedEntry) {
+        const availableNumbers = savedAccounts.map(({ order }) => order).join(', ');
+        appendOutput(`Account number must be one of: ${availableNumbers || 'none'}. Run "/changeaccount" to list saved accounts.`);
+        return;
+      }
+      if (changeAccountMatch[2] === 'false') {
+        appendOutput('Account switch cancelled. No account changed.');
+        return;
+      }
+
+      const selectedAccount = selectedEntry.account;
+      if (String(selectedAccount.user.id) === String(user?.id)) {
+        appendOutput(`Account ${accountNumber} is already active.`);
+        return;
+      }
+      switchAccount(selectedAccount.user, selectedAccount.token);
+      appendOutput(`Switched to account ${accountNumber}: ${selectedAccount.user.fuzz_login || selectedAccount.user.username || 'Unknown account'}.`);
+      const target = selectedAccount.user.role === 'admin' ||
+        selectedAccount.user.role === 'super_admin' ||
+        (Array.isArray(selectedAccount.user.permissions) && selectedAccount.user.permissions.length > 0)
+        ? '/admin'
+        : '/account';
+      navigate(target, { replace: true });
+      return;
+    }
+    const consoleButtonMatch = normalized.match(/^set\s+console\s+button\s+(true|false)$/);
+    if (consoleButtonMatch) {
+      const visible = consoleButtonMatch[1] === 'true';
+      updatePreferences({ consoleButton: visible });
+      setConsoleButtonVisible(visible);
+      appendOutput(`Console button ${visible ? 'shown' : 'hidden'}. The \` key still opens or closes the console.`);
+      return;
+    }
+    if (normalized === 'set console button' || normalized.startsWith('set console button ')) {
+      appendOutput('Usage: /set console button <true|false>');
       return;
     }
     const fuzzVisionMatch = normalized.match(/^fuzzvision\s+(true|false)$/);
@@ -604,6 +756,7 @@ export default function UserConsole() {
 
   if (!isAuthenticated || isMobileOrTablet || location.pathname.startsWith('/admin')) return null;
   if (!isOpen) {
+    if (!consoleButtonVisible) return null;
     return (
       <button
         type="button"
@@ -776,6 +929,64 @@ export default function UserConsole() {
         </div>
       )}
 
+      {loginFlow ? (
+        <form onSubmit={submitLoginCredential} style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.7rem',
+          padding: '0.85rem 1rem',
+          background: '#1b100d',
+          borderTop: '1px solid #593026',
+        }}>
+          <label htmlFor="user-console-login-credential" style={{ color: '#43b581', fontWeight: 800 }}>
+            {loginFlow.step === 'password' ? 'Password' : 'Fuzz Secure code'}
+          </label>
+          <input
+            id="user-console-login-credential"
+            type={loginFlow.step === 'password' ? 'password' : 'text'}
+            value={loginCredential}
+            autoFocus
+            onChange={(event) => setLoginCredential(event.target.value)}
+            disabled={busy}
+            autoComplete={loginFlow.step === 'password' ? 'current-password' : 'one-time-code'}
+            inputMode={loginFlow.step === 'password' ? 'text' : 'numeric'}
+            aria-label={loginFlow.step === 'password' ? 'Account password' : 'Fuzz Secure code'}
+            placeholder={loginFlow.step === 'password' ? 'Enter password…' : 'Enter authenticator or recovery code…'}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: '0.55rem 0.65rem',
+              border: '1px solid #593026',
+              borderRadius: 6,
+              outline: 0,
+              color: '#f5eeee',
+              background: '#100b0a',
+              font: 'inherit',
+            }}
+          />
+          <button type="submit" disabled={busy || !loginCredential.trim()} style={{
+            padding: '0.5rem 0.75rem',
+            border: 0,
+            borderRadius: 6,
+            color: '#fff',
+            background: busy || !loginCredential.trim() ? '#48201a' : 'linear-gradient(90deg, #9e1b06, #560a02)',
+            cursor: busy || !loginCredential.trim() ? 'not-allowed' : 'pointer',
+          }}>
+            {busy ? 'Checking…' : 'Continue'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLoginFlow(null);
+              setLoginCredential('');
+            }}
+            disabled={busy}
+            style={{ ...toolbarButtonStyle, minWidth: 34 }}
+          >
+            Cancel
+          </button>
+        </form>
+      ) : (
       <form onSubmit={(event) => { event.preventDefault(); executeCommand(input); }} style={{
         display: 'flex',
         alignItems: 'center',
@@ -823,6 +1034,7 @@ export default function UserConsole() {
           <span style={{ marginLeft: '0.45rem' }}>Enter</span>
         </button>
       </form>
+      )}
 
       {!isFullscreen && RESIZE_DIRECTIONS.map(({ direction, style }) => (
         <div

@@ -21,6 +21,7 @@ const {
   applyReducedMotionPreference,
   getPreferences,
   getNotificationVolume,
+  isConsoleButtonEnabled,
   isNotificationSoundEnabled,
   updatePreferences,
 } = await import('./preferences.js');
@@ -28,6 +29,7 @@ const {
 test('preferences have working defaults and persist changes without replacing other values', () => {
   assert.deepEqual(getPreferences(), {});
   assert.equal(isNotificationSoundEnabled(), true);
+  assert.equal(isConsoleButtonEnabled(), true);
 
   updatePreferences({ notificationSound: false });
   updatePreferences({ reduceMotion: true });
@@ -40,6 +42,11 @@ test('preferences have working defaults and persist changes without replacing ot
   assert.equal(getNotificationVolume(), 73);
   updatePreferences({ notificationVolume: 150 });
   assert.equal(getNotificationVolume(), 100);
+
+  updatePreferences({ consoleButton: false });
+  assert.equal(isConsoleButtonEnabled(), false);
+  updatePreferences({ consoleButton: true });
+  assert.equal(isConsoleButtonEnabled(), true);
 });
 
 test('reduced-motion preference updates the document and is restored from storage', () => {

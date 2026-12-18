@@ -17,6 +17,45 @@ export function parseMarketplacePrice(value, { allowFree = false, minimum } = {}
   return Math.round(price * 100) / 100;
 }
 
+export function normalizeMarketplaceCaseContents(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 50) return null;
+
+  const seen = new Set();
+  let totalProbability = 0;
+  const contents = [];
+  for (const entry of value) {
+    const skinItemId = typeof entry?.skinItemId === 'string' ? entry.skinItemId.trim() : '';
+    const probability = Number(entry?.probability);
+    const probabilityCents = Math.round(probability * 100);
+    if (
+      !/^[A-Za-z0-9_-]{1,64}$/.test(skinItemId)
+      || seen.has(skinItemId)
+      || !Number.isFinite(probability)
+      || probability <= 0
+      || probability > 100
+      || Math.abs(probability * 100 - probabilityCents) > 1e-8
+    ) return null;
+
+    seen.add(skinItemId);
+    totalProbability += probabilityCents;
+    contents.push({ skinItemId, probability: probabilityCents / 100 });
+  }
+
+  return totalProbability === 10000 ? contents : null;
+}
+
+export async function getActiveMarketplaceSkins(db, caseContents) {
+  if (!Array.isArray(caseContents) || caseContents.length === 0) return [];
+  const placeholders = caseContents.map(() => '?').join(', ');
+  const result = await db.prepare(`
+    SELECT id, seller_id, title, price, game_id, skin_id, skin_json_asset_key,
+      asset_key, weapon_type, image_url
+    FROM marketplace_items
+    WHERE item_type = 'skin' AND status = 'active' AND id IN (${placeholders})
+  `).bind(...caseContents.map((content) => content.skinItemId)).all();
+  return result.results || [];
+}
+
 const ASSET_TYPES = new Map([
   ['.zip', 'application/zip'],
   ['.7z', 'application/x-7z-compressed'],
@@ -208,6 +247,33 @@ export async function ensureMarketplaceSchema(db) {
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           UNIQUE (item_id, buyer_id)
         )`,
+        `CREATE TABLE IF NOT EXISTS marketplace_case_contents (
+          case_item_id TEXT NOT NULL,
+          skin_item_id TEXT NOT NULL,
+          probability REAL NOT NULL CHECK (probability > 0 AND probability <= 100),
+          skin_price REAL NOT NULL CHECK (skin_price >= 0),
+          PRIMARY KEY (case_item_id, skin_item_id)
+        )`,
+        `CREATE TABLE IF NOT EXISTS marketplace_case_purchases (
+          id TEXT PRIMARY KEY,
+          item_id TEXT NOT NULL,
+          buyer_id TEXT NOT NULL,
+          seller_id TEXT NOT NULL,
+          price REAL NOT NULL CHECK (price >= 0),
+          idempotency_key TEXT NOT NULL,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE (buyer_id, idempotency_key)
+        )`,
+        `CREATE TABLE IF NOT EXISTS marketplace_case_openings (
+          purchase_id TEXT PRIMARY KEY,
+          buyer_id TEXT NOT NULL,
+          case_item_id TEXT NOT NULL,
+          skin_item_id TEXT NOT NULL,
+          reward_price REAL NOT NULL CHECK (reward_price >= 0),
+          case_seller_payout REAL NOT NULL CHECK (case_seller_payout >= 0),
+          skin_seller_payout REAL NOT NULL CHECK (skin_seller_payout >= 0),
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`,
         `CREATE TABLE IF NOT EXISTS addons (
           id TEXT PRIMARY KEY,
           game_id TEXT NOT NULL,
@@ -240,6 +306,10 @@ export async function ensureMarketplaceSchema(db) {
         'CREATE INDEX IF NOT EXISTS idx_marketplace_items_active ON marketplace_items(status, created_at DESC)',
         'CREATE INDEX IF NOT EXISTS idx_marketplace_items_seller ON marketplace_items(seller_id, created_at DESC)',
         'CREATE INDEX IF NOT EXISTS idx_marketplace_purchases_buyer ON marketplace_purchases(buyer_id, created_at DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_marketplace_case_purchases_buyer ON marketplace_case_purchases(buyer_id, created_at DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_marketplace_case_purchases_item ON marketplace_case_purchases(item_id, created_at DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_marketplace_case_openings_buyer ON marketplace_case_openings(buyer_id, created_at DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_marketplace_case_contents_case ON marketplace_case_contents(case_item_id)',
         'CREATE INDEX IF NOT EXISTS idx_creator_applications_type ON creator_applications(application_type, created_at)',
         'CREATE INDEX IF NOT EXISTS idx_creator_assets_owner ON creator_assets(owner_id, created_at DESC)',
         'CREATE INDEX IF NOT EXISTS idx_creator_notices_user ON creator_notices(user_id, created_at DESC)',

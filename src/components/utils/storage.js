@@ -122,11 +122,42 @@ export const storage = {
 // ==========================================
 const ACCOUNTS_KEY = 'fuzz_accounts';
 
+function hasAccountOrder(account) {
+  return Number.isSafeInteger(account?.accountOrder) && account.accountOrder > 0;
+}
+
+function ensureAccountOrder(accounts) {
+  let nextOrder = Math.max(0, ...accounts.map((account) => (
+    hasAccountOrder(account) ? account.accountOrder : 0
+  )));
+  const legacyOrder = new Map();
+  const legacyAccounts = accounts
+    .map((account, index) => ({ account, index }))
+    .filter(({ account }) => !hasAccountOrder(account))
+    .sort((left, right) => (
+      (Number(left.account.lastUsed) || 0) - (Number(right.account.lastUsed) || 0) ||
+      left.index - right.index
+    ));
+
+  legacyAccounts.forEach(({ account }) => legacyOrder.set(account, ++nextOrder));
+  if (legacyAccounts.length > 0) {
+    setItem(ACCOUNTS_KEY, accounts.map((account) => ({
+      ...account,
+      accountOrder: hasAccountOrder(account) ? account.accountOrder : legacyOrder.get(account),
+    })));
+  }
+
+  return accounts.map((account) => ({
+    ...account,
+    accountOrder: hasAccountOrder(account) ? account.accountOrder : legacyOrder.get(account),
+  }));
+}
+
 // Barcha saqlangan akkauntlarni olish
 export function getSavedAccounts() {
   try {
     const data = localStorage.getItem(ACCOUNTS_KEY);
-    return data ? JSON.parse(data) : [];
+    return data ? ensureAccountOrder(JSON.parse(data)) : [];
   } catch {
     return [];
   }
@@ -138,7 +169,10 @@ export function saveAccount(user, token) {
   try {
     const accounts = getSavedAccounts();
     const existingIndex = accounts.findIndex(a => a.user.id === user.id);
-    const newAccount = { user, token, lastUsed: Date.now() };
+    const accountOrder = existingIndex >= 0
+      ? accounts[existingIndex].accountOrder
+      : Math.max(0, ...accounts.map((account) => account.accountOrder)) + 1;
+    const newAccount = { user, token, lastUsed: Date.now(), accountOrder };
     
     if (existingIndex >= 0) {
       accounts[existingIndex] = newAccount;

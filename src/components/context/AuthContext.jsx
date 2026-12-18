@@ -53,14 +53,6 @@ function clearStoredAuth(source, auth) {
       if (auth?.user?.id) removeAccount(auth.user.id);
     }
   }
-  closeDesktopGameWindow();
-}
-
-function closeDesktopGameWindow() {
-  if (!window.fuzzDesktop?.closeGameWindow) return;
-  window.fuzzDesktop.closeGameWindow().catch((error) => {
-    console.error('[desktop] Could not close the game after sign-out:', error);
-  });
 }
 
 export function AuthProvider({ children }) {

@@ -41,6 +41,7 @@ export default function LibraryPage() {
   const [installStatusLoading, setInstallStatusLoading] = useState(isDesktopApp);
   const [installStatusError, setInstallStatusError] = useState('');
   const [installingGameId, setInstallingGameId] = useState('');
+  const [activeGameId, setActiveGameId] = useState('');
   const [installError, setInstallError] = useState('');
   const [wishlistIds, setWishlistIds] = useState(new Set());
   const [wishlistError, setWishlistError] = useState('');
@@ -101,6 +102,25 @@ export default function LibraryPage() {
     };
     return realtimeClient.subscribeWithFallback(['library.updated'], reloadLibrary);
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!isDesktopApp) return undefined;
+    let active = true;
+    const updateActiveGame = (state) => {
+      if (active) setActiveGameId(state?.gameId ? String(state.gameId) : '');
+    };
+    const unsubscribe = window.fuzzDesktop.onGameWindowState(updateActiveGame);
+    window.fuzzDesktop.getGameWindowState()
+      .then(updateActiveGame)
+      .catch((stateError) => {
+        if (active) setInstallStatusError(stateError.message || t('common.error'));
+      });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isDesktopApp, t]);
 
   useEffect(() => {
     if (!user) {
@@ -220,7 +240,21 @@ export default function LibraryPage() {
 
   return (
     <div className="page library-page">
-      <h1 className="page-title">{t('library.title')}</h1>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+        <h1 className="page-title">{t('library.title')}</h1>
+        {activeGameId && (
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={() => window.fuzzDesktop.closeGameWindow().catch((closeError) => {
+              setInstallStatusError(closeError.message || t('common.error'));
+            })}
+          >
+            <i className="fa-solid fa-stop" aria-hidden="true" />
+            {' '}{t('library.finish')}
+          </button>
+        )}
+      </div>
 
       {games.length === 0 ? (
         <div className="library-empty">

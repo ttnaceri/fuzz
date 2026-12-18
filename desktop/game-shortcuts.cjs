@@ -34,9 +34,14 @@ function shouldBlockCloseShortcut(input) {
   return Boolean((input.control || input.meta) && key === 'w' && !input.alt);
 }
 
+function shouldPreventGameWindowClose(isGameWindow, closeAuthorized, applicationQuitting) {
+  return Boolean(isGameWindow && !closeAuthorized && !applicationQuitting);
+}
+
 module.exports = {
   shouldBlockDeveloperToolsShortcut,
   shouldBlockGameRestartShortcut,
   shouldBlockReloadOrFullscreenShortcut,
   shouldBlockCloseShortcut,
+  shouldPreventGameWindowClose,
 };

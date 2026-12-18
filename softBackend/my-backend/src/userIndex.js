@@ -42,6 +42,10 @@ const multiplayerSkinInventoryCache = new Map();
 const MULTIPLAYER_SKIN_INVENTORY_CACHE_TTL_MS = 60_000;
 const MULTIPLAYER_SKIN_INVENTORY_CACHE_LIMIT = 500;
 
+export function invalidateMultiplayerSkinInventoryCache(userId, gameId) {
+  multiplayerSkinInventoryCache.delete(`${userId}:${gameId}`);
+}
+
 userApp.use('/users/:userId/*', requireSelfOrAdmin('userId'));
 export async function requireSecurityCooldown(c, next) {
   const user = c.get('user');
@@ -880,18 +884,27 @@ userApp.get('/games/:id/multiplayer/inventory/skins', async (c) => {
 
     await ensureMarketplaceSchema(c.env.DB);
     const result = await c.env.DB.prepare(`
-      SELECT DISTINCT items.skin_id AS id
-      FROM marketplace_purchases AS purchases
-      JOIN marketplace_items AS items ON items.id = purchases.item_id
-      WHERE purchases.buyer_id = ?
-        AND items.game_id = ?
-        AND items.item_type = 'skin'
-        AND items.skin_id IS NOT NULL
-        AND items.skin_id != ''
-        AND (purchases.expires_at IS NULL OR julianday(purchases.expires_at) > julianday('now'))
-      ORDER BY items.skin_id
+      SELECT id FROM (
+        SELECT DISTINCT items.skin_id AS id
+        FROM marketplace_purchases AS purchases
+        JOIN marketplace_items AS items ON items.id = purchases.item_id
+        WHERE purchases.buyer_id = ?
+          AND items.game_id = ?
+          AND items.item_type = 'skin'
+          AND items.skin_id IS NOT NULL
+          AND items.skin_id != ''
+          AND (purchases.expires_at IS NULL OR julianday(purchases.expires_at) > julianday('now'))
+        UNION ALL
+        SELECT skins.skin_id AS id
+        FROM marketplace_case_openings AS openings
+        JOIN marketplace_items AS skins ON skins.id = openings.skin_item_id
+        WHERE openings.buyer_id = ? AND skins.game_id = ?
+          AND skins.item_type = 'skin'
+          AND skins.skin_id IS NOT NULL AND skins.skin_id != ''
+      )
+      ORDER BY id
       LIMIT 200
-    `).bind(context.user.id, context.gameId).all();
+    `).bind(context.user.id, context.gameId, context.user.id, context.gameId).all();
     const skins = (result.results || [])
       .map((item) => item.id)
       .filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id))

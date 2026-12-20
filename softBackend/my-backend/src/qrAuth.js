@@ -21,6 +21,7 @@ const publicUser = (u) => ({
   fuzz_login: u.fuzz_login || null,
   username: u.username,
   email: u.email,
+  avatar_url: u.avatar_url || null,
   role: u.role,
   roleName: u.custom_role_name || u.role,
   roleId: u.role_id || null,

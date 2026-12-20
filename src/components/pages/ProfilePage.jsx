@@ -3,6 +3,7 @@ import useAuth from '../hooks/useAuth.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { api } from '../services/api.js';
+import ImageUploader from '../common/ImageUploader.jsx';
 
 export default function ProfilePage() {
   const { user, refreshUser } = useAuth();
@@ -48,9 +49,26 @@ export default function ProfilePage() {
     setEditing(false);
   };
 
+  const saveAvatar = async (avatarUrl) => {
+    if (!user) return;
+    await api.put(`/api/users/${user.id}/avatar`, { avatarUrl });
+    await refreshUser?.();
+  };
+
   return (
     <div className="page">
       <h1 className="page-title">{t('profile.title')}</h1>
+
+      <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+        <h2 style={{ color: '#f5eeee', margin: '0 0 1rem', fontSize: '1.2rem' }}>
+          <i className="fa-solid fa-image" aria-hidden="true"></i> {t('profile.avatar')}
+        </h2>
+        <ImageUploader
+          label={t('profile.avatar')}
+          value={user?.avatar_url || user?.avatarUrl || user?.profile_image || user?.photo_url || ''}
+          onChange={saveAvatar}
+        />
+      </div>
 
       <div className="card" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>

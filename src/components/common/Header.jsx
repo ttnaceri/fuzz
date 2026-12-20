@@ -8,13 +8,15 @@ import useToast from '../hooks/useToast.js';
 import UrlBar from './UrlBar.jsx';
 import { isMobileDevice, isMobileOrTabletDevice } from '../utils/device.js';
 import { api } from '../services/api.js';
+import { config } from '../config/config.js';
 
 function getProfileImageUrl(user) {
   const image = user?.avatar_url || user?.avatarUrl || user?.profile_image || user?.photo_url;
   if (typeof image !== 'string' || !image.trim()) return '';
   try {
     const url = new URL(image, window.location.origin);
-    return url.origin === window.location.origin ? url.href : '';
+    const apiOrigin = new URL(config.apiBaseUrl, window.location.origin).origin;
+    return url.origin === window.location.origin || url.origin === apiOrigin ? url.href : '';
   } catch {
     return '';
   }

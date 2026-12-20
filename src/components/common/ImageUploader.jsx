@@ -1,58 +1,150 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../services/api.js';
 import { config } from '../config/config.js';
 import useToast from '../hooks/useToast.js';
+import { useLanguage } from '../context/useLanguage.js';
 
 export default function ImageUploader({ value, onChange, label = "Rasm yuklash" }) {
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef(null);
   const { error: toastError, success } = useToast();
+  const { t } = useLanguage();
 
-  const handleFileChange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+  const handleImageUpload = async (file) => {
+    if (!file || uploading) return;
 
+    if (!file.type.startsWith('image/')) {
+      toastError(t('imageUpload.invalidType'));
+      return;
+    }
     if (file.size > 1024 * 1024) {
-      return toastError("Rasm hajmi 1MB dan oshmasligi kerak!");
+      toastError(t('imageUpload.tooLarge'));
+      return;
     }
 
     setUploading(true);
-    const reader = new FileReader();
-    
-    reader.onloadend = async () => {
-      try {
-        const base64String = reader.result.split(',')[1];
-        const res = await api.post('/api/upload', {
-          base64: base64String,
-          mimeType: file.type
-        });
-        
-        const fullUrl = `${config.apiBaseUrl}${res.url}`;
-        onChange(fullUrl);
-        success("Rasm muvaffaqiyatli yuklandi!");
-      } catch (err) {
-        toastError("Rasm yuklashda xatolik: " + (err.message || "Server xatosi"));
-      } finally {
-        setUploading(false);
-      }
-    };
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error(t('imageUpload.uploadFailed')));
+        };
+        reader.onerror = () => reject(reader.error || new Error(t('imageUpload.uploadFailed')));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.post('/api/upload', {
+        base64: dataUrl.split(',')[1],
+        mimeType: file.type,
+      });
+      if (typeof res?.url !== 'string' || !res.url) throw new Error(t('imageUpload.uploadFailed'));
+      const fullUrl = `${config.apiBaseUrl.replace(/\/+$/, '')}${res.url}`;
+      await onChange(fullUrl);
+      success(t('imageUpload.success'));
+    } catch (err) {
+      toastError(err.message || t('imageUpload.uploadFailed'));
+    } finally {
+      setUploading(false);
+    }
+  };
 
-    reader.readAsDataURL(file);
+  const handleFileChange = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    handleImageUpload(file);
+  };
+
+  const handleDrop = (event) => {
+    event.preventDefault();
+    setDragging(false);
+    handleImageUpload(event.dataTransfer.files?.[0]);
+  };
+
+  const handlePaste = (event) => {
+    const imageItem = Array.from(event.clipboardData?.items || [])
+      .find((item) => item.type.startsWith('image/'));
+    const file = imageItem?.getAsFile();
+    if (!file) return;
+    event.preventDefault();
+    handleImageUpload(file);
+  };
+
+  const handleClear = async (event) => {
+    event.stopPropagation();
+    try {
+      await onChange('');
+    } catch (err) {
+      toastError(err.message || t('imageUpload.uploadFailed'));
+    }
   };
 
   return (
     <div>
       <label style={{ display: 'block', color: '#b9a6a2', marginBottom: '0.5rem' }}>{label}</label>
-      
-      {value && (
-        <div style={{ marginBottom: '0.5rem', position: 'relative', display: 'inline-block' }}>
-          <img src={value} alt="Preview" style={{ height: '80px', borderRadius: '4px', border: '1px solid #48201a' }} />
-          <button onClick={() => onChange('')} style={{ position: 'absolute', top: -5, right: -5, background: '#ed5555', color: '#fff', border: 'none', borderRadius: '50%', width: '20px', height: '20px', cursor: 'pointer', fontSize: '10px' }}>✖</button>
-        </div>
-      )}
-
-      <input type="file" accept="image/*" onChange={handleFileChange} disabled={uploading} style={{ display: 'block', color: '#b9a6a2', fontSize: '0.9rem' }} />
-      
-      {uploading && <span style={{ color: '#f0b44d', fontSize: '0.8rem', marginLeft: '0.5rem' }}>Yuklanmoqda...</span>}
+      <div
+        role="group"
+        tabIndex={0}
+        aria-label={`${label}. ${t('imageUpload.drop')}`}
+        onKeyDown={(event) => {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        onPaste={handlePaste}
+        style={{
+          position: 'relative',
+          minHeight: '100px',
+          padding: '1rem',
+          border: `2px dashed ${dragging ? '#f0b44d' : '#48201a'}`,
+          borderRadius: '8px',
+          backgroundColor: '#100b0a',
+          color: '#b9a6a2',
+          cursor: uploading ? 'wait' : 'pointer',
+          textAlign: 'center',
+          outlineOffset: '3px',
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleFileChange}
+          disabled={uploading}
+          style={{ display: 'none' }}
+        />
+        {value && (
+          <div style={{ marginBottom: '0.75rem', position: 'relative', display: 'inline-block' }}>
+            <img src={value} alt={label} style={{ maxHeight: '100px', maxWidth: '100%', borderRadius: '4px', border: '1px solid #48201a' }} />
+            <button
+              type="button"
+              onClick={handleClear}
+              disabled={uploading}
+              aria-label={t('imageUpload.remove')}
+              style={{ position: 'absolute', top: -7, right: -7, background: '#ed5555', color: '#fff', border: 'none', borderRadius: '50%', width: '22px', height: '22px', cursor: 'pointer' }}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {uploading ? (
+          <p role="status" style={{ color: '#f0b44d', margin: 0 }}>{t('imageUpload.uploading')}</p>
+        ) : (
+          <p style={{ margin: 0 }}>{t('imageUpload.drop')}<br />{t('imageUpload.paste')}</p>
+        )}
+        {!uploading && (
+          <button type="button" className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
+            {t('imageUpload.choose')}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

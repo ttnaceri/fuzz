@@ -466,6 +466,17 @@ export const translations = {
       specialOffers: "Chegirmalar",
       categories: "Kategoriyalar",
     },
+    imageUpload: {
+      drop: "Rasmni shu yerga sudrab tashlang",
+      paste: "Rasmni nusxalab, shu maydonda Ctrl + V bosing",
+      choose: "Fayldan tanlash",
+      uploading: "Yuklanmoqda...",
+      remove: "Rasmni olib tashlash",
+      invalidType: "Faqat rasm fayllarini yuklang",
+      tooLarge: "Rasm hajmi 1 MB dan oshmasligi kerak",
+      uploadFailed: "Rasm yuklanmadi",
+      success: "Rasm muvaffaqiyatli yuklandi",
+    },
     store: {
       title: "Do'kon",
       filter: "Nom bo'yicha qidirish...",
@@ -738,6 +749,7 @@ export const translations = {
       error: "Username yangilashda xato",
       minLength: "Username kamida 3 belgi bo'lishi kerak",
       accountInfo: "Hisob ma'lumotlari",
+      avatar: "Profil rasmi",
     },
     wishlist: {
       title: "Wishlist",
@@ -1719,6 +1731,17 @@ export const translations = {
       specialOffers: "Скидки",
       categories: "Категории",
     },
+    imageUpload: {
+      drop: "Перетащите изображение сюда",
+      paste: "Скопируйте изображение и нажмите Ctrl + V в этом поле",
+      choose: "Выбрать файл",
+      uploading: "Загрузка...",
+      remove: "Удалить изображение",
+      invalidType: "Загрузите файл изображения",
+      tooLarge: "Размер изображения не должен превышать 1 МБ",
+      uploadFailed: "Не удалось загрузить изображение",
+      success: "Изображение успешно загружено",
+    },
     store: {
       title: "Магазин",
       filter: "Фильтр по названию...",
@@ -1991,6 +2014,7 @@ export const translations = {
       error: "Ошибка обновления имени",
       minLength: "Имя должно содержать минимум 3 символа",
       accountInfo: "Информация об аккаунте",
+      avatar: "Фото профиля",
     },
     wishlist: {
       title: "Список желаемого",
@@ -2972,6 +2996,17 @@ export const translations = {
       specialOffers: "Discounts",
       categories: "Categories",
     },
+    imageUpload: {
+      drop: "Drag and drop an image here",
+      paste: "Copy an image, then press Ctrl + V in this field",
+      choose: "Choose file",
+      uploading: "Uploading...",
+      remove: "Remove image",
+      invalidType: "Please upload an image file",
+      tooLarge: "Image size must not exceed 1 MB",
+      uploadFailed: "Could not upload the image",
+      success: "Image uploaded successfully",
+    },
     store: {
       title: "Store",
       filter: "Filter by title...",
@@ -3244,6 +3279,7 @@ export const translations = {
       error: "Username update failed",
       minLength: "Username must be at least 3 characters",
       accountInfo: "Account Information",
+      avatar: "Profile picture",
     },
     wishlist: {
       title: "Wishlist",

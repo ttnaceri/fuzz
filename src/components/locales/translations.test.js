@@ -65,3 +65,16 @@ describe('Game filter and public user ID translations', () => {
     }
   });
 });
+
+describe('Image upload translations', () => {
+  it('provides all image upload instructions and profile labels in every language', () => {
+    const uploadKeys = ['drop', 'paste', 'choose', 'uploading', 'remove', 'invalidType', 'tooLarge', 'uploadFailed', 'success'];
+
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of uploadKeys) {
+        assert.ok(translations[language].imageUpload[key], `${language}.imageUpload.${key} should be translated`);
+      }
+      assert.ok(translations[language].profile.avatar, `${language}.profile.avatar should be translated`);
+    }
+  });
+});

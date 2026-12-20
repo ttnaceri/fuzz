@@ -602,6 +602,36 @@ userApp.put('/users/:userId/username', async (c) => {
   }
 });
 
+userApp.put('/users/:userId/avatar', async (c) => {
+  try {
+    const userId = c.req.param('userId');
+    const body = await c.req.json();
+    const avatarUrl = body?.avatarUrl;
+    if (typeof avatarUrl !== 'string' || avatarUrl.length > 2048) {
+      return c.json({ error: 'Profil rasmi manzili noto‘g‘ri' }, 400);
+    }
+    if (avatarUrl) {
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(avatarUrl);
+      } catch {
+        return c.json({ error: 'Profil rasmi manzili noto‘g‘ri' }, 400);
+      }
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        return c.json({ error: 'Profil rasmi manzili noto‘g‘ri' }, 400);
+      }
+    }
+
+    await c.env.DB.prepare('UPDATE users SET avatar_url = ? WHERE id = ?')
+      .bind(avatarUrl || null, userId).run();
+    await publishRealtimeEvent(c.env, userId, 'account.updated');
+    return c.json({ success: true, avatar_url: avatarUrl || null });
+  } catch (error) {
+    console.error('[profile-avatar] Could not update profile image:', error?.message || error);
+    return c.json({ error: 'Profil rasmini saqlab bo‘lmadi' }, 500);
+  }
+});
+
 userApp.put('/users/:userId/email', async (c) => {
   try {
     const userId = c.req.param('userId');

@@ -13,6 +13,8 @@ import Loading from '../common/Loading.jsx';
 export default function MainLayout() {
   const { user, loading } = useAuth();
   const location = useLocation();
+  const currentPath = location.pathname.replace(/\/+$/, '') || '/';
+  const showGameFilterBar = currentPath === '/store' || currentPath === '/marketplace';
   useEffect(() => {
     if (!window.fuzzDesktop) return;
     window.fuzzDesktop.setWindowMode('main').catch((error) => {
@@ -29,7 +31,7 @@ export default function MainLayout() {
     <div className="layout">
       <MobileApprovalNotice />
       <Header />
-      <GameFilterBar />
+      {showGameFilterBar && <GameFilterBar />}
       {/* Ortiqcha paddinglar olib tashlandi */}
       <main className="layout__main">
         <div className="container">

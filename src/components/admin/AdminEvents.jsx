@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { api } from '../services/api.js';
 import { useLanguage } from '../context/useLanguage.js';
 import useToast from '../hooks/useToast.js';
+import ImageUploader from '../common/ImageUploader.jsx';
 
 export default function AdminEvents() {
   const { t } = useLanguage();
@@ -17,10 +18,6 @@ export default function AdminEvents() {
     image: '', link_url: '', start_date: '', end_date: ''
   });
   
-  const [uploadMethod, setUploadMethod] = useState('url'); // 'url' | 'drag' | 'paste'
-  const [uploading, setUploading] = useState(false);
-  const fileInputRef = useRef(null);
-
   const loadEvents = () => {
     setLoading(true);
     api.get('/api/admin/events')
@@ -29,66 +26,6 @@ export default function AdminEvents() {
   };
 
   useEffect(() => { loadEvents(); }, []);
-
-  // Rasmni fayldan o'qib, backendga yuklash (Base64)
-  const handleImageUpload = async (file) => {
-    if (!file || !file.type.startsWith('image/')) {
-      return toastError("Iltimos, faqat rasm faylini yuklang (JPG, PNG)");
-    }
-    if (file.size > 1024 * 1024) {
-      return toastError("Rasm hajmi 1MB dan oshmasligi kerak!");
-    }
-
-    setUploading(true);
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      try {
-        // Base64 formatidan "data:image/jpeg;base64," qismini olib tashlaymiz
-        const base64Data = reader.result.split(',')[1];
-        const res = await api.post('/api/upload', { 
-          base64: base64Data, 
-          mimeType: file.type 
-        });
-        // Backend qaytargan URL ni formaga yozamiz
-        const fullImageUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://my-backend.updbackend.workers.dev/fuzz'}${res.url}`;
-        setForm(prev => ({ ...prev, image: fullImageUrl }));
-        success("Rasm muvaffaqiyatli yuklandi!");
-      } catch (err) {
-        toastError(err.message || "Rasm yuklashda xato");
-      } finally {
-        setUploading(false);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // Drag & Drop
-  const handleDrop = (e) => {
-    e.preventDefault();
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleImageUpload(e.dataTransfer.files[0]);
-    }
-  };
-
-  // Ctrl + V (Paste)
-  useEffect(() => {
-    const handlePaste = (e) => {
-      if (uploadMethod !== 'paste') return;
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-          const file = items[i].getAsFile();
-          handleImageUpload(file);
-          break;
-        }
-      }
-    };
-    
-    window.addEventListener('paste', handlePaste);
-    return () => window.removeEventListener('paste', handlePaste);
-  }, [uploadMethod]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -138,19 +75,13 @@ export default function AdminEvents() {
       start_date: event.start_date ? event.start_date.split('.')[0] : '',
       end_date: event.end_date ? event.end_date.split('.')[0] : ''
     });
-    setUploadMethod('url'); // Tahrirlashda URL rejimiga o'tish
   };
 
   const resetForm = () => {
     setForm({ id: null, title_uz: '', title_ru: '', title_en: '', image: '', link_url: '', start_date: '', end_date: '' });
-    setUploadMethod('url');
   };
 
   const inputStyle = { width: '100%', padding: '0.8rem', backgroundColor: '#100b0a', border: '1px solid #48201a', color: '#fff', borderRadius: '4px', marginBottom: '0.5rem' };
-  const tabBtn = (isActive) => ({
-    padding: '0.5rem 1rem', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold',
-    backgroundColor: isActive ? '#8a1200' : '#100b0a', color: isActive ? '#fff' : '#b9a6a2'
-  });
 
   return (
     <div>
@@ -178,63 +109,14 @@ export default function AdminEvents() {
             </div>
           </div>
 
-          {/* Rasm Yuklash Qismi */}
           <div style={{ backgroundColor: '#1a0f0d', padding: '1rem', borderRadius: '6px', marginBottom: '1rem' }}>
-            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-              <button type="button" style={tabBtn(uploadMethod === 'url')} onClick={() => setUploadMethod('url')}>Rasm URL</button>
-              <button type="button" style={tabBtn(uploadMethod === 'drag')} onClick={() => setUploadMethod('drag')}>Drag & Drop</button>
-              <button type="button" style={tabBtn(uploadMethod === 'paste')} onClick={() => setUploadMethod('paste')}>Ctrl + V</button>
-            </div>
-
-            {uploadMethod === 'url' && (
-              <input type="text" style={inputStyle} value={form.image} onChange={e => setForm({...form, image: e.target.value})} placeholder="https://example.com/image.jpg" />
-            )}
-
-            {uploadMethod === 'drag' && (
-              <div
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                style={{
-                  border: '2px dashed #48201a', borderRadius: '8px', padding: '2rem', textAlign: 'center',
-                  cursor: 'pointer', backgroundColor: '#100b0a', color: '#b9a6a2'
-                }}
-              >
-                <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => handleImageUpload(e.target.files[0])} />
-                {uploading ? (
-                  <p>Yuklanmoqda...</p>
-                ) : form.image ? (
-                  <>
-                    <img src={form.image} alt="Preview" style={{ maxHeight: '100px', borderRadius: '4px', marginBottom: '0.5rem' }} />
-                    <p style={{ color: '#43b581' }}>Rasm yuklandi! (Almashtirish uchun bosing)</p>
-                  </>
-                ) : (
-                  <p>Rasmni bu yerga sudrab tashlang yoki bosing</p>
-                )}
-              </div>
-            )}
-
-            {uploadMethod === 'paste' && (
-              <div style={{ border: '2px dashed #48201a', borderRadius: '8px', padding: '2rem', textAlign: 'center', backgroundColor: '#100b0a', color: '#b9a6a2' }}>
-                {uploading ? (
-                  <p>Yuklanmoqda...</p>
-                ) : form.image ? (
-                  <>
-                    <img src={form.image} alt="Preview" style={{ maxHeight: '100px', borderRadius: '4px', marginBottom: '0.5rem' }} />
-                    <p style={{ color: '#43b581' }}>Rasm muvaffaqiyatli qo'yildi! (Almashtirish uchun Ctrl+V bosing)</p>
-                  </>
-                ) : (
-                  <p>Rasm nusxasini (Ctrl+C) olib, shu yerga <strong>Ctrl+V</strong> bosing</p>
-                )}
-              </div>
-            )}
-            
-            {/* Agar rasm URL bo'lsa, preview ko'rsatish */}
-            {form.image && uploadMethod === 'url' && (
-              <div style={{ marginTop: '1rem' }}>
-                <img src={form.image} alt="Preview" style={{ maxHeight: '80px', borderRadius: '4px' }} onError={(e) => e.currentTarget.style.display = 'none'} />
-              </div>
-            )}
+            <ImageUploader
+              label="Rasm yuklash"
+              value={form.image}
+              onChange={(image) => setForm((current) => ({ ...current, image }))}
+            />
+            <label style={{ display: 'block', color: '#b9a6a2', fontSize: '0.8rem', marginTop: '1rem' }}>Yoki rasm URL manzilini kiriting</label>
+            <input type="text" style={inputStyle} value={form.image} onChange={e => setForm({...form, image: e.target.value})} placeholder="https://example.com/image.jpg" />
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>

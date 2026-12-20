@@ -57,103 +57,8 @@ jobs:
           path: release/**
           if-no-files-found: error
 
-  android:
-    outputs:
-      apk_available: ${{ steps.apk.outputs.available }}
-    runs-on: ubuntu-latest
-    env:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/fuzz-release-key.jks
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Install Android SDK components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Validate signing configuration
-        id: signing
-        shell: bash
-        run: |
-          missing=()
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              missing+=("$name")
-            fi
-          done
-          if [ "${#missing[@]}" -ne 0 ]; then
-            printf '::notice::Android APK signing skipped; repository Actions secrets are missing: %s\n' "${missing[*]}"
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
-          echo "configured=true" >> "$GITHUB_OUTPUT"
-
-      - name: Build signed Android APK
-        if: steps.signing.outputs.configured == 'true'
-        working-directory: android
-        shell: bash
-        run: |
-          VERSION_NAME="${GITHUB_REF_NAME#v}"
-          gradle --no-daemon \
-            -PversionName="$VERSION_NAME" \
-            -PversionCode="$GITHUB_RUN_NUMBER" \
-            assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ../Fuzz.apk
-
-      - name: Build debug-signed Android APK when no release key is configured
-        if: steps.signing.outputs.configured != 'true'
-        working-directory: android
-        shell: bash
-        run: |
-          VERSION_NAME="${GITHUB_REF_NAME#v}"
-          gradle --no-daemon \
-            -PversionName="$VERSION_NAME" \
-            -PversionCode="$GITHUB_RUN_NUMBER" \
-            assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../Fuzz.apk
-
-      - name: Mark APK as available
-        id: apk
-        run: echo "available=true" >> "$GITHUB_OUTPUT"
-
-      - name: Verify APK signature
-        run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Fuzz.apk
-
-      - name: Upload Android APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-release
-          path: Fuzz.apk
-          if-no-files-found: error
-
-      - name: Remove signing keystore
-        if: always()
-        run: rm -f android/app/fuzz-release-key.jks
-
   publish:
-    needs: [windows, android]
-    if: always() && needs.windows.result == 'success'
+    needs: windows
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -167,27 +72,11 @@ jobs:
           name: windows-release
           path: windows-release
 
-      - name: Package portable Windows app
-        run: |
-          mkdir -p Fuzz-win-x64
-          cp -R windows-release/win-unpacked/. Fuzz-win-x64/
-          zip -qr Fuzz-win-x64.zip Fuzz-win-x64
-
-      - name: Download Android APK
-        if: needs.android.result == 'success' && needs.android.outputs.apk_available == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: android-release
-          path: android-release
-
       - name: Publish GitHub release assets
         run: |
-          assets=(windows-release/FuzzSetup.exe windows-release/win-unpacked/Fuzz.exe windows-release/latest.yml Fuzz-win-x64.zip)
+          assets=(windows-release/FuzzSetup.exe windows-release/win-unpacked/Fuzz.exe windows-release/latest.yml)
           if [[ -f windows-release/FuzzSetup.exe.blockmap ]]; then
             assets+=(windows-release/FuzzSetup.exe.blockmap)
-          fi
-          if [[ -f android-release/Fuzz.apk ]]; then
-            assets+=(android-release/Fuzz.apk)
           fi
           gh release create --verify-tag "$GITHUB_REF_NAME" "${assets[@]}" \
             --title "Fuzz $GITHUB_REF_NAME" \

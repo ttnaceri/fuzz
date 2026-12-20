@@ -10,6 +10,8 @@ const ALLOWED_EVENTS = new Set([
   'creator.notice.created',
   'library.updated',
   'reseller.updated',
+  'friends.updated',
+  'chat.message',
 ]);
 
 function jsonResponse(data, status = 200) {
@@ -147,7 +149,17 @@ export class UserRealtimeHub {
       return jsonResponse({ error: 'Qo‘llab-quvvatlanmagan event turi' }, 400);
     }
 
-    const message = JSON.stringify({ type: event.type });
+    const data = event.type === 'chat.message' && event.data && typeof event.data === 'object'
+      ? {
+        senderId: typeof event.data.senderId === 'string' ? event.data.senderId.slice(0, 64) : '',
+        senderName: typeof event.data.senderName === 'string' ? event.data.senderName.slice(0, 80) : '',
+        preview: typeof event.data.preview === 'string' ? event.data.preview.slice(0, 80) : '',
+      }
+      : undefined;
+    const message = JSON.stringify({ type: event.type, data });
+    if (new TextEncoder().encode(message).byteLength > MAX_MESSAGE_LENGTH) {
+      return jsonResponse({ error: 'Real-time xabar hajmi chegaradan oshdi' }, 413);
+    }
     let delivered = 0;
     for (const socket of this.state.getWebSockets()) {
       try {

@@ -85,8 +85,48 @@
 }
 
 .commonbar__about,
-.commonbar__assistant {
+.commonbar__assistant,
+.commonbar__community {
   position: relative;
+}
+
+.commonbar__community-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 25;
+  display: none;
+  min-width: 220px;
+  padding: 0.35rem;
+  border: 1px solid #563127;
+  border-radius: 7px;
+  background: #201613;
+  box-shadow: 0 8px 24px #0008;
+}
+
+.commonbar__community:hover .commonbar__community-menu,
+.commonbar__community:focus-within .commonbar__community-menu {
+  display: grid;
+}
+
+.commonbar__community-menu button {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.55rem 0.65rem;
+  border: 0;
+  border-radius: 4px;
+  color: #e8dfdc;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+}
+
+.commonbar__community-menu button:hover,
+.commonbar__community-menu button:focus-visible {
+  background: #39221c;
 }
 
 .commonbar__about-menu {
@@ -362,8 +402,8 @@
   }
 
   .commonbar__link {
-    padding: 0 0.4rem;
-    font-size: 0.72rem;
+    padding: 0 0.3rem;
+    font-size: 0.68rem;
   }
 
   .commonbar__button {

@@ -29,6 +29,8 @@ import CommunityPage from './pages/CommunityPage.jsx';
 import DiscussionsPage from './pages/DiscussionsPage.jsx';
 import ActivityPage from './pages/ActivityPage.jsx';
 import FriendsPage from './pages/FriendsPage.jsx';
+import AddFriendPage from './pages/AddFriendPage.jsx';
+import FriendsChatPage from './pages/FriendsChatPage.jsx';
 import GroupsPage from './pages/GroupsPage.jsx';
 import ReviewsPage from './pages/ReviewsPage.jsx';
 import NewsPage from './pages/NewsPage.jsx';
@@ -196,7 +198,10 @@ export const router = createBrowserRouter([
       { path: 'community', element: <CommunityPage /> },
       { path: 'discussions', element: <DiscussionsPage /> },
       { path: 'activity', element: <ActivityPage /> },
-      { path: 'friends', element: <FriendsPage /> },
+      { path: 'friends', element: <ProtectedRoute><FriendsPage /></ProtectedRoute> },
+      { path: 'friends/add', element: <ProtectedRoute><AddFriendPage /></ProtectedRoute> },
+      { path: 'friends/chat/:friendId', element: <ProtectedRoute><FriendsChatPage /></ProtectedRoute> },
+      { path: 'friends/new-chat', element: <ProtectedRoute><FriendsChatPage /></ProtectedRoute> },
       { path: 'groups', element: <GroupsPage /> },
       { path: 'reviews', element: <ReviewsPage /> },
       { path: 'news', element: <NewsPage /> },

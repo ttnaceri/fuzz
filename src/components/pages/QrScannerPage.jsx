@@ -9,6 +9,7 @@ import { isMobileDevice } from '../utils/device.js';
 import { generateSecureCode } from '../utils/fuzzSecureCode.js';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
+const QR_AUTH_PATH = '/qr-auth';
 const ALLOWED_ORIGINS = new Set([
   'fuzz-tau.vercel.app',
   'localhost',
@@ -25,10 +26,10 @@ function parseFuzzQrPayload(raw) {
     return { type: 'secure', secret, account: url.pathname.slice(1).split(':').pop() || '' };
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  if (!ALLOWED_ORIGINS.has(url.hostname)) return null;
+  if (!ALLOWED_ORIGINS.has(url.hostname.toLowerCase())) return null;
   // Production'da faqat https
   if (url.hostname !== 'localhost' && url.protocol !== 'https:') return null;
-  if (url.pathname !== '/qr-auth') return null;
+  if (url.pathname.replace(/\/+$/, '') !== QR_AUTH_PATH) return null;
   const token = url.searchParams.get('token') || '';
   if (!TOKEN_RE.test(token)) return null;
   return { type: 'login', token };
@@ -40,6 +41,7 @@ export default function QrScannerPage() {
   const streamRef = useRef(null);
   const rafRef = useRef(null);
   const scanningRef = useRef(true);
+  const lastInvalidQrRef = useRef({ data: '', at: 0 });
   const [error, setError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
   const navigate = useNavigate();
@@ -81,8 +83,11 @@ export default function QrScannerPage() {
     const handleDecoded = (raw) => {
       const payload = parseFuzzQrPayload(raw);
       if (!payload) {
-        // Fuzz QR emas — skanerlash davom etadi
-        toastError("Bu Fuzz saytiga tegishli QR kod emas!");
+        const now = Date.now();
+        if (lastInvalidQrRef.current.data !== raw || now - lastInvalidQrRef.current.at >= 3000) {
+          lastInvalidQrRef.current = { data: raw, at: now };
+          toastError(t('auth.qrInvalid'));
+        }
         return false; // continue scanning
       }
       // Muvaffaqiyat — skanni to'xtatamiz
@@ -167,7 +172,7 @@ export default function QrScannerPage() {
     startCamera();
 
     return cleanup;
-  }, [cameraRequested, isPhone, navigate, toastError]);
+  }, [cameraRequested, isPhone, navigate, toastError, t]);
 
   useEffect(() => {
     if (!secureSeed) return undefined;

@@ -5,6 +5,7 @@ import useToast from '../hooks/useToast.js';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/useLanguage.js';
 import { authService } from '../services/authService.js';
+import { api } from '../services/api.js';
 import Sidebar from '../common/Sidebar.jsx';
 import { applyReducedMotionPreference, getNotificationVolume, getPreferences, updatePreferences } from '../utils/preferences.js';
 import { storage } from '../utils/storage.js';
@@ -21,6 +22,7 @@ export default function SettingsPage() {
   const [notificationSound, setNotificationSound] = useState(
     () => getPreferences().notificationSound !== false,
   );
+  const [chatNotificationsEnabled, setChatNotificationsEnabled] = useState(true);
   const [notificationVolume, setNotificationVolume] = useState(getNotificationVolume);
   const [reduceMotion, setReduceMotion] = useState(
     () => getPreferences().reduceMotion === true,
@@ -80,11 +82,54 @@ export default function SettingsPage() {
     return () => { active = false; };
   }, []);
 
-  const handleNotificationSoundChange = (event) => {
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    let active = true;
+    api.get('/api/friends/settings')
+      .then((settings) => {
+        if (!active) return;
+        setChatNotificationsEnabled(settings.notificationsEnabled !== false);
+        setNotificationSound(settings.soundEnabled !== false);
+        updatePreferences({ notificationSound: settings.soundEnabled !== false });
+      })
+      .catch((error) => {
+        console.error('[settings] Could not load chat notifications:', error?.message || error);
+        if (active) toastError(error.message || t('common.error'));
+      });
+    return () => { active = false; };
+  }, [user?.id, t, toastError]);
+
+  const handleChatNotificationsChange = async (event) => {
     const enabled = event.target.checked;
+    const previous = chatNotificationsEnabled;
+    setChatNotificationsEnabled(enabled);
+    try {
+      await api.put('/api/friends/settings', {
+        notificationsEnabled: enabled,
+        soundEnabled: notificationSound,
+      });
+    } catch (error) {
+      setChatNotificationsEnabled(previous);
+      toastError(error.message || t('common.error'));
+    }
+  };
+
+  const handleNotificationSoundChange = async (event) => {
+    const enabled = event.target.checked;
+    const previous = notificationSound;
     setNotificationSound(enabled);
     updatePreferences({ notificationSound: enabled });
     if (!enabled) stopNotificationSound();
+    try {
+      await api.put('/api/friends/settings', {
+        notificationsEnabled: chatNotificationsEnabled,
+        soundEnabled: enabled,
+      });
+    } catch (error) {
+      setNotificationSound(previous);
+      updatePreferences({ notificationSound: previous });
+      toastError(error.message || t('common.error'));
+    }
   };
 
   const handleReduceMotionChange = (event) => {
@@ -329,8 +374,21 @@ export default function SettingsPage() {
           <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', marginBottom: '1rem', cursor: 'pointer' }}>
             <input
               type="checkbox"
+              checked={chatNotificationsEnabled}
+              onChange={handleChatNotificationsChange}
+              style={{ width: '1.1rem', height: '1.1rem', marginTop: '0.15rem', accentColor: '#8a1200' }}
+            />
+            <span>
+              <strong>{t('settings.chatNotifications')}</strong>
+              <span style={{ display: 'block', color: '#b9a6a2', fontSize: '0.9rem' }}>{t('settings.chatNotificationsDescription')}</span>
+            </span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', marginBottom: '1rem', cursor: 'pointer', opacity: chatNotificationsEnabled ? 1 : 0.55 }}>
+            <input
+              type="checkbox"
               checked={notificationSound}
               onChange={handleNotificationSoundChange}
+              disabled={!chatNotificationsEnabled}
               style={{ width: '1.1rem', height: '1.1rem', marginTop: '0.15rem', accentColor: '#8a1200' }}
             />
             <span>

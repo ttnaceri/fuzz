@@ -241,6 +241,14 @@ export default function GamePlayerPage() {
   const [error, setError] = useState('');
   const [secondsPlayed, setSecondsPlayed] = useState(0);
   const [isBreakMenuOpen, setIsBreakMenuOpen] = useState(false);
+  const [communityOpen, setCommunityOpen] = useState(false);
+  const [communityFriends, setCommunityFriends] = useState([]);
+  const [communityFriendId, setCommunityFriendId] = useState('');
+  const [communityMessages, setCommunityMessages] = useState([]);
+  const [communityDraft, setCommunityDraft] = useState('');
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [communityError, setCommunityError] = useState('');
+  const [communitySending, setCommunitySending] = useState(false);
 
   const iframeRef = useRef(null);
   const loadedGameRef = useRef({ id: null, userId: null, url: '' });
@@ -248,6 +256,70 @@ export default function GamePlayerPage() {
   const gameLoadStartedAtRef = useRef(null);
   const reportedSecondsRef = useRef(0);
   const playTimeReportInFlightRef = useRef(false);
+  const communityMessagesRef = useRef(null);
+
+  useEffect(() => {
+    if (!communityOpen || !userId) return undefined;
+    let active = true;
+    api.get('/api/friends')
+      .then((result) => {
+        if (active) setCommunityFriends(result.friends || []);
+      })
+      .catch((friendsError) => {
+        if (active) setCommunityError(friendsError.message || t('community.friendsLoadFailed'));
+      });
+    return () => { active = false; };
+  }, [communityOpen, userId, t]);
+
+  useEffect(() => {
+    if (!communityOpen || !communityFriendId) {
+      setCommunityMessages([]);
+      return undefined;
+    }
+    let active = true;
+    const loadMessages = async () => {
+      try {
+        const result = await api.get(`/api/friends/${encodeURIComponent(communityFriendId)}/messages`);
+        if (active) {
+          setCommunityMessages(result.messages || []);
+          await api.post(`/api/friends/${encodeURIComponent(communityFriendId)}/read`, {});
+        }
+      } catch (messagesError) {
+        if (active) setCommunityError(messagesError.message || t('community.messagesLoadFailed'));
+      }
+    };
+    setCommunityLoading(true);
+    setCommunityError('');
+    loadMessages().finally(() => { if (active) setCommunityLoading(false); });
+    const timer = window.setInterval(loadMessages, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [communityOpen, communityFriendId, t]);
+
+  useEffect(() => {
+    if (communityMessagesRef.current) {
+      communityMessagesRef.current.scrollTop = communityMessagesRef.current.scrollHeight;
+    }
+  }, [communityMessages]);
+
+  const sendCommunityMessage = async (event) => {
+    event.preventDefault();
+    const message = communityDraft.trim();
+    if (!message || !communityFriendId || communitySending) return;
+    setCommunitySending(true);
+    setCommunityError('');
+    try {
+      const result = await api.post(`/api/friends/${encodeURIComponent(communityFriendId)}/messages`, { message });
+      setCommunityMessages((current) => [...current, result.message]);
+      setCommunityDraft('');
+    } catch (sendError) {
+      setCommunityError(sendError.message || t('community.messageSendFailed'));
+    } finally {
+      setCommunitySending(false);
+    }
+  };
 
   const handleGameLoaded = () => {
     if (gameLoadStartedAtRef.current !== null) {
@@ -570,6 +642,74 @@ export default function GamePlayerPage() {
           allowFullScreen
         />
       </div>
+
+      <button
+        type="button"
+        className="game-player-community__toggle"
+        onClick={() => setCommunityOpen((open) => !open)}
+        aria-expanded={communityOpen}
+        aria-label={t('community.friends')}
+      >
+        <i className="fa-solid fa-user-group" />
+        <span>{t('community.friends').replace('{count}', String(communityFriends.filter((friend) => friend.online).length))}</span>
+      </button>
+      {communityOpen && (
+        <aside className="game-player-community" aria-label={t('community.chatTitle')}>
+          <header className="game-player-community__header">
+            {communityFriendId && (
+              <button type="button" className="game-player-community__back" onClick={() => setCommunityFriendId('')} aria-label={t('community.backToFriends')}>
+                <i className="fa-solid fa-arrow-left" />
+              </button>
+            )}
+            <strong>
+              {communityFriendId
+                ? communityFriends.find((friend) => friend.id === communityFriendId)?.username || t('community.chatTitle')
+                : t('community.friends').replace('{count}', String(communityFriends.filter((friend) => friend.online).length))}
+            </strong>
+            <button type="button" className="game-player-community__close" onClick={() => setCommunityOpen(false)} aria-label={t('common.close')}>
+              <i className="fa-solid fa-xmark" />
+            </button>
+          </header>
+          {communityError && <p className="game-player-community__error" role="alert">{communityError}</p>}
+          {!communityFriendId ? (
+            <div className="game-player-community__friends">
+              {communityFriends.length ? communityFriends.map((friend) => (
+                <button type="button" key={friend.id} onClick={() => setCommunityFriendId(friend.id)}>
+                  <span>{friend.avatar_url ? <img src={friend.avatar_url} alt="" /> : friend.username?.[0]?.toUpperCase()}</span>
+                  <span className="game-player-community__friend-name">{friend.username}</span>
+                  <small className={friend.online ? 'is-online' : ''}>{friend.online ? t('community.online') : t('community.offline')}</small>
+                </button>
+              )) : <p>{t('community.noFriends')} <Link to="/friends/add">{t('community.addFriend')}</Link></p>}
+            </div>
+          ) : (
+            <>
+              <div className="game-player-community__messages" ref={communityMessagesRef}>
+                {communityLoading ? <p>{t('common.loading')}</p> : communityMessages.map((message) => (
+                  <p
+                    className={`game-player-community__message${message.sender_id === userId ? ' is-own' : ''}`}
+                    key={message.id}
+                  >
+                    {message.message}
+                  </p>
+                ))}
+              </div>
+              <form className="game-player-community__form" onSubmit={sendCommunityMessage}>
+                <textarea
+                  value={communityDraft}
+                  onChange={(event) => setCommunityDraft(event.target.value)}
+                  placeholder={t('community.messagePlaceholder')}
+                  aria-label={t('community.messagePlaceholder')}
+                  maxLength={2000}
+                  rows={2}
+                />
+                <button type="submit" className="btn btn-primary" disabled={communitySending || !communityDraft.trim()}>
+                  {t('community.send')}
+                </button>
+              </form>
+            </>
+          )}
+        </aside>
+      )}
 
       {/* Break Menu Overlay */}
       {isBreakMenuOpen && (

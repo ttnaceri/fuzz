@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import userApp from './userIndex.js';
+import friendsApp from './friendsIndex.js';
 import adminApp, { getTargetUserManageError } from './adminIndex.js';
 import marketplaceApp from './marketplaceIndex.js';
 import qrApp, { ensureQrTable, getSessionTtlSeconds, SESSION_MODES } from './qrAuth.js';
@@ -2200,6 +2201,7 @@ app.post('/fuzz/api/telegram/delete-webhook', async (c) => {
 // ==========================================
 app.route('/fuzz/api', qrApp);
 app.route('/fuzz/api', userApp);
+app.route('/fuzz/api', friendsApp);
 app.route('/fuzz/api', adminApp);
 app.route('/fuzz/api', marketplaceApp);
 app.route('/fuzz/api', registerAuth);

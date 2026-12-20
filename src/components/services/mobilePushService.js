@@ -8,10 +8,6 @@ function decodeApplicationServerKey(encodedKey) {
   return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
 }
 
-function isInstalledPwa() {
-  return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-}
-
 export async function getMobilePushStatus() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     return { supported: false, enabled: false };
@@ -19,7 +15,7 @@ export async function getMobilePushStatus() {
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = registration ? await registration.pushManager.getSubscription() : null;
   return {
-    supported: isInstalledPwa(),
+    supported: true,
     enabled: Boolean(subscription),
     permission: Notification.permission,
   };
@@ -28,9 +24,6 @@ export async function getMobilePushStatus() {
 export async function enableMobilePush() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     throw new Error('Bu qurilmada push notification qo‘llab-quvvatlanmaydi.');
-  }
-  if (!isInstalledPwa()) {
-    throw new Error('Davom etish uchun Fuzz’ni telefon bosh ekraniga o‘rnating va ilovani shu yerdan oching.');
   }
   if (Notification.permission === 'denied') {
     throw new Error('Brauzer sozlamalarida Fuzz notification ruxsatini yoqing.');

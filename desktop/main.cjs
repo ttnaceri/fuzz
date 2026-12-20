@@ -95,6 +95,7 @@ let updateReadyForInstall = false;
 let updatePromptVisible = false;
 let lastUpdateCheckAt = 0;
 const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const STARTUP_UPDATE_CHECK_TIMEOUT_MS = 45 * 1000;
 const desktopSessionId = randomUUID();
 
 if (process.platform === 'win32') app.setAppUserModelId('com.fuzz.client');
@@ -593,7 +594,22 @@ async function checkForStartupUpdates() {
       autoUpdater.autoDownload = false;
       autoUpdater.autoInstallOnAppQuit = false;
       await setSplashStatus('Checking for updates...');
-      const result = await autoUpdater.checkForUpdates();
+      let checkTimeout;
+      let result;
+      try {
+        result = await Promise.race([
+          autoUpdater.checkForUpdates(),
+          new Promise((resolve, reject) => {
+            checkTimeout = setTimeout(() => {
+              const timeoutError = new Error('The update check timed out.');
+              timeoutError.code = 'UPDATE_CHECK_TIMEOUT';
+              reject(timeoutError);
+            }, STARTUP_UPDATE_CHECK_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(checkTimeout);
+      }
       if (!result?.isUpdateAvailable) {
         lastUpdateCheckAt = Date.now();
         await setSplashStatus('No updates found. Starting Fuzz...');
@@ -601,7 +617,9 @@ async function checkForStartupUpdates() {
       }
 
       const onProgress = (progress) => {
-        const percent = Math.max(0, Math.min(100, Math.round(progress.percent)));
+        const percent = Number.isFinite(progress?.percent)
+          ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+          : null;
         void setSplashStatus('Downloading update...', percent);
       };
       autoUpdater.on('download-progress', onProgress);
@@ -616,6 +634,10 @@ async function checkForStartupUpdates() {
       return true;
     } catch (error) {
       console.error('[updater] Startup update check failed:', error);
+      if (error.code === 'UPDATE_CHECK_TIMEOUT') {
+        await setSplashStatus('Update check timed out. Starting Fuzz...');
+        return false;
+      }
       const choice = await dialog.showMessageBox(splashWindow, {
         type: 'warning',
         title: 'Fuzz Update',

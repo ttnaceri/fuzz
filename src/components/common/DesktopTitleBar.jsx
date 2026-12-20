@@ -4,6 +4,7 @@ import { authService } from '../services/authService.js';
 import { parseAssistantIntent } from '../utils/aiIntents.js';
 import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
+import CommunityMenu from './CommunityMenu.jsx';
 import './DesktopTitleBar.css';
 
 function CommonBarAssistant({ onNavigate }) {
@@ -165,6 +166,7 @@ function CommonBarAssistant({ onNavigate }) {
 
 export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzVision }) {
   const { t } = useLanguage();
+  const { user } = useAuth();
   const [isMaximized, setIsMaximized] = useState(false);
   const [visionError, setVisionError] = useState('');
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -231,6 +233,7 @@ export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzV
           )}
         </div>
         <CommonBarAssistant onNavigate={(path) => router.navigate(path)} />
+        <CommunityMenu isAuthenticated={Boolean(user)} onNavigate={(path) => router.navigate(path)} />
       </div>
       <div className="commonbar__controls">
         {visionError && <span className="commonbar__error" role="alert">{visionError}</span>}

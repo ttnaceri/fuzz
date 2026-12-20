@@ -28,7 +28,6 @@ class RealtimeClient {
     this.handleFocus = () => this.connect();
     this.handleVisibility = () => {
       if (document.visibilityState === 'visible') this.connect();
-      else this.closeSocket('Application inactive');
     };
     this.handlePageHide = () => {
       this.clearReconnectTimer();
@@ -213,15 +212,15 @@ class RealtimeClient {
     }
     if (message?.type === 'connected') return;
 
-    this.dispatch(message?.type);
+    this.dispatch(message?.type, message);
   }
 
-  dispatch(type) {
+  dispatch(type, message = undefined) {
     const callbacks = this.listeners.get(type);
     if (!callbacks) return;
     for (const listener of [...callbacks]) {
       try {
-        listener();
+        listener(message);
       } catch (error) {
         console.error('[realtime] Event listener failed:', error?.message || error);
       }

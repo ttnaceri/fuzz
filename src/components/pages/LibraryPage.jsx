@@ -283,7 +283,7 @@ export default function LibraryPage() {
               <span>{t('library.genreFilter')}</span>
               <select value={selectedGenre} onChange={(event) => setSelectedGenre(event.target.value)}>
                 <option value="">{t('library.allGenres')}</option>
-                {genres.map((genre) => <option key={genre} value={genre}>{genre}</option>)}
+                {genres.map((genre) => <option key={genre} value={genre}>{genre.toLocaleUpperCase()}</option>)}
               </select>
             </label>
 

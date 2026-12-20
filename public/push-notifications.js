@@ -12,6 +12,7 @@ self.addEventListener('push', (event) => {
     icon: '/image/app.png',
     badge: '/image/app.png',
     tag: typeof payload.tag === 'string' ? payload.tag : 'fuzz-notification',
+    silent: payload.silent === true,
     data: { url: typeof payload.url === 'string' ? payload.url : '/' },
   };
   event.waitUntil(self.registration.showNotification(title, options));

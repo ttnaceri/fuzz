@@ -936,3 +936,405 @@
   padding: 2rem;
   background: rgba(16, 11, 10, 0.98);
 }
+
+.friends-page {
+  width: min(920px, 100%);
+  margin: 0 auto;
+}
+.friends-page__heading,
+.friends-page__actions,
+.friends-list__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.friends-page__heading .page-title {
+  margin-bottom: 0.35rem;
+}
+.friends-page__actions {
+  justify-content: flex-end;
+}
+.friends-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-card);
+}
+.friends-add-form {
+  display: grid;
+  max-width: 600px;
+  gap: 0.75rem;
+  padding: 1.25rem;
+}
+.friends-add-form p {
+  margin: 0;
+  font-size: 0.88rem;
+}
+.friends-add-form .btn {
+  justify-self: start;
+}
+.friends-section {
+  margin-top: 1.5rem;
+}
+.friends-section h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+.friends-list {
+  display: grid;
+  gap: 0.6rem;
+}
+.friends-list__item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem;
+  color: var(--color-text);
+  text-align: left;
+}
+button.friends-list__item {
+  width: 100%;
+  font: inherit;
+  cursor: pointer;
+}
+.friends-list__avatar {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+  font-weight: 700;
+}
+.friends-list__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.friends-list__identity {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 0.2rem;
+}
+.friends-list__identity strong,
+.friends-list__identity small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.friends-list__identity small {
+  color: var(--color-text-muted);
+}
+.friends-presence {
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+.friends-presence.is-online {
+  color: var(--color-success);
+}
+.friends-unread {
+  display: grid;
+  min-width: 1.4rem;
+  height: 1.4rem;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.friends-empty {
+  padding: 1.2rem;
+  color: var(--color-text-muted);
+}
+.friends-empty a {
+  color: var(--color-primary);
+}
+.friends-chat {
+  display: flex;
+  height: min(70vh, 720px);
+  min-height: 360px;
+  flex-direction: column;
+  overflow: hidden;
+}
+.friends-chat__messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.friends-chat__message {
+  max-width: min(78%, 620px);
+  align-self: flex-start;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--color-border);
+  border-radius: 12px 12px 12px 3px;
+  background: var(--color-bg-alt);
+  overflow-wrap: anywhere;
+}
+.friends-chat__message.is-own {
+  align-self: flex-end;
+  border-color: var(--color-primary);
+  border-radius: 12px 12px 3px 12px;
+  background: rgba(138, 18, 0, 0.24);
+}
+.friends-chat__message p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.friends-chat__message time {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--color-text-muted);
+  font-size: 0.7rem;
+  text-align: right;
+}
+.friends-chat__form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border-top: 1px solid var(--color-border);
+}
+.friends-chat__form textarea {
+  min-width: 0;
+  min-height: 44px;
+  max-height: 150px;
+  flex: 1;
+  resize: vertical;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+  font: inherit;
+}
+.game-player-community__toggle {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 42px;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius-md);
+  background: rgba(25, 19, 18, 0.94);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+.game-player-community {
+  position: fixed;
+  top: 4.5rem;
+  right: 1rem;
+  z-index: 10002;
+  display: flex;
+  width: min(360px, calc(100vw - 2rem));
+  height: min(520px, calc(100dvh - 6rem));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-card);
+  color: var(--color-text);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.game-player-community__header {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.game-player-community__header strong {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-player-community__back,
+.game-player-community__close {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+.game-player-community__back:hover,
+.game-player-community__close:hover {
+  background: var(--color-bg-alt);
+}
+.game-player-community__error {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  color: #ed5555;
+  font-size: 0.8rem;
+}
+.game-player-community__friends {
+  flex: 1;
+  overflow: auto;
+}
+.game-player-community__friends > button {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+.game-player-community__friends > button:hover {
+  background: var(--color-bg-alt);
+}
+.game-player-community__friends > button > span:first-child {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--color-bg-alt);
+}
+.game-player-community__friends img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.game-player-community__friend-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-player-community__friends small {
+  color: var(--color-text-muted);
+}
+.game-player-community__friends small.is-online {
+  color: var(--color-success);
+}
+.game-player-community__friends > p {
+  padding: 0.75rem;
+  color: var(--color-text-muted);
+}
+.game-player-community__messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow: auto;
+  padding: 0.7rem;
+}
+.game-player-community__message {
+  max-width: 85%;
+  align-self: flex-start;
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px 10px 10px 2px;
+  background: var(--color-bg-alt);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.game-player-community__message.is-own {
+  align-self: flex-end;
+  border-radius: 10px 10px 2px 10px;
+  background: rgba(138, 18, 0, 0.4);
+}
+.game-player-community__form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  border-top: 1px solid var(--color-border);
+}
+.game-player-community__form textarea {
+  min-width: 0;
+  flex: 1;
+  resize: vertical;
+  padding: 0.55rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+  font: inherit;
+}
+
+@media (max-width: 640px) {
+  .friends-page {
+    padding-right: 0.75rem;
+    padding-left: 0.75rem;
+  }
+  .friends-page__heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .friends-page__actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .friends-page__actions .btn {
+    flex: 1;
+  }
+  .friends-list__item {
+    flex-wrap: wrap;
+  }
+  .friends-list__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .friends-presence {
+    margin-left: auto;
+  }
+  .friends-chat {
+    height: calc(100dvh - 250px);
+    min-height: 300px;
+  }
+  .friends-chat__message {
+    max-width: 88%;
+  }
+  .friends-chat__form {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .friends-chat__form .btn {
+    align-self: flex-end;
+  }
+  .game-player-community__toggle {
+    top: auto;
+    right: 0.6rem;
+    bottom: 0.6rem;
+  }
+  .game-player-community {
+    top: auto;
+    right: 0.6rem;
+    bottom: 4.4rem;
+    height: min(65dvh, 500px);
+  }
+}

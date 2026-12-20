@@ -496,13 +496,13 @@ export default function LoginPage() {
     header: { minHeight: isCompact ? '44px' : '48px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 1rem', borderBottom: '1px solid #48201a', backgroundColor: '#160d0b', WebkitAppRegion: isDesktopApp ? 'drag' : undefined },
     body: { flex: 1, display: 'flex', flexDirection: isMobile ? 'column' : 'row', padding: isCompact ? (isMobile ? '0.65rem' : '0.65rem 1.25rem') : isDesktopApp ? '1rem 1.25rem' : isMobile ? '1rem' : '1.5rem 1.75rem', gap: isMobile ? (isCompact ? '0.75rem' : '1.25rem') : '1.5rem' },
     formSide: { flex: isMobile ? '1 1 auto' : '1 1 0', display: 'flex', flexDirection: 'column', minWidth: 0 },
-    qrSide: { flex: isMobile ? '1 1 auto' : isDesktopApp ? '0 0 200px' : '0 0 250px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : isDesktopApp ? '1rem' : '1.5rem', paddingTop: isMobile ? '1.5rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minWidth: 0 },
+    qrSide: { flex: isMobile ? '1 1 auto' : isDesktopApp ? '0 0 280px' : '0 0 290px', borderLeft: isMobile ? 'none' : '1px solid #593026', borderTop: isMobile ? '1px solid #593026' : 'none', paddingLeft: isMobile ? '0' : isDesktopApp ? '1rem' : '1.5rem', paddingTop: isMobile ? '1.5rem' : '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minWidth: 0 },
     title: { color: '#f0b44d', fontSize: '1rem', textTransform: 'uppercase', letterSpacing: '0.1em', margin: '0 0 1rem', fontWeight: '800' },
     input: { width: '100%', padding: isCompact ? '0.6rem 0.75rem' : '0.7rem 0.85rem', backgroundColor: '#100b0a', border: '1px solid #593026', borderRadius: '6px', color: '#f5eeee', outline: 'none', fontSize: '0.95rem', boxSizing: 'border-box' },
     errorBox: { backgroundColor: 'rgba(237, 85, 85, 0.1)', border: '1px solid #ed5555', padding: '0.9rem 1rem', borderRadius: '8px', color: '#ed5555', marginBottom: '1rem', fontSize: '0.95rem' },
     btnPrimary: { width: '100%', padding: isCompact ? '0.65rem' : '0.75rem', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '700', fontSize: '1rem', cursor: 'pointer', background: '#8a1200' },
     footer: { backgroundColor: '#160d0b', padding: isCompact ? '0.55rem 1rem' : '0.8rem 1.5rem', display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', borderTop: '1px solid #48201a', fontSize: '0.85rem', color: '#b9a6a2', textAlign: 'center' },
-    qrBox: { backgroundColor: '#fff', padding: isDesktopApp ? '0.5rem' : '0.65rem', borderRadius: '8px', margin: '0.5rem 0', position: 'relative', width: isCompact || isDesktopApp || isMobile ? 180 : 224, height: isCompact || isDesktopApp || isMobile ? 180 : 224, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' },
+    qrBox: { backgroundColor: '#fff', padding: '0.6rem', borderRadius: '8px', margin: '0.5rem 0', position: 'relative', width: isCompact ? 220 : 260, height: isCompact ? 220 : 260, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' },
   };
 
   return (
@@ -749,7 +749,7 @@ export default function LoginPage() {
               <QRBoundary>
                 <div style={styles.qrBox}>
                   {qrStatus === 'pending' && qrUrl && !showSuccessOverlay && (
-                    <QRCodeSVG value={qrUrl} size={isDesktopApp ? 160 : 200} />
+                    <QRCodeSVG value={qrUrl} size={isCompact ? 200 : 240} />
                   )}
                   {qrStatus === 'initializing' && !showSuccessOverlay && (
                     <div style={{ width: isDesktopApp ? 160 : 200, height: isDesktopApp ? 160 : 200, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#241411' }}>

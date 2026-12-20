@@ -37,9 +37,9 @@ Function FuzzDirectoryPageCreate
   ${If} $0 == error
     Abort
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 20u "Fuzz tanlangan joydagi alohida Fuzz papkasiga o'rnatiladi."
+  ${NSD_CreateLabel} 0 0 100% 20u "Fuzz will be installed in its own Fuzz folder inside the selected location."
   Pop $1
-  ${NSD_CreateLabel} 0 24u 100% 36u "Config, games va qolgan Fuzz papkalari shu yerda saqlanadi: $INSTDIR"
+  ${NSD_CreateLabel} 0 24u 100% 36u "Your settings, games, and other Fuzz data are stored here: $INSTDIR"
   Pop $1
   nsDialogs::Show
 FunctionEnd
@@ -47,14 +47,3 @@ FunctionEnd
 Function FuzzDirectoryPageLeave
 FunctionEnd
 !endif
-
-!macro customUnInstall
-  RMDir /r "$INSTDIR\userdata"
-  RMDir /r "$INSTDIR\games"
-  RMDir /r "$INSTDIR\cache"
-  RMDir /r "$INSTDIR\config"
-  RMDir /r "$INSTDIR\logs"
-  RMDir /r "$INSTDIR\updates"
-  RMDir /r "$INSTDIR\temp"
-  RMDir /r "$INSTDIR\bin"
-!macroend

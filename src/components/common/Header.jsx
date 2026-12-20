@@ -9,6 +9,7 @@ import UrlBar from './UrlBar.jsx';
 import { isMobileDevice, isMobileOrTabletDevice } from '../utils/device.js';
 import { api } from '../services/api.js';
 import { config } from '../config/config.js';
+import CommunityMenu from './CommunityMenu.jsx';
 
 function getProfileImageUrl(user) {
   const image = user?.avatar_url || user?.avatarUrl || user?.profile_image || user?.photo_url;
@@ -180,6 +181,7 @@ export default function Header() {
                 <a href="https://www.instagram.com/update.dev26/" target="_blank" rel="noopener noreferrer">Instagram</a>
               </div>
             </div>
+            <CommunityMenu isAuthenticated={isAuthenticated} onNavigate={navigate} />
           </div>
         </nav>
       )}

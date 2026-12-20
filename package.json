@@ -1,7 +1,7 @@
 {
   "name": "fuzz",
   "private": true,
-  "version": "0.3.84",
+  "version": "0.3.86",
   "author": {
     "name": "Fuzz"
   },
@@ -93,6 +93,9 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "en_US"
+      ],
       "installerSidebar": "image/installer.bmp",
       "installerIcon": "desktop/fuzz.ico",
       "uninstallerIcon": "desktop/uninstaller.ico",

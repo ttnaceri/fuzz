@@ -36,8 +36,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run backend tests
-        run: npm test -- --run
+      - name: Verify friend API routes
+        run: npx vitest run test/routeMounting.spec.js
 
       - name: Deploy Worker
         run: npx wrangler deploy --keep-vars

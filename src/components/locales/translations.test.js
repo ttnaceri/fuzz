@@ -21,6 +21,15 @@ describe('Choose Fuzz Login translations', () => {
   });
 });
 
+describe('QR scanner account selector translations', () => {
+  it('provides an account label and selection prompt in every supported language', () => {
+    for (const language of ['uz', 'ru', 'en']) {
+      assert.ok(translations[language].auth.qrScannerAccountLabel, `${language}.auth.qrScannerAccountLabel should be translated`);
+      assert.ok(translations[language].auth.qrScannerChooseAccount, `${language}.auth.qrScannerChooseAccount should be translated`);
+    }
+  });
+});
+
 describe('Marketplace skin and mod translations', () => {
   it('explains skin ownership, folder IDs, and mod installation in every language', () => {
     const keys = ['marketplaceIntro', 'skinFolderId', 'skinFolderIdHint', 'addonsIntro'];

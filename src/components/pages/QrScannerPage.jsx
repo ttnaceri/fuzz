@@ -47,7 +47,11 @@ export default function QrScannerPage() {
   const navigate = useNavigate();
   const { error: toastError, success: toastSuccess } = useToast();
   const { t } = useLanguage();
-  const { user } = useAuth();
+  const { user, getSavedAccounts, switchAccount } = useAuth();
+  const savedAccounts = getSavedAccounts().filter((account) => account?.user?.id && account?.token);
+  const accountOptions = user?.id && !savedAccounts.some((account) => account.user.id === user.id)
+    ? [{ user, token: null }, ...savedAccounts]
+    : savedAccounts;
   const isPhone = isMobileDevice();
   const [secureSeed, setSecureSeed] = useState(null);
   const [localSecureCode, setLocalSecureCode] = useState('');
@@ -233,6 +237,18 @@ export default function QrScannerPage() {
     setCameraRequested((requested) => !requested);
   };
 
+  const handleAccountChange = (event) => {
+    const account = accountOptions.find((entry) => entry.user.id === event.target.value);
+    if (!account?.token || account.user.id === user?.id) return;
+    switchAccount(account.user, account.token);
+    setSecureSeed(null);
+    setLocalSecureCode('');
+    setAccountSecureCode(null);
+    setAccountSecureError('');
+    setAccountSecureSetupRequired(false);
+    setShowAccountCode(true);
+  };
+
   if (!isPhone) {
     return (
       <div style={{ minHeight: '70vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '1rem', padding: '2rem', color: '#f5eeee', textAlign: 'center' }}>
@@ -251,6 +267,29 @@ export default function QrScannerPage() {
       <p style={{ color: '#b9a6a2', marginBottom: '2rem', textAlign: 'center', maxWidth: '300px' }}>
         Kamerani kompyuteringizdagi Fuzz QR kodiga qarating.
       </p>
+
+      {accountOptions.length > 0 && (
+        <div style={{ width: '100%', maxWidth: '400px', marginBottom: '1.25rem' }}>
+          <label htmlFor="qr-scanner-account" style={{ display: 'block', color: '#f5eeee', marginBottom: '0.5rem' }}>
+            {t('auth.qrScannerAccountLabel')}
+          </label>
+          <select
+            id="qr-scanner-account"
+            className="form-input"
+            value={user?.id || ''}
+            onChange={handleAccountChange}
+            disabled={accountOptions.length < 2}
+          >
+            {!user?.id && <option value="" disabled>{t('auth.qrScannerChooseAccount')}</option>}
+            {accountOptions.map((account) => (
+              <option key={account.user.id} value={account.user.id}>
+                {account.user.username || account.user.fuzz_login || account.user.fuzz_id || account.user.id}
+                {account.user.id === user?.id ? ` — ${t('security.currentAccount')}` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {!cameraRequested ? (
         <button

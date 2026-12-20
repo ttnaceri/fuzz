@@ -47,6 +47,11 @@ npx wrangler d1 execute fuzz-db --remote --file migrations/0004_game_sessions.sq
 npx wrangler deploy --keep-vars
 ```
 
+Backend changes pushed to `main` are deployed by the `Deploy backend Worker` GitHub Actions
+workflow. It requires the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository
+secrets. The workflow deploys the Worker while preserving existing Worker variables; it does
+not run D1 migrations.
+
 `BOT_TOKEN` is an existing Worker secret used for the explicitly confirmed Break Menu
 Notepad-to-Telegram action; keep it in Cloudflare Worker secrets and never in Vite environment
 variables or the repository. Telegram sends are limited to one per account every 30 seconds.

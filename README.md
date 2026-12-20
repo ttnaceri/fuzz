@@ -1,6 +1,6 @@
 # Fuzz — PC Gaming Platform
 
-Professional PC gaming platform inspired by Steam. Built with React + Vite.
+Professional PC gaming platform built with React + Vite.
 
 ## Account security
 

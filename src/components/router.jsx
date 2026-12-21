@@ -155,7 +155,7 @@ export const router = createBrowserRouter([
     element: <MainLayout />,
     children: [
       { index: true, element: <HomePage /> },
-      { path: 'ai', element: <ProtectedRoute><AiPage /></ProtectedRoute> },
+      { path: 'ai', element: <AiPage /> },
       { path: 'setup', element: <SetupPage /> },
       { path: 'store', element: <StorePage /> },
       { path: 'marketplace', element: <MarketplacePage /> },

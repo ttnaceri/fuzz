@@ -7,6 +7,7 @@ import { api } from '../services/api.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { isMobileDevice } from '../utils/device.js';
 import { generateSecureCode } from '../utils/fuzzSecureCode.js';
+import '../styles/qr-scanner.css';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 const QR_AUTH_PATH = '/qr-auth';
@@ -72,6 +73,7 @@ export default function QrScannerPage() {
     let cancelled = false;
 
     const cleanup = () => {
+      cancelled = true;
       scanningRef.current = false;
       if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
       if (streamRef.current) {
@@ -83,6 +85,20 @@ export default function QrScannerPage() {
         streamRef.current = null;
       }
     };
+
+    let barcodeDetector = null;
+    if ('BarcodeDetector' in window) {
+      try {
+        barcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch (detectorError) {
+        console.warn('[qr-scanner] Native QR detection is unavailable:', detectorError);
+      }
+    }
+
+    const scanCanvas = document.createElement('canvas');
+    const scanContext = scanCanvas.getContext('2d', { willReadFrequently: true });
+    const frameContext = canvasRef.current?.getContext('2d', { willReadFrequently: true });
+    let lastScanAt = 0;
 
     const handleDecoded = (raw) => {
       const payload = parseFuzzQrPayload(raw);
@@ -107,24 +123,66 @@ export default function QrScannerPage() {
       return true;
     };
 
-    const tick = () => {
+    const tick = async () => {
       if (!scanningRef.current || cancelled) return;
       const video = videoRef.current;
       const canvas = canvasRef.current;
       if (video && canvas && video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0) {
-        if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
-        if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const code = jsQR(imageData.data, imageData.width, imageData.height, {
-            inversionAttempts: 'attemptBoth',
-          });
-          if (code?.data) {
-            const stopped = handleDecoded(code.data);
-            if (stopped) return;
+        if (Date.now() - lastScanAt >= 120) {
+          lastScanAt = Date.now();
+          let decoded = '';
+
+          if (barcodeDetector) {
+            try {
+              const results = await barcodeDetector.detect(video);
+              decoded = results.find((result) => result.format === 'qr_code')?.rawValue || '';
+            } catch (detectorError) {
+              console.warn('[qr-scanner] Native detection failed; switching to jsQR:', detectorError);
+              barcodeDetector = null;
+            }
           }
+
+          if (!decoded && scanningRef.current && !cancelled && frameContext && scanContext) {
+            if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+            if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+            frameContext.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            let code = null;
+            const fullFrame = frameContext.getImageData(0, 0, canvas.width, canvas.height);
+            code = jsQR(fullFrame.data, fullFrame.width, fullFrame.height, {
+              inversionAttempts: 'attemptBoth',
+            });
+
+            if (!code) {
+              const cropSize = Math.floor(Math.min(canvas.width, canvas.height) * 0.78);
+              const cropX = Math.floor((canvas.width - cropSize) / 2);
+              const cropY = Math.floor((canvas.height - cropSize) / 2);
+              for (const scale of [2, 3]) {
+                scanCanvas.width = cropSize * scale;
+                scanCanvas.height = cropSize * scale;
+                scanContext.drawImage(
+                  video,
+                  cropX,
+                  cropY,
+                  cropSize,
+                  cropSize,
+                  0,
+                  0,
+                  scanCanvas.width,
+                  scanCanvas.height,
+                );
+                const focusedFrame = scanContext.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
+                code = jsQR(focusedFrame.data, focusedFrame.width, focusedFrame.height, {
+                  inversionAttempts: 'attemptBoth',
+                });
+                if (code) break;
+              }
+            }
+
+            decoded = code?.data || '';
+          }
+
+          if (decoded && scanningRef.current && !cancelled && handleDecoded(decoded)) return;
         }
       }
       if (scanningRef.current && !cancelled) {
@@ -143,7 +201,7 @@ export default function QrScannerPage() {
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
           audio: false,
         });
         if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
@@ -265,7 +323,7 @@ export default function QrScannerPage() {
     <div style={{ minHeight: '100vh', backgroundColor: '#100b0a', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '2rem 1rem' }}>
       <h2 style={{ color: '#f5eeee', marginBottom: '1rem' }}>QR Skaner</h2>
       <p style={{ color: '#b9a6a2', marginBottom: '2rem', textAlign: 'center', maxWidth: '300px' }}>
-        Kamerani kompyuteringizdagi Fuzz QR kodiga qarating.
+        QR kodni ramka ichidagi chiziqqa to‘g‘rilang. Kichik kodlar uchun kamerani yaqinroq tuting.
       </p>
 
       {accountOptions.length > 0 && (
@@ -344,7 +402,9 @@ export default function QrScannerPage() {
               <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2rem' }} />
             </div>
           )}
-          <div style={{ position: 'absolute', inset: '15%', border: '2px solid #8a1200', borderRadius: '8px', pointerEvents: 'none' }}></div>
+          <div className="qr-scan-frame" aria-hidden="true">
+            <span className="qr-scan-line" />
+          </div>
           <span style={{ position: 'absolute', bottom: '0.75rem', left: 0, right: 0, color: '#fff', fontSize: '0.85rem', textShadow: '0 1px 4px #000', pointerEvents: 'none' }}>
             O‘chirish uchun kamerani bosing
           </span>

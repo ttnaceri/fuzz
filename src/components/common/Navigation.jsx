@@ -77,10 +77,6 @@ export default function Navigation() {
         </div>
       </div>
 
-      <NavLink to="/ai" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }}>
-        AI
-      </NavLink>
-
       <div className={`nav-dropdown nav-dropdown--discover${openDropdown === 'discover' ? ' is-open' : ''}`} onMouseEnter={() => setOpenDropdown('discover')} onFocus={() => setOpenDropdown('discover')}>
         <NavLink to="/marketplace" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }} onClick={() => setOpenDropdown(null)}>
           {t('nav.discover')}

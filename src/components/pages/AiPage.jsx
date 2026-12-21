@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import aiConfig from '../config/ai.config.json';
+import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../context/useTheme.js';
-import { api } from '../services/api.js';
+import { useLanguage } from '../context/useLanguage.js';
+import useAuth from '../hooks/useAuth.js';
+import { authService } from '../services/authService.js';
+import { parseAssistantIntent } from '../utils/aiIntents.js';
 import '../styles/ai.css';
 
-const CONVERSATIONS_STORAGE_KEY = 'fuzz.ai.conversations.v1';
+const STORAGE_KEY = 'fuzz.ai.local-conversations.v1';
 
 function createConversation() {
   return {
@@ -16,7 +19,7 @@ function createConversation() {
 
 function loadConversations() {
   try {
-    const saved = window.localStorage.getItem(CONVERSATIONS_STORAGE_KEY);
+    const saved = window.localStorage.getItem(STORAGE_KEY);
     if (!saved) return [createConversation()];
 
     const conversations = JSON.parse(saved);
@@ -47,17 +50,20 @@ function loadConversations() {
 
 export default function AiPage() {
   const { theme, toggleTheme } = useTheme();
+  const { t } = useLanguage();
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const [conversations, setConversations] = useState(loadConversations);
   const [activeId, setActiveId] = useState(() => conversations[0].id);
   const [draft, setDraft] = useState('');
-  const [generatingId, setGeneratingId] = useState(null);
-  const generatingRef = useRef(false);
+  const [pendingAction, setPendingAction] = useState(null);
+  const [allowSafeActions, setAllowSafeActions] = useState(false);
   const messagesEndRef = useRef(null);
   const activeConversation = conversations.find(({ id }) => id === activeId);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(CONVERSATIONS_STORAGE_KEY, JSON.stringify(conversations));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
     } catch (error) {
       console.error('[AI] Suhbatlarni brauzerda saqlab bo‘lmadi.', error);
     }
@@ -65,7 +71,36 @@ export default function AiPage() {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [activeConversation?.messages, generatingId]);
+  }, [activeConversation?.messages]);
+
+  const appendMessage = (conversationId, role, content) => {
+    const message = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role,
+      content,
+    };
+
+    setConversations((current) => current.map((conversation) => {
+      if (conversation.id !== conversationId) return conversation;
+      const isFirstUserMessage = role === 'user'
+        && !conversation.messages.some((item) => item.role === 'user');
+      return {
+        ...conversation,
+        title: isFirstUserMessage
+          ? (content.length > 32 ? `${content.slice(0, 32)}...` : content)
+          : conversation.title,
+        messages: [...conversation.messages, message],
+      };
+    }));
+  };
+
+  const startConversation = () => {
+    const conversation = createConversation();
+    setConversations((current) => [conversation, ...current]);
+    setActiveId(conversation.id);
+    setDraft('');
+    setPendingAction(null);
+  };
 
   useEffect(() => {
     const handleShortcut = (event) => {
@@ -79,97 +114,95 @@ export default function AiPage() {
     return () => window.removeEventListener('keydown', handleShortcut);
   }, []);
 
-  const startConversation = () => {
-    const conversation = createConversation();
-    setConversations((current) => [conversation, ...current]);
-    setActiveId(conversation.id);
-    setDraft('');
+  const executeAction = async (action, conversationId) => {
+    setPendingAction(null);
+    if (action.type === 'navigate') {
+      appendMessage(conversationId, 'assistant', t('header.aiNavigationDone'));
+      window.setTimeout(() => navigate(action.path), 0);
+      return;
+    }
+
+    if (action.type === 'read_balance') {
+      if (!user) {
+        appendMessage(conversationId, 'assistant', t('header.aiSignIn'));
+        return;
+      }
+
+      try {
+        const result = await authService.me();
+        const balance = Number(result?.user?.balance);
+        if (!Number.isFinite(balance)) throw new Error('Balance is unavailable.');
+        appendMessage(conversationId, 'assistant', `${t('header.aiBalance')}: $${balance.toFixed(2)}`);
+      } catch {
+        appendMessage(conversationId, 'assistant', t('header.aiError'));
+      }
+      return;
+    }
+
+    if (action.type === 'prepare_top_up') {
+      appendMessage(
+        conversationId,
+        'assistant',
+        t('header.aiTopUpPrepared').replace('{amount}', action.amount.toFixed(2)),
+      );
+      window.setTimeout(() => (
+        navigate(`/wallet/topup?usd=${encodeURIComponent(action.amount.toFixed(2))}`)
+      ), 0);
+    }
   };
 
   const sendMessage = async (value = draft) => {
-    const text = value.trim();
-    if (!text || !activeConversation || generatingRef.current) return;
+    const prompt = value.trim();
+    if (!prompt || !activeConversation || pendingAction) return;
 
     const conversationId = activeConversation.id;
-    const userMessage = { id: `${Date.now()}-user`, role: 'user', content: text };
-    const assistantMessage = {
-      id: `${Date.now()}-assistant`,
-      role: 'assistant',
-      content: '',
-    };
-    const requestMessages = [...activeConversation.messages, userMessage]
-      .slice(-20)
-      .map(({ role, content }) => ({ role, content }));
-
-    generatingRef.current = true;
-    setGeneratingId(conversationId);
-    setConversations((current) => current.map((conversation) => {
-      if (conversation.id !== conversationId) return conversation;
-      const isFirstMessage = conversation.messages.length === 0;
-      return {
-        ...conversation,
-        title: isFirstMessage
-          ? (text.length > 32 ? `${text.slice(0, 32)}...` : text)
-          : conversation.title,
-        messages: [...conversation.messages, userMessage, assistantMessage],
-      };
-    }));
+    appendMessage(conversationId, 'user', prompt);
     setDraft('');
 
-    try {
-      await api.postStream('/ai/chat', { messages: requestMessages }, (chunk) => {
-        setConversations((current) => current.map((conversation) => (
-          conversation.id !== conversationId
-            ? conversation
-            : {
-              ...conversation,
-              messages: conversation.messages.map((message) => (
-                message.id === assistantMessage.id
-                  ? { ...message, content: message.content + chunk }
-                  : message
-              )),
-            }
-        )));
-      });
-    } catch (error) {
-      const message = error?.message || 'AI javobini olishda xatolik yuz berdi.';
-      setConversations((current) => current.map((conversation) => (
-        conversation.id !== conversationId
-          ? conversation
-          : {
-            ...conversation,
-            messages: conversation.messages.map((item) => (
-              item.id === assistantMessage.id
-                ? {
-                  ...item,
-                  content: item.content
-                    ? `${item.content}\n\nXatolik: ${message}`
-                    : `Xatolik: ${message}`,
-                  isError: true,
-                }
-                : item
-            )),
-          }
-      )));
-    } finally {
-      generatingRef.current = false;
-      setGeneratingId(null);
+    const action = parseAssistantIntent(prompt);
+    if (action.type === 'clarify_top_up') {
+      appendMessage(conversationId, 'assistant', t('header.aiClarifyTopUp'));
+      return;
     }
+    if (action.type === 'unsupported') {
+      appendMessage(conversationId, 'assistant', t('header.aiUnsupported'));
+      return;
+    }
+    if (action.type !== 'prepare_top_up' && allowSafeActions) {
+      await executeAction(action, conversationId);
+      return;
+    }
+
+    setPendingAction({ action, conversationId });
   };
+
+  const approveAction = async (allowAll = false) => {
+    if (!pendingAction) return;
+    const current = pendingAction;
+    if (allowAll && current.action.type !== 'prepare_top_up') setAllowSafeActions(true);
+    await executeAction(current.action, current.conversationId);
+  };
+
+  const actionDescription = pendingAction?.action.type === 'prepare_top_up'
+    ? t('header.aiAskTopUp').replace('{amount}', pendingAction.action.amount.toFixed(2))
+    : pendingAction?.action.type === 'read_balance'
+      ? t('header.aiAskBalance')
+      : t('header.aiAskNavigation');
 
   const handleComposerKeyDown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       sendMessage();
     }
+    if (event.key === 'Escape') setPendingAction(null);
   };
 
   return (
-    <section className="ai-app" aria-label="AI yordamchi">
+    <section className="ai-app" aria-label={t('header.aiTitle')}>
       <aside className="ai-sidebar">
         <div className="ai-sidebar__brand">
           <span className="ai-brand-mark" aria-hidden="true">AI</span>
-          <span>{aiConfig.assistant.name}</span>
+          <span>{t('header.aiTitle')}</span>
         </div>
 
         <button className="ai-new-chat" type="button" onClick={startConversation}>
@@ -185,7 +218,10 @@ export default function AiPage() {
               className={`ai-history__item${conversation.id === activeId ? ' is-active' : ''}`}
               key={conversation.id}
               type="button"
-              onClick={() => setActiveId(conversation.id)}
+              onClick={() => {
+                setActiveId(conversation.id);
+                setPendingAction(null);
+              }}
               title={conversation.title}
             >
               <i className="fa-regular fa-message" aria-hidden="true" />
@@ -196,7 +232,7 @@ export default function AiPage() {
 
         <div className="ai-sidebar__footer">
           <span className="ai-status-dot" aria-hidden="true" />
-          <span>{aiConfig.provider.name}</span>
+          <span>Lokal Fuzz yordamchisi</span>
         </div>
       </aside>
 
@@ -204,8 +240,8 @@ export default function AiPage() {
         <header className="ai-topbar">
           <div className="ai-topbar__model">
             <span className="ai-model-indicator" aria-hidden="true" />
-            <span>{aiConfig.assistant.name}</span>
-            <span className="ai-model-badge">Workers AI</span>
+            <span>{t('header.aiTitle')}</span>
+            <span className="ai-model-badge">Lokal</span>
           </div>
           <button
             className="ai-theme-toggle"
@@ -222,41 +258,50 @@ export default function AiPage() {
           {activeConversation?.messages.length ? (
             <div className="ai-messages" aria-live="polite">
               {activeConversation.messages.map((message) => (
-                <article
-                  className={`ai-message ai-message--${message.role}${message.isError ? ' ai-message--error' : ''}`}
-                  key={message.id}
-                >
+                <article className={`ai-message ai-message--${message.role}`} key={message.id}>
                   {message.role === 'assistant' && <span className="ai-message__avatar">AI</span>}
                   <p>{message.content}</p>
                 </article>
               ))}
-              {generatingId === activeId && (
-                <div className="ai-generating" role="status">AI javob yozmoqda...</div>
-              )}
               <div ref={messagesEndRef} />
             </div>
           ) : (
             <div className="ai-welcome">
               <span className="ai-welcome__mark" aria-hidden="true">✳</span>
-              <p className="ai-eyebrow">YANGI SUHBAT</p>
-              <h1>{aiConfig.ui.welcomeTitle}</h1>
-              <p className="ai-welcome__subtitle">{aiConfig.ui.welcomeSubtitle}</p>
-              <div className="ai-suggestions">
-                {aiConfig.ui.suggestions.map((suggestion) => (
-                  <button
-                    className="ai-suggestion"
-                    key={suggestion}
-                    type="button"
-                    onClick={() => sendMessage(suggestion)}
-                  >
-                    <span>{suggestion}</span>
-                    <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
+              <p className="ai-eyebrow">{t('header.aiTitle')}</p>
+              <h1>{t('header.aiTitle')}</h1>
+              <p className="ai-welcome__subtitle">{t('header.aiWelcome')}</p>
             </div>
           )}
         </div>
+
+        {pendingAction && (
+          <div className="ai-approval" role="group" aria-label={t('header.aiPermission')}>
+            <p>{actionDescription}</p>
+            {pendingAction.action.type === 'prepare_top_up' && (
+              <small>{t('header.aiTopUpNotice')}</small>
+            )}
+            <div className="ai-approval__actions">
+              <button type="button" onClick={() => approveAction()}>{t('header.aiAllowOnce')}</button>
+              {pendingAction.action.type !== 'prepare_top_up' && (
+                <button type="button" className="is-secondary" onClick={() => approveAction(true)}>
+                  {t('header.aiAllowAll')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="is-danger"
+                onClick={() => {
+                  const conversationId = pendingAction.conversationId;
+                  setPendingAction(null);
+                  appendMessage(conversationId, 'assistant', t('header.aiDenied'));
+                }}
+              >
+                {t('header.aiDeny')}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="ai-composer-area">
           <form
@@ -267,27 +312,36 @@ export default function AiPage() {
             }}
           >
             <textarea
-              aria-label="Xabar yozing"
-              placeholder="Xabaringizni yozing..."
+              aria-label={t('header.aiPlaceholder')}
+              placeholder={t('header.aiPlaceholder')}
               rows={1}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={handleComposerKeyDown}
-              disabled={generatingId !== null}
+              disabled={Boolean(pendingAction)}
             />
             <div className="ai-composer__footer">
               <span className="ai-composer__hint">Shift + Enter — yangi qator</span>
               <button
                 className="ai-send"
                 type="submit"
-                disabled={!draft.trim() || generatingId !== null}
-                aria-label="Xabarni yuborish"
+                disabled={!draft.trim() || Boolean(pendingAction)}
+                aria-label={t('header.aiSend')}
               >
                 <i className="fa-solid fa-arrow-up" aria-hidden="true" />
               </button>
             </div>
           </form>
-          <p className="ai-disclaimer">Suhbatlar ushbu brauzerda saqlanadi. Javoblar Cloudflare Workers AI orqali yaratiladi.</p>
+          {allowSafeActions && (
+            <button
+              type="button"
+              className="ai-approval__reset"
+              onClick={() => setAllowSafeActions(false)}
+            >
+              {t('header.aiAskEachTime')}
+            </button>
+          )}
+          <p className="ai-disclaimer">{t('header.aiLocalNotice')}</p>
         </div>
       </main>
     </section>

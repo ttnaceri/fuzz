@@ -37,11 +37,6 @@ function randomToken() {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function random2Digit() {
-  const n = 10 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90);
-  return n.toString();
-}
-
 // Muddat hisoblash (sekundda)
 export function getSessionTtlSeconds(mode, guestHours) {
   switch (mode) {
@@ -78,23 +73,6 @@ export async function ensureQrTable(db) {
   try { await db.prepare("ALTER TABLE qr_sessions ADD COLUMN code TEXT").run(); } catch {}
   try { await db.prepare("ALTER TABLE qr_sessions ADD COLUMN code_expires_at INTEGER").run(); } catch {}
   try { await db.prepare("ALTER TABLE qr_sessions ADD COLUMN auth_attempts INTEGER NOT NULL DEFAULT 0").run(); } catch {}
-}
-
-async function sendBotCode(botToken, chatId, code) {
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: `🔐 Fuzz QR tasdiqlash kodi\n\n<code>${code}</code>\n\nKod 1 daqiqa amal qiladi. Bu kodni hech kimga bermang.`,
-        parse_mode: 'HTML',
-      }),
-    });
-    return await res.json();
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
 }
 
 const qrApp = new Hono();
@@ -271,7 +249,7 @@ qrApp.get('/auth/qr/status', async (c) => {
 });
 
 // ==========================================
-// APPROVE — My Device uchun kod yuborish
+// APPROVE — tanlangan sessiya turini tasdiqlash
 // ==========================================
 qrApp.post('/auth/qr/approve', async (c) => {
   try {
@@ -282,30 +260,7 @@ qrApp.post('/auth/qr/approve', async (c) => {
     if (!user) return c.json({ error: 'Tizimga kiring', code: 'AUTH_REQUIRED' }, 401);
     if (!SESSION_MODES.includes(mode)) return c.json({ error: "Noto'g'ri rejim" }, 400);
 
-    // My Device uchun 2 xonali kod yuboramiz
-    if (mode === 'my_device') {
-      if (!user.telegram_id) {
-        return c.json({ error: 'Telegram ulanmagan. Avval Telegram ID ni sozlang.' }, 400);
-      }
-
-      const code = random2Digit();
-      const codeExpiresAt = Date.now() + 60 * 1000; // 1 daqiqa
-
-      const res = await c.env.DB.prepare(
-        "UPDATE qr_sessions SET status = 'pending_code', user_id = ?, mode = ?, code = ?, code_expires_at = ? WHERE token = ? AND status = 'pending' AND expires_at > ?"
-      ).bind(user.id, mode, code, codeExpiresAt, token, Date.now()).run();
-
-      if (!res.meta?.changes) return c.json({ error: 'QR eskirgan', code: 'QR_EXPIRED' }, 410);
-
-      const msg = await sendBotCode(c.env.BOT_TOKEN, user.telegram_id, code);
-      if (!msg.ok) {
-        return c.json({ error: 'Kod yuborilmadi. Bot bilan bog\'lanishni tekshiring.' }, 502);
-      }
-
-      return c.json({ ok: true, requiresCode: true, message: 'Kod Telegramingizga yuborildi' });
-    }
-
-    // Boshqa rejimlar — darhol tasdiqlash
+    // My Device va boshqa sessiyalar uchun qo‘shimcha Telegram kodi talab qilinmaydi.
     const hours = mode === 'guest' ? Math.max(1, Math.min(72, Number(guestHours) || 1)) : 1;
 
     const res = await c.env.DB.prepare(

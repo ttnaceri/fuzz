@@ -14,11 +14,10 @@ export default function QrAuthPage() {
   const { t } = useLanguage();
   const token = params.get('token') || '';
 
-  const [state, setState] = useState('confirm'); // confirm | guest_hours | pending_code | sending | approved | rejected | error
+  const [state, setState] = useState('confirm'); // confirm | guest_hours | sending | approved | rejected | error
   const [errorMsg, setErrorMsg] = useState('');
   const [showCheck, setShowCheck] = useState(false);
   const [guestHours, setGuestHours] = useState(1);
-  const [code, setCode] = useState('');
   const [selectedLabel, setSelectedLabel] = useState('');
   const [approvalToken, setApprovalToken] = useState('');
   const [approvalUsername, setApprovalUsername] = useState('');
@@ -90,20 +89,7 @@ export default function QrAuthPage() {
     setSelectedLabel(label);
     setErrorMsg('');
 
-    if (mode === 'my_device') {
-      // Kod yuborish
-      setState('sending');
-      try {
-        await callApi('approve', { token, mode: 'my_device' });
-        setState('pending_code');
-      } catch (err) {
-        setErrorMsg(err.message);
-        setState('error');
-      }
-      return;
-    }
-
-    // Boshqa rejimlar — darhol tasdiqlash
+    // Sessiya turi tanlangach, QR so‘rovi bevosita tasdiqlanadi.
     setState('sending');
     try {
       await callApi('approve', { token, mode });
@@ -127,20 +113,7 @@ export default function QrAuthPage() {
     }
   };
 
-  // 3. 2 xonali kodni tasdiqlash
-  const verifyCode = async () => {
-    setState('sending');
-    setErrorMsg('');
-    try {
-      await callApi('verify-code', { token, code });
-      setState('approved');
-    } catch (err) {
-      setErrorMsg(err.message);
-      setState('pending_code');
-    }
-  };
-
-  // 4. Rad etish
+  // 3. Rad etish
   const reject = async () => {
     setState('sending');
     setErrorMsg('');
@@ -278,57 +251,6 @@ export default function QrAuthPage() {
   }
 
   // ==========================================
-  // PENDING CODE (My Device)
-  // ==========================================
-  if (state === 'pending_code') {
-    return (
-      <div style={box}>
-        <i className="fa-brands fa-telegram" style={{ fontSize: '2.5rem', color: '#0088cc' }} />
-        <h3 style={{ margin: '1rem 0 0.5rem' }}>Telegram'ga kod yuborildi</h3>
-        <p style={{ color: '#b9a6a2', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-          @FuzzAppBot ga yuborilgan <strong>2 xonali kodni</strong> kiriting.
-          <br />
-          <span style={{ color: '#f0b44d', fontSize: '0.8rem' }}>⏱ Kod 1 daqiqa amal qiladi.</span>
-        </p>
-
-        {errorMsg && (
-          <div style={{ marginBottom: '1rem', padding: '0.8rem', borderRadius: 4, border: '1px solid #ed5555', color: '#ed5555', background: 'rgba(237,85,85,0.1)', fontSize: '0.85rem' }}>
-            {errorMsg}
-          </div>
-        )}
-
-        <input
-          type="text"
-          value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 2))}
-          placeholder="00"
-          maxLength={2}
-          autoFocus
-          style={{ ...input, textAlign: 'center', fontSize: '2.5rem', letterSpacing: '1rem', padding: '1rem', marginBottom: '1rem' }}
-        />
-
-        <button
-          type="button"
-          style={primary}
-          disabled={code.length !== 2}
-          onClick={verifyCode}
-        >
-          <i className="fa-solid fa-check" />
-          <span style={{ flex: 1 }}>Tasdiqlash</span>
-        </button>
-
-        <button
-          type="button"
-          style={{ ...secondary, marginTop: '0.6rem', justifyContent: 'center' }}
-          onClick={() => { setCode(''); setErrorMsg(''); setState('confirm'); }}
-        >
-          Bekor qilish
-        </button>
-      </div>
-    );
-  }
-
-  // ==========================================
   // GUEST HOURS tanlash
   // ==========================================
   if (state === 'guest_hours') {
@@ -430,7 +352,7 @@ export default function QrAuthPage() {
           <span style={{ flex: 1 }}>
             <div style={{ fontWeight: 700 }}>{t('auth.sessionModes.my_device.title')}</div>
             <div style={{ fontSize: '0.75rem', fontWeight: 400, opacity: 0.85 }}>
-              {t('auth.sessionModes.my_device.description')} · Telegram kod bilan
+              {t('auth.sessionModes.my_device.description')}
             </div>
           </span>
         </button>

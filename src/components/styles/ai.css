@@ -9,7 +9,7 @@
   --ai-on-strong: #fff;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
-  min-height: min(78vh, 880px);
+  min-height: min(84vh, 960px);
   overflow: hidden;
   color: var(--ai-text);
   background: var(--ai-bg);
@@ -348,6 +348,68 @@ html[data-theme='dark'] .ai-app {
   font-size: 0.75rem;
 }
 
+.ai-approval {
+  width: min(100% - 48px, 720px);
+  align-self: center;
+  padding: 14px;
+  margin-bottom: 12px;
+  background: var(--ai-surface);
+  border: 1px solid #9a6a37;
+  border-radius: 12px;
+}
+
+.ai-approval p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.ai-approval small {
+  display: block;
+  margin-top: 6px;
+  color: var(--ai-muted);
+  font-size: 0.72rem;
+}
+
+.ai-approval__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 11px;
+}
+
+.ai-approval__actions button {
+  padding: 7px 10px;
+  border: 1px solid var(--ai-border);
+  border-radius: 7px;
+  color: var(--ai-on-strong);
+  background: var(--ai-strong);
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.ai-approval__actions button.is-secondary {
+  color: var(--ai-text);
+  background: var(--ai-bg);
+}
+
+.ai-approval__actions button.is-danger {
+  color: #b42318;
+  background: var(--ai-bg);
+}
+
+.ai-approval__reset {
+  display: block;
+  padding: 0;
+  margin: 9px auto 0;
+  border: 0;
+  color: var(--ai-muted);
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.7rem;
+  text-decoration: underline;
+}
+
 .ai-composer-area {
   width: min(100% - 48px, 720px);
   align-self: center;
@@ -484,6 +546,10 @@ html[data-theme='dark'] .ai-app {
   .ai-composer-area {
     width: calc(100% - 24px);
     padding-bottom: 12px;
+  }
+
+  .ai-approval {
+    width: calc(100% - 24px);
   }
 
   .ai-composer__hint {

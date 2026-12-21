@@ -1,0 +1,37 @@
+.qr-scan-frame {
+  position: absolute;
+  inset: 12%;
+  overflow: hidden;
+  border: 2px solid #e24b36;
+  border-radius: 9px;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 28%);
+  pointer-events: none;
+}
+
+.qr-scan-line {
+  position: absolute;
+  top: 2%;
+  right: 5%;
+  left: 5%;
+  height: 2px;
+  background: #ff6b52;
+  box-shadow: 0 0 10px 2px rgb(255 107 82 / 70%);
+  animation: qr-scan-line 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes qr-scan-line {
+  from {
+    top: 2%;
+  }
+
+  to {
+    top: calc(98% - 2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qr-scan-line {
+    animation: none;
+    top: 50%;
+  }
+}

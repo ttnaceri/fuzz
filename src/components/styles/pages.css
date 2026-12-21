@@ -1007,7 +1007,7 @@ button.friends-list__item {
   place-items: center;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--color-bg-alt);
   color: var(--color-text);
   font-weight: 700;
@@ -1092,6 +1092,20 @@ button.friends-list__item {
   margin: 0;
   white-space: pre-wrap;
 }
+.friends-chat__attachment {
+  display: grid;
+  gap: 0.4rem;
+}
+.friends-chat__attachment-image {
+  display: block;
+  max-width: min(100%, 360px);
+  max-height: 320px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.friends-chat__attachment-caption {
+  overflow-wrap: anywhere;
+}
 .friends-chat__message time {
   display: block;
   margin-top: 0.3rem;
@@ -1118,6 +1132,70 @@ button.friends-list__item {
   background: var(--color-bg-alt);
   color: var(--color-text);
   font: inherit;
+}
+.friends-chat__composer {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: flex-end;
+  gap: 0.65rem;
+}
+.friends-chat__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.friends-chat__attach,
+.friends-chat__remove-image {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.friends-chat__attach:hover,
+.friends-chat__remove-image:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.friends-chat__attach:disabled,
+.friends-chat__remove-image:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.friends-chat__image-preview {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: 100%;
+  padding: 0.4rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.friends-chat__image-preview img {
+  width: 48px;
+  height: 48px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.friends-chat__image-preview span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.friends-chat__remove-image {
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
 }
 .game-player-community__toggle {
   position: fixed;
@@ -1219,7 +1297,7 @@ button.friends-list__item {
   flex: 0 0 34px;
   place-items: center;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--color-bg-alt);
 }
 .game-player-community__friends img {
@@ -1323,7 +1401,14 @@ button.friends-list__item {
     align-items: stretch;
     flex-direction: column;
   }
-  .friends-chat__form .btn {
+  .friends-chat__composer {
+    width: 100%;
+    align-items: stretch;
+  }
+  .friends-chat__actions {
+    align-items: flex-end;
+  }
+  .friends-chat__actions .btn {
     align-self: flex-end;
   }
   .game-player-community__toggle {

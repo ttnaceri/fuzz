@@ -3,26 +3,17 @@ import { api } from '../services/api.js';
 import { config } from '../config/config.js';
 import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
+import ImageCropDialog from './ImageCropDialog.jsx';
 
-export default function ImageUploader({ value, onChange, label = "Rasm yuklash" }) {
+export default function ImageUploader({ value, onChange, label = "Rasm yuklash", cropSquare = false }) {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [fileToCrop, setFileToCrop] = useState(null);
   const fileInputRef = useRef(null);
   const { error: toastError, success } = useToast();
   const { t } = useLanguage();
 
-  const handleImageUpload = async (file) => {
-    if (!file || uploading) return;
-
-    if (!file.type.startsWith('image/')) {
-      toastError(t('imageUpload.invalidType'));
-      return;
-    }
-    if (file.size > 1024 * 1024) {
-      toastError(t('imageUpload.tooLarge'));
-      return;
-    }
-
+  const uploadImage = async (file) => {
     setUploading(true);
     try {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -47,6 +38,23 @@ export default function ImageUploader({ value, onChange, label = "Rasm yuklash" 
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleImageUpload = (file) => {
+    if (!file || uploading || fileToCrop) return;
+    if (!file.type.startsWith('image/')) {
+      toastError(t('imageUpload.invalidType'));
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      toastError(t('imageUpload.tooLarge'));
+      return;
+    }
+    if (cropSquare) {
+      setFileToCrop(file);
+      return;
+    }
+    uploadImage(file);
   };
 
   const handleFileChange = (event) => {
@@ -81,6 +89,16 @@ export default function ImageUploader({ value, onChange, label = "Rasm yuklash" 
 
   return (
     <div>
+      {fileToCrop && cropSquare && (
+        <ImageCropDialog
+          file={fileToCrop}
+          onCancel={() => setFileToCrop(null)}
+          onCrop={(croppedFile) => {
+            setFileToCrop(null);
+            return uploadImage(croppedFile);
+          }}
+        />
+      )}
       <label style={{ display: 'block', color: '#b9a6a2', marginBottom: '0.5rem' }}>{label}</label>
       <div
         role="group"
@@ -122,7 +140,19 @@ export default function ImageUploader({ value, onChange, label = "Rasm yuklash" 
         />
         {value && (
           <div style={{ marginBottom: '0.75rem', position: 'relative', display: 'inline-block' }}>
-            <img src={value} alt={label} style={{ maxHeight: '100px', maxWidth: '100%', borderRadius: '4px', border: '1px solid #48201a' }} />
+            <img
+              src={value}
+              alt={label}
+              style={{
+                maxHeight: '100px',
+                maxWidth: cropSquare ? '100px' : '100%',
+                width: cropSquare ? '100px' : undefined,
+                height: cropSquare ? '100px' : undefined,
+                objectFit: cropSquare ? 'cover' : undefined,
+                borderRadius: cropSquare ? 0 : '4px',
+                border: '1px solid #48201a',
+              }}
+            />
             <button
               type="button"
               onClick={handleClear}

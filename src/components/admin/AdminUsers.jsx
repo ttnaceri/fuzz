@@ -86,8 +86,8 @@ export default function AdminUsers() {
   }, [loadUsers]);
 
   return (
-    <div style={{ maxWidth: 1400 }}>
-      <h1 style={{ color: '#f5eeee', marginBottom: '1.5rem' }}>{t('admin.users') || 'Foydalanuvchilar'}</h1>
+    <div className="admin-users">
+      <h1 className="admin-users__title">{t('admin.users') || 'Foydalanuvchilar'}</h1>
 
       {activationCode && (
         <div role="status" style={{ backgroundColor: '#100b0a', border: '1px solid #43b581', borderRadius: '6px', padding: '1rem', marginBottom: '1rem', color: '#f5eeee' }}>
@@ -99,94 +99,93 @@ export default function AdminUsers() {
         </div>
       )}
 
-      {loading ? <p style={{ color: '#b9a6a2' }}>Yuklanmoqda...</p> : (
-        <div style={{ backgroundColor: '#241411', borderRadius: '8px', border: '1px solid #48201a', overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
-            <thead style={{ backgroundColor: '#19100e', color: '#b9a6a2' }}>
+      {loading ? <p className="admin-users__loading" role="status">{t('common.loading')}</p> : (
+        <div className="admin-users__table-wrap" role="region" aria-label={t('admin.users')} tabIndex={0}>
+          <table className="admin-users__table">
+            <thead>
               <tr>
-                <th style={{ padding: '0.65rem 0.75rem' }}>Username</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.fuzzLogin')}</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.fuzzId')}</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>Email</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>Telegram ID</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.lastSeen')}</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>Role</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>Balance</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>{t('admin.fuzzSecure')}</th>
-                <th style={{ padding: '0.65rem 0.75rem' }}>Amal</th>
+                <th>Username</th>
+                <th>{t('admin.fuzzLogin')}</th>
+                <th>{t('admin.fuzzId')}</th>
+                <th>Email</th>
+                <th>Telegram ID</th>
+                <th>{t('admin.lastSeen')}</th>
+                <th>Role</th>
+                <th>Balance</th>
+                <th>{t('admin.fuzzSecure')}</th>
+                <th>Amal</th>
               </tr>
             </thead>
             <tbody>
               {users.map((u) => {
                 const lastLogin = getLastLoginDisplay(u.last_login_at, u.last_seen_at, Date.now(), lang);
-                return <tr key={u.id} style={{ borderTop: '1px solid #48201a', color: '#f5eeee' }}>
-                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.username}</td>
-                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
-                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.fuzz_id || '—'}</td>
-                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.email}</td>
-                  <td style={{ padding: '0.65rem 0.75rem' }}>{u.telegram_id || '—'}</td>
+                return <tr key={u.id}>
+                  <td className="admin-users__username">{u.username}</td>
+                  <td className="admin-users__login">{u.fuzz_login || 'Fuzz Login tanlanmagan'}</td>
+                  <td>{u.fuzz_id || '—'}</td>
+                  <td className="admin-users__email">{u.email}</td>
+                  <td>{u.telegram_id || '—'}</td>
                   <td
                     title={lastLogin.timestamp
                       ? new Date(lastLogin.timestamp).toLocaleString()
                       : undefined}
-                    style={{
-                      padding: '0.65rem 0.75rem',
-                      color: lastLogin.online ? '#43b581' : '#f5eeee',
-                    }}
+                    className={lastLogin.online ? 'is-online' : ''}
                   >
                     {lastLogin.label}
                   </td>
-                  <td style={{ padding: '0.65rem 0.75rem', color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : '#f5eeee') }}>
+                  <td className="admin-users__role" style={{ color: u.role === 'banned' ? '#ed5555' : (u.role === 'admin' || u.role === 'super_admin' ? '#43b581' : undefined) }}>
                     {u.custom_role_name || u.role}
                     {u.role === 'banned' && (
-                      <small style={{ display: 'block', marginTop: '0.35rem', color: '#b9a6a2' }}>
+                      <small>
                         {u.ban_reason || '—'}
                         <br />
                         {u.ban_expires_at ? new Date(u.ban_expires_at).toLocaleString() : t('admin.permanentBan')}
                       </small>
                     )}
                   </td>
-                  <td style={{ padding: '0.65rem 0.75rem', color: '#43b581' }}>${u.balance}</td>
-                  <td style={{ padding: '0.65rem 0.75rem', color: u.secure_enabled_at ? '#43b581' : '#f0b44d' }}>
+                  <td className="admin-users__balance">${u.balance}</td>
+                  <td className={`admin-users__secure${u.secure_enabled_at ? ' is-enabled' : ''}`}>
                     {u.secure_enabled_at ? t('admin.secureEnabled') : t('admin.secureNotEnabled')}
                     {u.secure_enabled_at && (
                       <button
                         type="button"
+                        className="admin-users__action admin-users__action--warning"
                         disabled={actionLoading}
                         onClick={() => resetFuzzSecure(u)}
-                        style={{ display: 'block', marginTop: '0.5rem', color: '#f0b44d', background: 'transparent', border: 0, padding: 0, cursor: 'pointer' }}
                       >
                         {t('admin.resetFuzzSecure')}
                       </button>
                     )}
                   </td>
-                  <td style={{ padding: '0.65rem 0.75rem' }}>
-                    <Link to="/admin/edit-user" style={{ color: '#f0b44d', textDecoration: 'none' }}>
-                      <i className="fa-solid fa-pen"></i> Tahrirlash
-                    </Link>
-                    {u.needs_activation ? (
-                      <button
-                        type="button"
-                        onClick={() => issueActivationCode(u)}
-                        style={{ display: 'block', marginTop: '0.5rem', color: '#f0b44d', background: 'transparent', border: 0, padding: 0, cursor: 'pointer' }}
-                      >
-                        {t('admin.regenerateActivationCode')}
-                      </button>
-                    ) : null}
-                    {u.role === 'banned' ? (
-                      <button type="button" disabled={actionLoading} onClick={() => unbanUser(u)} style={{ display: 'block', marginTop: '0.5rem', color: '#43b581', background: 'transparent', border: 0, padding: 0, cursor: 'pointer' }}>
-                        {t('admin.unbanUser')}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={actionLoading}
-                        onClick={() => { setBanTarget(u); setBanReason(''); setBanExpiresAt(''); }}
-                        style={{ display: 'block', marginTop: '0.5rem', color: '#ed5555', background: 'transparent', border: 0, padding: 0, cursor: 'pointer' }}
-                      >
-                        {t('admin.banUser')}
-                      </button>
-                    )}
+                  <td className="admin-users__actions">
+                    <div className="admin-users__action-list">
+                      <Link className="admin-users__action admin-users__action--warning" to="/admin/edit-user">
+                        <i className="fa-solid fa-pen"></i> Tahrirlash
+                      </Link>
+                      {u.needs_activation ? (
+                        <button
+                          type="button"
+                          className="admin-users__action admin-users__action--warning"
+                          onClick={() => issueActivationCode(u)}
+                        >
+                          {t('admin.regenerateActivationCode')}
+                        </button>
+                      ) : null}
+                      {u.role === 'banned' ? (
+                        <button type="button" className="admin-users__action admin-users__action--success" disabled={actionLoading} onClick={() => unbanUser(u)}>
+                          {t('admin.unbanUser')}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="admin-users__action admin-users__action--danger"
+                          disabled={actionLoading}
+                          onClick={() => { setBanTarget(u); setBanReason(''); setBanExpiresAt(''); }}
+                        >
+                          {t('admin.banUser')}
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>;
               })}

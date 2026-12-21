@@ -87,3 +87,23 @@ describe('Image upload translations', () => {
     }
   });
 });
+
+describe('Image crop translations', () => {
+  it('provides square crop controls in every supported language', () => {
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of ['title', 'instruction', 'zoom', 'cancel', 'confirm', 'failed']) {
+        assert.ok(translations[language].imageCrop[key], `${language}.imageCrop.${key} should be translated`);
+      }
+    }
+  });
+});
+
+describe('Friends chat translations', () => {
+  it('provides keyboard and image attachment labels in every supported language', () => {
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of ['messageKeyboardHint', 'chooseImage', 'removeSelectedImage', 'imageAttachment', 'imageCaptionTooLong']) {
+        assert.ok(translations[language].community[key], `${language}.community.${key} should be translated`);
+      }
+    }
+  });
+});

@@ -5,6 +5,7 @@ import useAuth from '../hooks/useAuth.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { isMobileDevice } from '../utils/device.js';
 import { config } from '../config/config.js';
+import FriendsChatMessageContent from './FriendsChatMessageContent.jsx';
 
 const NETWORK_SAMPLE_INTERVAL_MS = 2000;
 const NETWORK_HISTORY_SIZE = 30;
@@ -210,7 +211,7 @@ function BreakMenu({ secondsPlayed, networkSamples, gameLoadMs, onReturn, onClos
         </div>
       </div>
       <div style={{ textAlign: 'center', marginTop: '2rem', color: '#b9a6a2', fontSize: '0.8rem' }}>
-        Break Menuni yopish uchun <strong>Shift + Tab</strong> yoki <strong>Escape</strong> tugmasini bosing.
+        Break Menuni yopish uchun <strong>Shift + F1</strong> yoki <strong>Shift + Alt + F1</strong> tugmasini bosing.
       </div>
     </div>
   );
@@ -436,10 +437,14 @@ export default function GamePlayerPage() {
       unsubscribeToggle();
       unsubscribeError();
       window.fuzzDesktop.setGamePlayerActive(false).catch((shortcutErrorResult) => {
-        console.error('[GamePlayer] Could not release Shift+Tab shortcut:', shortcutErrorResult);
+        console.error('[GamePlayer] Could not release the Break Menu shortcut:', shortcutErrorResult);
       });
     };
   }, [gameUrl, isDesktopApp]);
+
+  useEffect(() => {
+    if (!isBreakMenuOpen) setCommunityOpen(false);
+  }, [isBreakMenuOpen]);
 
   useEffect(() => {
     if (!gameUrl || !iframeRef.current) return undefined;
@@ -643,74 +648,6 @@ export default function GamePlayerPage() {
         />
       </div>
 
-      <button
-        type="button"
-        className="game-player-community__toggle"
-        onClick={() => setCommunityOpen((open) => !open)}
-        aria-expanded={communityOpen}
-        aria-label={t('community.friends')}
-      >
-        <i className="fa-solid fa-user-group" />
-        <span>{t('community.friends').replace('{count}', String(communityFriends.filter((friend) => friend.online).length))}</span>
-      </button>
-      {communityOpen && (
-        <aside className="game-player-community" aria-label={t('community.chatTitle')}>
-          <header className="game-player-community__header">
-            {communityFriendId && (
-              <button type="button" className="game-player-community__back" onClick={() => setCommunityFriendId('')} aria-label={t('community.backToFriends')}>
-                <i className="fa-solid fa-arrow-left" />
-              </button>
-            )}
-            <strong>
-              {communityFriendId
-                ? communityFriends.find((friend) => friend.id === communityFriendId)?.username || t('community.chatTitle')
-                : t('community.friends').replace('{count}', String(communityFriends.filter((friend) => friend.online).length))}
-            </strong>
-            <button type="button" className="game-player-community__close" onClick={() => setCommunityOpen(false)} aria-label={t('common.close')}>
-              <i className="fa-solid fa-xmark" />
-            </button>
-          </header>
-          {communityError && <p className="game-player-community__error" role="alert">{communityError}</p>}
-          {!communityFriendId ? (
-            <div className="game-player-community__friends">
-              {communityFriends.length ? communityFriends.map((friend) => (
-                <button type="button" key={friend.id} onClick={() => setCommunityFriendId(friend.id)}>
-                  <span>{friend.avatar_url ? <img src={friend.avatar_url} alt="" /> : friend.username?.[0]?.toUpperCase()}</span>
-                  <span className="game-player-community__friend-name">{friend.username}</span>
-                  <small className={friend.online ? 'is-online' : ''}>{friend.online ? t('community.online') : t('community.offline')}</small>
-                </button>
-              )) : <p>{t('community.noFriends')} <Link to="/friends/add">{t('community.addFriend')}</Link></p>}
-            </div>
-          ) : (
-            <>
-              <div className="game-player-community__messages" ref={communityMessagesRef}>
-                {communityLoading ? <p>{t('common.loading')}</p> : communityMessages.map((message) => (
-                  <p
-                    className={`game-player-community__message${message.sender_id === userId ? ' is-own' : ''}`}
-                    key={message.id}
-                  >
-                    {message.message}
-                  </p>
-                ))}
-              </div>
-              <form className="game-player-community__form" onSubmit={sendCommunityMessage}>
-                <textarea
-                  value={communityDraft}
-                  onChange={(event) => setCommunityDraft(event.target.value)}
-                  placeholder={t('community.messagePlaceholder')}
-                  aria-label={t('community.messagePlaceholder')}
-                  maxLength={2000}
-                  rows={2}
-                />
-                <button type="submit" className="btn btn-primary" disabled={communitySending || !communityDraft.trim()}>
-                  {t('community.send')}
-                </button>
-              </form>
-            </>
-          )}
-        </aside>
-      )}
-
       {/* Break Menu Overlay */}
       {isBreakMenuOpen && (
         <div className="game-player-page__break-menu">
@@ -725,6 +662,80 @@ export default function GamePlayerPage() {
               setTimeout(() => iframeRef.current?.focus(), 50);
             }}
           />
+          <button
+            type="button"
+            className="game-player-community__toggle"
+            onClick={() => setCommunityOpen((open) => !open)}
+            aria-expanded={communityOpen}
+            aria-label={t('community.friends')}
+          >
+            <i className="fa-solid fa-user-group" />
+            <span>{t('community.friends').replace('{count}', String(communityFriends.filter((friend) => friend.online).length))}</span>
+          </button>
+          {communityOpen && (
+            <aside className="game-player-community" aria-label={t('community.chatTitle')}>
+              <header className="game-player-community__header">
+                {communityFriendId && (
+                  <button type="button" className="game-player-community__back" onClick={() => setCommunityFriendId('')} aria-label={t('community.backToFriends')}>
+                    <i className="fa-solid fa-arrow-left" />
+                  </button>
+                )}
+                <strong>
+                  {communityFriendId
+                    ? communityFriends.find((friend) => friend.id === communityFriendId)?.username || t('community.chatTitle')
+                    : t('community.friends').replace('{count}', String(communityFriends.filter((friend) => friend.online).length))}
+                </strong>
+                <button type="button" className="game-player-community__close" onClick={() => setCommunityOpen(false)} aria-label={t('common.close')}>
+                  <i className="fa-solid fa-xmark" />
+                </button>
+              </header>
+              {communityError && <p className="game-player-community__error" role="alert">{communityError}</p>}
+              {!communityFriendId ? (
+                <div className="game-player-community__friends">
+                  {communityFriends.length ? communityFriends.map((friend) => (
+                    <button type="button" key={friend.id} onClick={() => setCommunityFriendId(friend.id)}>
+                      <span>{friend.avatar_url ? <img src={friend.avatar_url} alt="" /> : friend.username?.[0]?.toUpperCase()}</span>
+                      <span className="game-player-community__friend-name">{friend.username}</span>
+                      <small className={friend.online ? 'is-online' : ''}>{friend.online ? t('community.online') : t('community.offline')}</small>
+                    </button>
+                  )) : <p>{t('community.noFriends')} <Link to="/friends/add">{t('community.addFriend')}</Link></p>}
+                </div>
+              ) : (
+                <>
+                  <div className="game-player-community__messages" ref={communityMessagesRef}>
+                    {communityLoading ? <p>{t('common.loading')}</p> : communityMessages.map((message) => (
+                      <div
+                        className={`game-player-community__message${message.sender_id === userId ? ' is-own' : ''}`}
+                        key={message.id}
+                      >
+                        <FriendsChatMessageContent content={message.message} imageAlt={t('community.imageAttachment')} />
+                      </div>
+                    ))}
+                  </div>
+                  <form className="game-player-community__form" onSubmit={sendCommunityMessage}>
+                    <textarea
+                      value={communityDraft}
+                      onChange={(event) => setCommunityDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                          event.preventDefault();
+                          event.currentTarget.form?.requestSubmit();
+                        }
+                      }}
+                      placeholder={t('community.messagePlaceholder')}
+                      aria-label={t('community.messagePlaceholder')}
+                      maxLength={2000}
+                      rows={2}
+                      title={t('community.messageKeyboardHint')}
+                    />
+                    <button type="submit" className="btn btn-primary" disabled={communitySending || !communityDraft.trim()}>
+                      {t('community.send')}
+                    </button>
+                  </form>
+                </>
+              )}
+            </aside>
+          )}
         </div>
       )}
 

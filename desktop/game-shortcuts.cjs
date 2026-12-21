@@ -1,3 +1,5 @@
+const GAME_PLAYER_SHORTCUTS = ['Shift+F1', 'Shift+Alt+F1'];
+
 function shouldBlockGameRestartShortcut(input, gamePlayerActive) {
   return Boolean(
     gamePlayerActive
@@ -5,9 +7,16 @@ function shouldBlockGameRestartShortcut(input, gamePlayerActive) {
     && input.key === 'F1'
     && input.shift
     && !input.control
-    && !input.alt
     && !input.meta,
   );
+}
+
+function registerGamePlayerShortcuts(globalShortcut, onToggle) {
+  return GAME_PLAYER_SHORTCUTS.filter((shortcut) => globalShortcut.register(shortcut, onToggle));
+}
+
+function unregisterGamePlayerShortcuts(globalShortcut, shortcuts) {
+  shortcuts.forEach((shortcut) => globalShortcut.unregister(shortcut));
 }
 
 function shouldBlockDeveloperToolsShortcut(input) {
@@ -44,4 +53,6 @@ module.exports = {
   shouldBlockReloadOrFullscreenShortcut,
   shouldBlockCloseShortcut,
   shouldPreventGameWindowClose,
+  registerGamePlayerShortcuts,
+  unregisterGamePlayerShortcuts,
 };

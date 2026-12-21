@@ -9,6 +9,8 @@ const {
   shouldBlockReloadOrFullscreenShortcut,
   shouldBlockCloseShortcut,
   shouldPreventGameWindowClose,
+  registerGamePlayerShortcuts,
+  unregisterGamePlayerShortcuts,
 } = require('./game-shortcuts.cjs');
 const { loadAutoUpdater } = require('./updater-loader.cjs');
 const { createSplashHtml } = require('./splash.cjs');
@@ -32,13 +34,19 @@ const {
   resolveInstalledGameShortcut,
 } = require('./runtime-layout.cjs');
 
-test('blocks Shift+F1 only while the game player is active', () => {
+test('blocks Shift+F1 break-menu shortcuts only while the game player is active', () => {
   assert.equal(shouldBlockGameRestartShortcut({
     type: 'keyDown',
     key: 'F1',
     shift: true,
+  }, true), true);
+
+  assert.equal(shouldBlockGameRestartShortcut({
+    type: 'keyDown',
+    key: 'F1',
+    shift: true,
+    alt: true,
     control: false,
-    alt: false,
     meta: false,
   }, true), true);
 
@@ -63,6 +71,28 @@ test('blocks Shift+F1 only while the game player is active', () => {
     shift: true,
     control: true,
   }, true), false);
+});
+
+test('registers each available break-menu shortcut and unregisters only registered shortcuts', () => {
+  const attempted = [];
+  const registered = [];
+  const unregistered = [];
+  const globalShortcut = {
+    register: (shortcut) => {
+      attempted.push(shortcut);
+      if (shortcut === 'Shift+Alt+F1') return false;
+      registered.push(shortcut);
+      return true;
+    },
+    unregister: (shortcut) => unregistered.push(shortcut),
+  };
+  const active = registerGamePlayerShortcuts(globalShortcut, () => {});
+
+  assert.deepEqual(attempted, ['Shift+F1', 'Shift+Alt+F1']);
+  assert.deepEqual(registered, ['Shift+F1']);
+  assert.deepEqual(active, ['Shift+F1']);
+  unregisterGamePlayerShortcuts(globalShortcut, active);
+  assert.deepEqual(unregistered, ['Shift+F1']);
 });
 
 test('prevents closing the game window except for authorized closes and application shutdown', () => {

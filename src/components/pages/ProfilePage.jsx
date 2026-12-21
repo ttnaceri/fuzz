@@ -67,6 +67,7 @@ export default function ProfilePage() {
           label={t('profile.avatar')}
           value={user?.avatar_url || user?.avatarUrl || user?.profile_image || user?.photo_url || ''}
           onChange={saveAvatar}
+          cropSquare
         />
       </div>
 

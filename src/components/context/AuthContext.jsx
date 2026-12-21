@@ -55,6 +55,13 @@ function clearStoredAuth(source, auth) {
   }
 }
 
+function closeDesktopGameWindow() {
+  if (typeof window === 'undefined' || !window.fuzzDesktop?.closeGameWindow) return;
+  window.fuzzDesktop.closeGameWindow().catch((error) => {
+    console.error('[desktop] Could not close the game window:', error);
+  });
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);

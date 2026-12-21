@@ -6,6 +6,7 @@ import ProtectedRoute from './common/ProtectedRoute.jsx';
 
 // --- PUBLIC PAGES ---
 import HomePage from './pages/HomePage.jsx';
+import AiPage from './pages/AiPage.jsx';
 import StorePage from './pages/StorePage.jsx';
 import CategoriesPage from './pages/CategoriesPage.jsx';
 import NewReleasesPage from './pages/NewReleasesPage.jsx';
@@ -154,6 +155,7 @@ export const router = createBrowserRouter([
     element: <MainLayout />,
     children: [
       { index: true, element: <HomePage /> },
+      { path: 'ai', element: <ProtectedRoute><AiPage /></ProtectedRoute> },
       { path: 'setup', element: <SetupPage /> },
       { path: 'store', element: <StorePage /> },
       { path: 'marketplace', element: <MarketplacePage /> },

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import aiApp from './aiIndex.js';
 import userApp from './userIndex.js';
 import friendsApp from './friendsIndex.js';
 import adminApp, { getTargetUserManageError } from './adminIndex.js';
@@ -2207,6 +2208,7 @@ app.route('/fuzz/api', marketplaceApp);
 app.route('/fuzz/api', registerAuth);
 app.route('/fuzz/api', resetAuth);
 app.route('/fuzz/api/auth/secure/mobile-approvals', secureMobileApprovals);
+app.route('/fuzz/api/ai', aiApp);
 app.route('/fuzz/api/v1', integrationApp);
 
 // ==========================================

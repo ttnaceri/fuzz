@@ -10,6 +10,9 @@
 		"crons": ["0 * * * *"]
 	},
 	"upload_source_maps": true,
+	"ai": {
+		"binding": "AI"
+	},
 	"durable_objects": {
 		"bindings": [
 			{

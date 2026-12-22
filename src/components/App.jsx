@@ -332,25 +332,6 @@ export default function App() {
                       Loading Fuzz Vision intro…
                     </div>
                   )}
-                  <button
-                    type="button"
-                    aria-label="Exit Fuzz Vision"
-                    onClick={() => requestFuzzVisionMode(false)}
-                    style={{
-                      position: 'absolute',
-                      top: '1rem',
-                      right: '1rem',
-                      zIndex: 1,
-                      padding: '0.6rem 0.9rem',
-                      color: '#fff',
-                      background: 'rgba(16, 11, 10, 0.8)',
-                      border: '1px solid #6a3428',
-                      borderRadius: 8,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Exit Fuzz Vision
-                  </button>
                   {visionPlaybackError && (
                     <div role="alert" style={{
                       position: 'absolute',

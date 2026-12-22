@@ -21,6 +21,7 @@ export default function MainLayout() {
   const [chatNotification, setChatNotification] = useState(null);
   const currentPath = location.pathname.replace(/\/+$/, '') || '/';
   const showGameFilterBar = currentPath === '/store' || currentPath === '/marketplace';
+  const showFooter = currentPath !== '/friends/new-chat' && !currentPath.startsWith('/friends/chat/');
 
   useEffect(() => {
     if (!user?.id) {
@@ -125,7 +126,7 @@ export default function MainLayout() {
           <span style={{ display: 'block', marginTop: '0.35rem', color: '#d7cecb' }}>{chatNotification.message}</span>
         </button>
       )}
-      <Footer />
+      {showFooter && <Footer />}
       
       {/* BottomNav o'zi App bo'lmasa ko'rinmaydi */}
       <BottomNav />

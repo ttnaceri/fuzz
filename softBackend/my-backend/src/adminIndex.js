@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   actorCanGrantRolePermissions,
+  getAdminPermission,
   isAdminRole,
   parseRolePermissions,
   ROLE_PERMISSION_KEYS,
@@ -80,6 +81,112 @@ const normalizePermissions = (permissions) => (
   Array.isArray(permissions) ? [...new Set(permissions)] : []
 );
 const permissionsAreValid = (permissions) => permissions.every((permission) => ROLE_PERMISSION_KEYS.includes(permission));
+
+function routeMatches(routePath, requestPath) {
+  const pattern = routePath.split('/').map((segment) => {
+    if (segment === '*') return '.*';
+    if (segment.startsWith(':')) return '[^/]+';
+    return segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }).join('/');
+  return new RegExp(`^${pattern}/?$`).test(requestPath);
+}
+
+function actorCanUseAdminRoute(actor, method, path) {
+  const permissions = getAdminPermission(`/fuzz/api${path}`, method);
+  return isAdminRole(actor?.role)
+    || (permissions.length > 0 && permissions.some((permission) => actor?.permissions?.includes(permission)));
+}
+
+export function getAssistantAdminRoutes(actor) {
+  return [...new Set(adminApp.routes
+    .filter(({ method, path }) => (
+      ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+      && path.startsWith('/admin/')
+      && (isAdminRole(actor?.role) || actorCanUseAdminRoute(actor, method, path))
+    ))
+    .map(({ method, path }) => `${method} ${path}`))]
+    .sort();
+}
+
+function validateAssistantAdminRequest({ actor, method, path }) {
+  if (
+    typeof path !== 'string'
+    || path.length > 512
+    || !path.startsWith('/admin/')
+    || path.includes('\\')
+    || path.includes('#')
+    || /(?:^|\/)\.\.?($|\/)/.test(path)
+    || /%2f|%5c/i.test(path)
+    || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+  ) {
+    return { response: new Response(JSON.stringify({ error: 'Admin API so‘rovi noto‘g‘ri.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    }) };
+  }
+
+  let url;
+  try {
+    url = new URL(path, 'https://fuzz.internal');
+  } catch {
+    return { response: new Response(JSON.stringify({ error: 'Admin API manzili noto‘g‘ri.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    }) };
+  }
+
+  const routeExists = adminApp.routes.some((route) => (
+    route.method === method && routeMatches(route.path, url.pathname)
+  ));
+  if (!routeExists) {
+    return { response: new Response(JSON.stringify({ error: 'Bu admin API mavjud emas.' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    }) };
+  }
+  if (!actorCanUseAdminRoute(actor, method, url.pathname)) {
+    return { response: new Response(JSON.stringify({ error: 'Bu admin API uchun ruxsat yo‘q.' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    }) };
+  }
+  return { url };
+}
+
+export function validateAssistantAdminApiRequest(request) {
+  return validateAssistantAdminRequest(request).response || null;
+}
+
+export async function dispatchAssistantAdminRequest(request) {
+  const { actor, env, method, body } = request;
+  const validation = validateAssistantAdminRequest(request);
+  if (validation.response) return validation.response;
+  const { url } = validation;
+  if (/^\/admin\/(?:all-games|games|bundles|promocodes)(?:\/|$)/.test(url.pathname)) {
+    try {
+      await ensureNumericGameIds(env.DB);
+    } catch (error) {
+      console.error('[game-id-migration] Failed to migrate game IDs for Fuzz AI:', error);
+      return new Response(JSON.stringify({ error: 'O‘yin IDlarini yangilashda xatolik' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  const internalApp = new Hono();
+  internalApp.use('*', async (c, next) => {
+    c.set('user', actor);
+    await next();
+  });
+  internalApp.route('/', adminApp);
+
+  return internalApp.request(url, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }, env);
+}
 
 async function ensureColumn(db, table, column, definition) {
   const columns = await db.prepare(`PRAGMA table_info(${table})`).all();

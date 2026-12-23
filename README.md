@@ -54,19 +54,24 @@ not run D1 migrations.
 
 ### Fuzz AI
 
-Fuzz AI runs only on the authenticated `super_admin` account and uses the Cloudflare Workers AI
-binding configured in `softBackend/my-backend/wrangler.jsonc`. It can list up to 100 regular users
-by Fuzz Login prefix, find one random user's public nickname, prepare a $2-per-user wallet credit
-for explicit confirmation, and search the game catalog for a locally installed game to remove.
-Wallet changes are never made until the super admin confirms the exact recipient list. Game removal
-is available only in Fuzz Desktop and deletes only Fuzz's installed files; account ownership and
-installations outside Fuzz are not affected.
+Fuzz AI is available to authenticated administrators and custom roles granted `use_ai`. It uses
+the Cloudflare Workers AI binding configured in `softBackend/my-backend/wrangler.jsonc` and can
+read or propose changes through registered admin API routes allowed by the actor's existing role
+permissions. GET requests use the existing route handlers; every POST, PUT, PATCH, and DELETE is
+shown as a proposal and requires explicit confirmation. GET routes that also perform cleanup
+(`/admin/users`, `/admin/events`, and `/admin/promocodes`) likewise require confirmation. The
+existing API handlers still enforce their own permission, validation, and target-user checks.
+Passwords, tokens, API secrets, contact details, and balances are not returned to the model, and
+secret fields are rejected in AI-generated request bodies. Payment-method API credentials must be
+managed in the admin panel. Wallet credits still require super-admin confirmation. Local game-file
+removal is available only in Fuzz Desktop and does not remove account ownership or installations
+outside Fuzz.
 
 Fuzz enforces its own limit of **10,000 AI chat requests per UTC day** in D1 before calling Workers
 AI; it resets at 00:00 UTC. This application limit is separate from Cloudflare's plan or provider
 usage limits, which may be different. Provider limits are reported without assuming a plan allowance
-or switching models. The AI usage and pending wallet-action tables are created automatically in D1
-and do not require a migration.
+or switching models. The AI usage and pending-action tables are created automatically in D1 and
+do not require a migration.
 
 `BOT_TOKEN` is an existing Worker secret used for the explicitly confirmed Break Menu
 Notepad-to-Telegram action; keep it in Cloudflare Worker secrets and never in Vite environment

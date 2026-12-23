@@ -29,15 +29,6 @@
   font-size: 0.85rem;
 }
 
-.fuzz-ai__badge {
-  flex: 0 0 auto;
-  padding: 6px 9px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  color: var(--color-text-muted);
-  font-size: 0.7rem;
-}
-
 .fuzz-ai__messages {
   display: flex;
   min-height: 0;
@@ -140,6 +131,18 @@
   display: inline-block;
   margin-top: 8px;
   color: var(--color-success);
+}
+
+.fuzz-ai__action-payload {
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px;
+  margin: 8px 0;
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .fuzz-ai__recipients {

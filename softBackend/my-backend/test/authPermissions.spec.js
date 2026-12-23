@@ -33,6 +33,7 @@ describe('role-based admin permissions', () => {
     expect(getAdminPermission('/fuzz/api/admin/games/123', 'DELETE')).toEqual(['manage_games']);
     expect(getAdminPermission('/fuzz/api/admin/console', 'POST')).toEqual(['manage_console']);
     expect(getAdminPermission('/fuzz/api/admin/pro-status', 'GET')).toEqual(['manage_pro_status']);
+    expect(getAdminPermission('/fuzz/api/admin/ai/chat', 'POST')).toEqual(['use_ai']);
     expect(getAdminPermission('/fuzz/api/admin/unmapped', 'GET')).toEqual([]);
   });
 
@@ -49,7 +50,7 @@ describe('role-based admin permissions', () => {
   });
 
   it('limits custom roles to valid permissions and prevents permission escalation', () => {
-    expect(parseRolePermissions('["manage_games","unknown"]')).toEqual(['manage_games']);
+    expect(parseRolePermissions('["manage_games","use_ai","unknown"]')).toEqual(['manage_games', 'use_ai']);
     expect(actorCanGrantRolePermissions(
       { role: 'user', permissions: ['manage_games'] },
       ['manage_games'],
@@ -58,6 +59,14 @@ describe('role-based admin permissions', () => {
       { role: 'user', permissions: ['manage_games'] },
       ['manage_games', 'manage_users'],
     )).toBe(false);
+    expect(actorCanGrantRolePermissions(
+      { role: 'user', permissions: [] },
+      ['use_ai'],
+    )).toBe(false);
+    expect(actorCanGrantRolePermissions(
+      { role: 'user', permissions: ['use_ai'] },
+      ['use_ai'],
+    )).toBe(true);
     expect(actorCanGrantRolePermissions(
       { role: 'admin', permissions: [] },
       ['manage_games', 'manage_users'],

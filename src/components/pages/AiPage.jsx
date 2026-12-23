@@ -16,6 +16,9 @@ export default function AiPage() {
   const inputRef = useRef(null);
   const endRef = useRef(null);
   const isSuperAdmin = user?.role === 'super_admin';
+  const canUseAi = user?.role === 'admin'
+    || isSuperAdmin
+    || user?.permissions?.includes('use_ai');
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
@@ -141,11 +144,11 @@ export default function AiPage() {
     );
   }
 
-  if (!isSuperAdmin) {
+  if (!canUseAi) {
     return (
       <section className="fuzz-ai">
         <h1>{text('title')}</h1>
-        <p>{text('superAdminOnly')}</p>
+        <p>{text('permissionRequired')}</p>
       </section>
     );
   }
@@ -162,7 +165,9 @@ export default function AiPage() {
 
       <div className="fuzz-ai__messages" role="log" aria-live="polite">
         {messages.length === 0 && (
-          <p className="fuzz-ai__welcome">{text('welcome')}</p>
+          <p className="fuzz-ai__welcome">
+            {text(isSuperAdmin ? 'welcome' : 'welcomeLimited')}
+          </p>
         )}
         {messages.map((message, messageIndex) => (
           <article
@@ -198,7 +203,7 @@ export default function AiPage() {
                     .replace('{count}', String(message.pendingAction.count))
                     .replace('{amount}', Number(message.pendingAction.totalAmount).toFixed(2))}
                 </p>
-                {message.actionStatus === 'pending' ? (
+                {message.actionStatus === 'pending' && isSuperAdmin ? (
                   <div className="fuzz-ai__actions">
                     <button
                       type="button"
@@ -218,6 +223,8 @@ export default function AiPage() {
                       {text('cancel')}
                     </button>
                   </div>
+                ) : message.actionStatus === 'pending' ? (
+                  <p>{text('walletSuperAdminOnly')}</p>
                 ) : (
                   <span className="fuzz-ai__action-status">
                     {message.actionStatus === 'completed'

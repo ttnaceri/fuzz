@@ -45,6 +45,7 @@ const ROUTE_PERMISSIONS = {
   '/admin/user-logs': 'manage_logs',
   '/admin/roles': 'manage_roles',
   '/admin/permissions': 'manage_permissions',
+  '/admin/ai': 'use_ai',
   '/admin/reports': 'view_dashboard',
   '/admin/account-help': 'view_dashboard',
 };
@@ -107,6 +108,7 @@ export default function AdminLayout() {
     { to: '/admin/user-logs', permission: 'manage_logs', labelKey: 'admin.userLogs', icon: 'fa-history' },
     { to: '/admin/roles', permission: 'manage_roles', labelKey: 'admin.roles', icon: 'fa-user-shield' },
     { to: '/admin/permissions', permission: 'manage_permissions', labelKey: 'admin.permissions', icon: 'fa-lock' },
+    { to: '/admin/ai', permission: 'use_ai', labelKey: 'header.aiTitle', icon: 'fa-wand-magic-sparkles' },
     { to: '/admin/account-help', permission: 'view_dashboard', labelKey: 'admin.accountHelpReports', icon: 'fa-life-ring', superAdminOnly: true },
   ];
   const canAccessCurrentRoute = hasPermission(getRoutePermission(location.pathname));

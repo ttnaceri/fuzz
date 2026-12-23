@@ -32,6 +32,7 @@ export const ROLE_PERMISSION_KEYS = [
   'manage_permissions',
   'manage_platform',
   'manage_console',
+  'use_ai',
 ];
 
 const roleSchemaPromises = new WeakMap();
@@ -117,6 +118,7 @@ export function getAdminPermission(path, method) {
     ['/fuzz/api/admin/pro-status', 'manage_pro_status'],
     ['/fuzz/api/admin/telegram', 'manage_telegram'],
     ['/fuzz/api/admin/console', 'manage_console'],
+    ['/fuzz/api/admin/ai', 'use_ai'],
     ['/fuzz/api/admin/logs', 'manage_logs'],
     ['/fuzz/api/admin/security-events', 'manage_logs'],
     ['/fuzz/api/admin/user-logs', 'manage_logs'],

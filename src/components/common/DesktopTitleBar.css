@@ -79,11 +79,6 @@
   background: #39221c;
 }
 
-.commonbar__ai-button {
-  gap: 0.4rem;
-  color: #ffb096;
-}
-
 .commonbar__about,
 .commonbar__community {
   position: relative;

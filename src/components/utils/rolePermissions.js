@@ -18,4 +18,5 @@ export const ROLE_PERMISSIONS = [
   { key: 'manage_permissions', label: 'Ruxsatlarni ko\'rish', operations: ['view'] },
   { key: 'manage_platform', label: 'Platforma moliyasini ko\'rish', operations: ['view'] },
   { key: 'manage_console', label: 'Admin console ishlatish', operations: ['execute'] },
+  { key: 'use_ai', labelKey: 'admin.useAiPermission', operations: ['execute'] },
 ];

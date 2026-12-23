@@ -87,13 +87,76 @@ describe('Fuzz AI admin actions', () => {
     expect(calls.find(({ sql }) => /INSERT INTO admin_ai_daily_usage/i.test(sql)).args).toContain(10_000);
   });
 
-  it('rejects non-super-admin requests before calling Workers AI', async () => {
+  it('rejects users without AI permission before calling Workers AI', async () => {
     const ai = { run: async () => { throw new Error('AI should not run'); } };
-    const app = createAuthorizedApp({ id: 'user-1', role: 'admin' }, { AI: ai });
+    const app = createAuthorizedApp({ id: 'user-1', role: 'user', permissions: [] }, { AI: ai });
     const response = await app.request('/admin/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: [{ role: 'user', content: 'Show users' }] }),
+    }, app.testEnv);
+
+    expect(response.status).toBe(403);
+  });
+
+  it('allows custom roles with use_ai while withholding wallet tools', async () => {
+    const { db } = createDb();
+    const ai = {
+      requests: [],
+      async run(_model, input) {
+        this.requests.push(input);
+        return { response: 'Salom, qanday yordam bera olaman?' };
+      },
+    };
+    const app = createAuthorizedApp(
+      { id: 'user-2', role: 'user', permissions: ['use_ai'] },
+      { DB: db, AI: ai },
+    );
+    const response = await app.request('/admin/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Salom' }] }),
+    }, app.testEnv);
+
+    expect(response.status).toBe(200);
+    expect(ai.requests[0].tools.map((tool) => tool.name)).not.toContain('prepare_wallet_credit');
+  });
+
+  it('allows built-in admins to use AI without granting wallet tools', async () => {
+    const { db } = createDb();
+    const ai = {
+      requests: [],
+      async run(_model, input) {
+        this.requests.push(input);
+        return { response: 'Salom, qanday yordam bera olaman?' };
+      },
+    };
+    const app = createAuthorizedApp({ id: 'admin-2', role: 'admin' }, { DB: db, AI: ai });
+    const response = await app.request('/admin/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Salom' }] }),
+    }, app.testEnv);
+
+    expect(response.status).toBe(200);
+    expect(ai.requests[0].tools.map((tool) => tool.name)).not.toContain('prepare_wallet_credit');
+  });
+
+  it('keeps wallet confirmation restricted to super admins', async () => {
+    const { db } = createDb([], {
+      id: 'action-1',
+      actor_user_id: 'user-2',
+      action_type: 'wallet_credit',
+      payload_json: '{}',
+      status: 'pending',
+      expires_at: Date.now() + 60_000,
+    });
+    const app = createAuthorizedApp(
+      { id: 'user-2', role: 'user', permissions: ['use_ai'] },
+      { DB: db },
+    );
+    const response = await app.request('/admin/ai/actions/action-1/confirm', {
+      method: 'POST',
     }, app.testEnv);
 
     expect(response.status).toBe(403);

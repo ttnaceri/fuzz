@@ -5,23 +5,6 @@ import { useLanguage } from '../context/useLanguage.js';
 import CommunityMenu from './CommunityMenu.jsx';
 import './DesktopTitleBar.css';
 
-function CommonBarAssistant({ onNavigate }) {
-  const { t } = useLanguage();
-  return (
-    <div className="commonbar__assistant">
-      <button
-        type="button"
-        className="commonbar__link commonbar__ai-button"
-        aria-label={t('header.aiTitle')}
-        onClick={() => onNavigate('/ai')}
-      >
-        <i className="fa-solid fa-wand-magic-sparkles" aria-hidden="true" />
-        <span>AI</span>
-      </button>
-    </div>
-  );
-}
-
 export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzVision }) {
   const { t } = useLanguage();
   const { user } = useAuth();
@@ -90,7 +73,6 @@ export default function DesktopTitleBar({ isFuzzVisionMode = false, onEnterFuzzV
             </div>
           )}
         </div>
-        <CommonBarAssistant onNavigate={(path) => router.navigate(path)} />
         <CommunityMenu isAuthenticated={Boolean(user)} onNavigate={(path) => router.navigate(path)} />
       </div>
       <div className="commonbar__controls">

@@ -138,8 +138,10 @@ describe('Fuzz AI translations', () => {
       'description',
       'checkingAccess',
       'loginRequired',
-      'superAdminOnly',
+      'permissionRequired',
       'welcome',
+      'welcomeLimited',
+      'walletSuperAdminOnly',
       'usersFound',
       'randomUser',
       'walletConfirmed',
@@ -171,6 +173,14 @@ describe('Fuzz AI translations', () => {
           `${language}.header.aiAssistant.${key} should be translated`,
         );
       }
+    }
+  });
+});
+
+describe('AI role permission translation', () => {
+  it('provides the permission label in every supported language', () => {
+    for (const language of ['uz', 'ru', 'en']) {
+      assert.ok(translations[language].admin.useAiPermission);
     }
   });
 });

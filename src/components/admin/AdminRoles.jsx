@@ -103,7 +103,7 @@ export default function AdminRoles() {
                   style={{ accentColor: '#8a1200' }}
                 />
                 <span>
-                  {p.label}
+                  {p.labelKey ? t(p.labelKey) : p.label}
                   <small style={{ display: 'block', color: '#92746d', marginTop: '0.2rem' }}>
                     {(p.operations || []).map((operation) => t(`admin.roleOperation${operation[0].toUpperCase()}${operation.slice(1)}`)).join(' · ')}
                   </small>

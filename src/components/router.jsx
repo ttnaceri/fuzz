@@ -158,7 +158,7 @@ export const router = createBrowserRouter([
     element: <MainLayout />,
     children: [
       { index: true, element: <HomePage /> },
-      { path: 'ai', element: <AiPage /> },
+      { path: 'ai', element: <Navigate to="/admin/ai" replace /> },
       { path: 'setup', element: <SetupPage /> },
       { path: 'store', element: <StorePage /> },
       { path: 'marketplace', element: <MarketplacePage /> },
@@ -252,6 +252,7 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <AdminDashboard /> },
+      { path: 'ai', element: <AiPage /> },
       { path: 'games', element: <AdminGames /> },
       { path: 'creator-requests', element: <AdminCreatorRequests /> },
       { path: 'addons', element: <AdminAddons /> },

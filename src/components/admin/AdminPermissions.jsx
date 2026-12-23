@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api } from '../services/api.js';
 import useToast from '../hooks/useToast.js';
+import { useLanguage } from '../context/useLanguage.js';
 import { ROLE_PERMISSIONS } from '../utils/rolePermissions.js';
 
 export default function AdminPermissions() {
   const [roles, setRoles] = useState([]);
   const { error: toastError } = useToast();
+  const { t } = useLanguage();
 
   useEffect(() => {
     api.get('/api/admin/roles')
@@ -39,7 +41,9 @@ export default function AdminPermissions() {
                 {(role.permissions || []).length
                   ? ROLE_PERMISSIONS
                     .filter((permission) => role.permissions.includes(permission.key))
-                    .map((permission) => permission.label)
+                    .map((permission) => (
+                      permission.labelKey ? t(permission.labelKey) : permission.label
+                    ))
                     .join(', ')
                   : 'Ruxsat berilmagan'}
               </td>

@@ -61,6 +61,8 @@ permissions. GET requests use the existing route handlers; every POST, PUT, PATC
 shown as a proposal and requires explicit confirmation. GET routes that also perform cleanup
 (`/admin/users`, `/admin/events`, and `/admin/promocodes`) likewise require confirmation. The
 existing API handlers still enforce their own permission, validation, and target-user checks.
+Authorized user managers and dashboard viewers get exact account, regular-user, and recent-activity
+counts directly from the database, without loading the user list.
 Passwords, tokens, API secrets, contact details, and balances are not returned to the model, and
 secret fields are rejected in AI-generated request bodies. Payment-method API credentials must be
 managed in the admin panel. Wallet credits still require super-admin confirmation. Local game-file

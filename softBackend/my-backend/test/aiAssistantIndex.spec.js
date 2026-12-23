@@ -87,6 +87,9 @@ function createDb(users = [], action = null, batchChanges = [1, 2, 1], dailyUsag
         async first() {
           calls.push({ sql, args });
           if (/admin_ai_daily_usage/i.test(sql)) return dailyUsage;
+          if (/AS total_accounts/i.test(sql)) {
+            return { total_accounts: 7, regular_users: 6, active_users: 2 };
+          }
           if (/FROM users/i.test(sql) && /lower\(trim\(COALESCE\(fuzz_login/i.test(sql)) {
             return users.find(
               ({ fuzz_login }) => String(fuzz_login || '').trim().toLowerCase() === args[0],
@@ -148,6 +151,29 @@ describe('Fuzz AI admin API access', () => {
 });
 
 describe('Fuzz AI admin actions', () => {
+  it.each([
+    'salom menga barcha userlar sonini ko‘rsating',
+    'show me all users amount',
+  ])('answers user count questions from exact statistics without calling AI: %s', async (prompt) => {
+    const { db, calls } = createDb();
+    const app = createAuthorizedApp(admin, { DB: db });
+    const response = await app.request('/admin/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] }),
+    }, app.testEnv);
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result).toMatchObject({
+      message: 'Fuzz statistikasi: jami 7 ta hisob mavjud. Shundan 6 tasi oddiy foydalanuvchi. So‘nggi 5 daqiqada faol: 2 ta.',
+      userStatistics: { totalAccounts: 7, regularUsers: 6, activeUsers: 2 },
+    });
+    expect(calls.some(({ sql }) => /AS total_accounts/i.test(sql))).toBe(true);
+    expect(calls.some(({ sql }) => /admin_ai_daily_usage/i.test(sql))).toBe(false);
+    expect(calls.some(({ sql }) => /FROM users/i.test(sql) && /first_password_codes/i.test(sql))).toBe(false);
+  });
+
   it('stops at the server-side daily request cap before calling Workers AI', async () => {
     const { db, calls } = createDb([], null, undefined, null);
     const ai = { run: async () => { throw new Error('AI should not run'); } };
@@ -207,6 +233,7 @@ describe('Fuzz AI admin actions', () => {
     expect(toolNames).not.toContain('list_users_by_login_prefix');
     expect(toolNames).not.toContain('find_random_user');
     expect(toolNames).not.toContain('find_games_to_uninstall');
+    expect(toolNames).not.toContain('get_user_statistics');
     const apiTool = ai.requests[0].tools.find(({ function: tool }) => (
       tool.name === 'admin_api_request'
     ));
@@ -476,7 +503,9 @@ describe('Fuzz AI admin actions', () => {
     });
     expect(calls.some(({ sql }) => /UPDATE users SET balance/i.test(sql))).toBe(false);
     expect(ai.requests[0].model).toBe('@cf/zai-org/glm-4.7-flash');
-    expect(ai.requests[0].input.tools[0]).toMatchObject({
+    expect(ai.requests[0].input.tools.find(({ function: tool }) => (
+      tool.name === 'list_users_by_login_prefix'
+    ))).toMatchObject({
       type: 'function',
       function: {
         name: 'list_users_by_login_prefix',

@@ -17,15 +17,29 @@ function makeToolCallingAi(toolName, argumentsValue) {
   let sentToolCall = false;
   return {
     requests: [],
-    async run(_model, input) {
-      this.requests.push(input);
+    async run(model, input) {
+      this.requests.push({ model, input });
       if (!sentToolCall) {
         sentToolCall = true;
         return {
-          tool_calls: [{ name: toolName, arguments: argumentsValue }],
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{
+                id: 'call-1',
+                type: 'function',
+                function: { name: toolName, arguments: JSON.stringify(argumentsValue) },
+              }],
+            },
+          }],
         };
       }
-      return { response: 'Taklif tayyor. Tasdiqlashni kutmoqda.' };
+      return {
+        choices: [{
+          message: { role: 'assistant', content: 'Taklif tayyor. Tasdiqlashni kutmoqda.' },
+        }],
+      };
     },
   };
 }
@@ -49,11 +63,30 @@ function createDb(users = [], action = null, batchChanges = [1, 2, 1], dailyUsag
         },
         async all() {
           calls.push({ sql, args });
+          if (/lower\(trim\(COALESCE\(username/i.test(sql)) {
+            return {
+              results: users
+                .filter(({ username }) => String(username || '').trim().toLowerCase() === args[0])
+                .slice(0, 2),
+            };
+          }
+          if (/lower\(COALESCE\(fuzz_login/i.test(sql) && /LIKE \?/i.test(sql)) {
+            return {
+              results: users
+                .filter(({ fuzz_login }) => String(fuzz_login || '').toLowerCase().startsWith(args[0].slice(0, -1)))
+                .slice(0, args[1]),
+            };
+          }
           return { results: users };
         },
         async first() {
           calls.push({ sql, args });
           if (/admin_ai_daily_usage/i.test(sql)) return dailyUsage;
+          if (/FROM users/i.test(sql) && /lower\(trim\(COALESCE\(fuzz_login/i.test(sql)) {
+            return users.find(
+              ({ fuzz_login }) => String(fuzz_login || '').trim().toLowerCase() === args[0],
+            ) || null;
+          }
           return action;
         },
       };
@@ -105,7 +138,11 @@ describe('Fuzz AI admin actions', () => {
       requests: [],
       async run(_model, input) {
         this.requests.push(input);
-        return { response: 'Salom, qanday yordam bera olaman?' };
+        return {
+          choices: [{
+            message: { role: 'assistant', content: 'Salom, qanday yordam bera olaman?' },
+          }],
+        };
       },
     };
     const app = createAuthorizedApp(
@@ -119,7 +156,10 @@ describe('Fuzz AI admin actions', () => {
     }, app.testEnv);
 
     expect(response.status).toBe(200);
-    expect(ai.requests[0].tools.map((tool) => tool.name)).not.toContain('prepare_wallet_credit');
+    expect(await response.json()).toMatchObject({
+      message: 'Salom, qanday yordam bera olaman?',
+    });
+    expect(ai.requests[0].tools.map((tool) => tool.function.name)).not.toContain('prepare_wallet_credit');
   });
 
   it('allows built-in admins to use AI without granting wallet tools', async () => {
@@ -128,7 +168,11 @@ describe('Fuzz AI admin actions', () => {
       requests: [],
       async run(_model, input) {
         this.requests.push(input);
-        return { response: 'Salom, qanday yordam bera olaman?' };
+        return {
+          choices: [{
+            message: { role: 'assistant', content: 'Salom, qanday yordam bera olaman?' },
+          }],
+        };
       },
     };
     const app = createAuthorizedApp({ id: 'admin-2', role: 'admin' }, { DB: db, AI: ai });
@@ -139,7 +183,7 @@ describe('Fuzz AI admin actions', () => {
     }, app.testEnv);
 
     expect(response.status).toBe(200);
-    expect(ai.requests[0].tools.map((tool) => tool.name)).not.toContain('prepare_wallet_credit');
+    expect(ai.requests[0].tools.map((tool) => tool.function.name)).not.toContain('prepare_wallet_credit');
   });
 
   it('keeps wallet confirmation restricted to super admins', async () => {
@@ -188,13 +232,29 @@ describe('Fuzz AI admin actions', () => {
       nicknames: ['racer', 'raven'],
     });
     expect(calls.some(({ sql }) => /UPDATE users SET balance/i.test(sql))).toBe(false);
-    expect(ai.requests[0].tools[0]).toMatchObject({
-      name: 'list_users_by_login_prefix',
-      parameters: { type: 'object' },
+    expect(ai.requests[0].model).toBe('@cf/zai-org/glm-4.7-flash');
+    expect(ai.requests[0].input.tools[0]).toMatchObject({
+      type: 'function',
+      function: {
+        name: 'list_users_by_login_prefix',
+        parameters: { type: 'object' },
+      },
     });
-    expect(ai.requests[0].tools[0].function).toBeUndefined();
-    expect(ai.requests[1].messages).toContainEqual({
+    expect(ai.requests[1].input.messages).toContainEqual({
+      role: 'assistant',
+      content: null,
+      tool_calls: [{
+        id: 'call-1',
+        type: 'function',
+        function: {
+          name: 'prepare_wallet_credit',
+          arguments: JSON.stringify({ prefix: 'R', limit: 100 }),
+        },
+      }],
+    });
+    expect(ai.requests[1].input.messages).toContainEqual({
       role: 'tool',
+      tool_call_id: 'call-1',
       content: JSON.stringify({
         status: 'confirmation_required',
         amountPerUser: 2,
@@ -203,6 +263,69 @@ describe('Fuzz AI admin actions', () => {
         nicknames: ['racer', 'raven'],
       }),
     });
+  });
+
+  it('prepares a $2 proposal for one exact Fuzz login', async () => {
+    const { db, calls } = createDb([
+      { id: 'user-casper', fuzz_login: 'CASPERRR', username: 'Casper' },
+      { id: 'user-cassie', fuzz_login: 'cassie', username: 'Cassie' },
+    ]);
+    const ai = makeToolCallingAi('prepare_wallet_credit', { user: 'CASPERRR' });
+    const app = createAuthorizedApp(admin, { DB: db, AI: ai });
+    const response = await app.request('/admin/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'CASPERRR balansiga 2 dollar qo‘sh' }] }),
+    }, app.testEnv);
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.pendingAction).toMatchObject({
+      amountPerUser: 2,
+      count: 1,
+      totalAmount: 2,
+      nicknames: ['CASPERRR'],
+    });
+    expect(calls.some(({ sql }) => /UPDATE users SET balance/i.test(sql))).toBe(false);
+    expect(ai.requests[0].input).toMatchObject({
+      max_completion_tokens: 512,
+      chat_template_kwargs: { enable_thinking: false },
+    });
+    expect(ai.requests[0].input.tools.find(({ function: definition }) => (
+      definition.name === 'prepare_wallet_credit'
+    )).function.parameters.properties.user).toBeDefined();
+  });
+
+  it('confirms an exact-user proposal only for its single matching account', async () => {
+    const action = {
+      id: 'action-exact',
+      actor_user_id: admin.id,
+      action_type: 'wallet_credit',
+      payload_json: JSON.stringify({
+        amountPerUser: 2,
+        userIdentifier: 'casperrr',
+        userIds: ['user-casper'],
+      }),
+      status: 'pending',
+      expires_at: Date.now() + 60_000,
+    };
+    const { db, calls } = createDb([], action, [1, 1, 1]);
+    const app = createAuthorizedApp(admin, { DB: db });
+    const response = await app.request('/admin/ai/actions/action-exact/confirm', {
+      method: 'POST',
+    }, app.testEnv);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      creditedUsers: 1,
+      amountPerUser: 2,
+      totalAmount: 2,
+    });
+    const creditQuery = calls.find(({ sql }) => /UPDATE users\s+SET balance/i.test(sql));
+    expect(creditQuery.sql).toContain("lower(trim(COALESCE(username, ''))) = ?");
+    expect(creditQuery.sql).not.toContain(' LIKE ?');
+    expect(creditQuery.args).toContain('casperrr');
   });
 
   it('confirms a 100-user credit without exceeding D1 binding limits', async () => {

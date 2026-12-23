@@ -42,6 +42,7 @@ async function request(method, path, {
   signal: externalSignal,
   retryOnNetworkError = false,
   keepalive = false,
+  timeoutMs = config.requestTimeout || 15000,
 } = {}) {
   const url = buildUrl(path, params);
   const controller = new AbortController();
@@ -55,7 +56,7 @@ async function request(method, path, {
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, config.requestTimeout || 15000);
+  }, timeoutMs);
 
   const finalHeaders = { 'Accept': 'application/json', ...headers };
   const authToken = storage.getAuth()?.token || storage.getAuthSession()?.token;

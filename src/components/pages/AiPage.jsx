@@ -41,7 +41,7 @@ export default function AiPage() {
           role,
           content: text,
         })),
-      });
+      }, { timeoutMs: 60_000 });
       setMessages((current) => [...current, {
         role: 'assistant',
         content: result.message,

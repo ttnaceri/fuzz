@@ -926,6 +926,22 @@ adminApp.put('/admin/multiplayer-backends/:id', async (c) => {
   }
 });
 
+adminApp.delete('/admin/multiplayer-backends/:id', async (c) => {
+  try {
+    await ensureMultiplayerBackendTable(c.env.DB);
+    const result = await c.env.DB.prepare(
+      'DELETE FROM multiplayer_backends WHERE id = ?',
+    ).bind(c.req.param('id')).run();
+    if (result.meta?.changes !== 1) {
+      return c.json({ error: 'Multiplayer backend topilmadi' }, 404);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin-multiplayer] Failed to delete backend:', error);
+    return c.json({ error: 'Multiplayer backendni o‘chirib bo‘lmadi' }, 500);
+  }
+});
+
 adminApp.post('/admin/games', async (c) => {
   try {
     const id = await generateUniqueGameId(c.env.DB);

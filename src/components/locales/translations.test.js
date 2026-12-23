@@ -131,6 +131,26 @@ describe('Admin user deletion translations', () => {
   });
 });
 
+describe('Multiplayer backend management translations', () => {
+  it('provides edit, delete, confirmation, and result messages in every language', () => {
+    const keys = [
+      'multiplayerEdit',
+      'multiplayerCancel',
+      'multiplayerUpdateError',
+      'multiplayerDelete',
+      'multiplayerDeleteConfirm',
+      'multiplayerDeleted',
+      'multiplayerDeleteError',
+    ];
+
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of keys) {
+        assert.ok(translations[language].admin[key], `${language}.admin.${key} should be translated`);
+      }
+    }
+  });
+});
+
 describe('Fuzz AI translations', () => {
   it('provides all assistant interface messages in every supported language', () => {
     const keys = [

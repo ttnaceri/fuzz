@@ -32,6 +32,8 @@ export default function AdminMultiplayerBackends() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [savingId, setSavingId] = useState('');
+  const [editingId, setEditingId] = useState('');
+  const [deletingId, setDeletingId] = useState('');
 
   const gamesWithoutBackend = useMemo(() => {
     const configuredIds = new Set(backends.map((backend) => String(backend.game_id)));
@@ -85,16 +87,44 @@ export default function AdminMultiplayerBackends() {
     const backendUrlValue = urlDrafts[backend.id] ?? backend.backend_url ?? '';
     setSavingId(backend.id);
     try {
-      const result = await api.put(`/api/admin/multiplayer-backends/${encodeURIComponent(backend.id)}`, {
+      await api.put(`/api/admin/multiplayer-backends/${encodeURIComponent(backend.id)}`, {
         backend_url: backendUrlValue,
       });
-      setUrlDrafts((current) => ({ ...current, [backend.id]: result.backend_url }));
+      setUrlDrafts((current) => {
+        const next = { ...current };
+        delete next[backend.id];
+        return next;
+      });
+      setEditingId('');
       success(t('admin.multiplayerUrlSaved'));
       await loadData();
     } catch (error) {
-      toastError(error.message || t('admin.multiplayerCreateError'));
+      toastError(error.message || t('admin.multiplayerUpdateError'));
     } finally {
       setSavingId('');
+    }
+  };
+
+  const handleDelete = async (backend) => {
+    const confirmMessage = t('admin.multiplayerDeleteConfirm')
+      .replace('{game}', backend.title || backend.game_id);
+    if (!window.confirm(confirmMessage)) return;
+
+    setDeletingId(backend.id);
+    try {
+      await api.delete(`/api/admin/multiplayer-backends/${encodeURIComponent(backend.id)}`);
+      setUrlDrafts((current) => {
+        const next = { ...current };
+        delete next[backend.id];
+        return next;
+      });
+      if (editingId === backend.id) setEditingId('');
+      success(t('admin.multiplayerDeleted'));
+      await loadData();
+    } catch (error) {
+      toastError(error.message || t('admin.multiplayerDeleteError'));
+    } finally {
+      setDeletingId('');
     }
   };
 
@@ -167,24 +197,74 @@ export default function AdminMultiplayerBackends() {
           <p style={{ color: '#b9a6a2', margin: '0.4rem 0' }}>
             {t('admin.multiplayerStatus')}: {backend.status}
           </p>
-          <label style={{ display: 'block', marginTop: '0.7rem', color: '#b9a6a2' }}>
-            {t('admin.multiplayerBackendUrl')}
-            <input
-              type="url"
-              maxLength={2048}
-              value={urlDrafts[backend.id] ?? backend.backend_url ?? ''}
-              onChange={(event) => setUrlDrafts((current) => ({ ...current, [backend.id]: event.target.value }))}
-              style={{ ...fieldStyle, marginTop: '0.3rem' }}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => handleSaveUrl(backend)}
-            disabled={Boolean(savingId)}
-            style={{ marginTop: '0.6rem', padding: '0.65rem 1rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-          >
-            {savingId === backend.id ? t('common.loading') : t('admin.multiplayerSaveUrl')}
-          </button>
+          {editingId === backend.id ? (
+            <>
+              <label htmlFor={`multiplayer-backend-url-${backend.id}`} style={{ display: 'block', marginTop: '0.7rem', color: '#b9a6a2' }}>
+                {t('admin.multiplayerBackendUrl')}
+                <input
+                  id={`multiplayer-backend-url-${backend.id}`}
+                  type="url"
+                  maxLength={2048}
+                  value={urlDrafts[backend.id] ?? backend.backend_url ?? ''}
+                  onChange={(event) => setUrlDrafts((current) => ({ ...current, [backend.id]: event.target.value }))}
+                  style={{ ...fieldStyle, marginTop: '0.3rem' }}
+                  disabled={Boolean(savingId || deletingId)}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem' }}>
+                <button
+                  type="button"
+                  onClick={() => handleSaveUrl(backend)}
+                  disabled={Boolean(savingId || deletingId)}
+                  style={{ padding: '0.65rem 1rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                >
+                  {savingId === backend.id ? t('common.loading') : t('admin.multiplayerSaveUrl')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId('');
+                    setUrlDrafts((current) => {
+                      const next = { ...current };
+                      delete next[backend.id];
+                      return next;
+                    });
+                  }}
+                  disabled={Boolean(savingId || deletingId)}
+                  style={{ padding: '0.65rem 1rem', backgroundColor: '#4a3935', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                >
+                  {t('admin.multiplayerCancel')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p style={{ color: '#b9a6a2', margin: '0.7rem 0', overflowWrap: 'anywhere' }}>
+                {t('admin.multiplayerBackendUrl')}: <code>{backend.backend_url || '—'}</code>
+              </p>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(backend.id);
+                    setUrlDrafts((current) => ({ ...current, [backend.id]: backend.backend_url || '' }));
+                  }}
+                  disabled={Boolean(editingId || savingId || deletingId)}
+                  style={{ padding: '0.65rem 1rem', backgroundColor: '#8a1200', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                >
+                  {t('admin.multiplayerEdit')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(backend)}
+                  disabled={Boolean(savingId || deletingId)}
+                  style={{ padding: '0.65rem 1rem', backgroundColor: '#4b2020', color: '#fff', border: '1px solid #a74444', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                >
+                  {deletingId === backend.id ? t('common.loading') : t('admin.multiplayerDelete')}
+                </button>
+              </div>
+            </>
+          )}
         </section>
       ))}
 

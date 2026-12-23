@@ -17,6 +17,7 @@ describe('API route mounting', () => {
     ['POST', '/fuzz/api/admin/ai/chat'],
     ['POST', '/fuzz/api/admin/ai/actions/example-action/confirm'],
     ['POST', '/fuzz/api/admin/ai/actions/example-action/cancel'],
+    ['DELETE', '/fuzz/api/admin/multiplayer-backends/example-backend'],
     ['DELETE', '/fuzz/api/admin/bundles/example-bundle/games/example-game'],
     ['DELETE', '/fuzz/api/admin/users/example-user'],
     ['PATCH', '/fuzz/api/creator/notices/read-all'],

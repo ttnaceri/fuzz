@@ -1,10 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api.js';
 import { useLanguage } from '../context/useLanguage.js';
+import useToast from '../hooks/useToast.js';
 
 export default function AdminDashboard() {
   const { t } = useLanguage();
+  const { error: toastError } = useToast();
+  const lastStatsError = useRef('');
   const [stats, setStats] = useState({
     users: 0,
     activeUsers: 0,
@@ -21,8 +24,18 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     const loadStats = () => api.get('/api/admin/stats')
-      .then(data => { setStats(prev => ({ ...prev, ...data })); setLoading(false); })
-      .catch(() => setLoading(false));
+      .then(data => {
+        lastStatsError.current = '';
+        setStats(prev => ({ ...prev, ...data }));
+        setLoading(false);
+      })
+      .catch((requestError) => {
+        setLoading(false);
+        if (lastStatsError.current !== requestError.message) {
+          lastStatsError.current = requestError.message;
+          toastError(requestError.message);
+        }
+      });
 
     loadStats();
     const statsInterval = setInterval(loadStats, 30_000);
@@ -37,7 +50,7 @@ export default function AdminDashboard() {
         
         setStats(prev => ({ ...prev, totalStars, totalStarsUsd }));
       })
-      .catch(() => {});
+      .catch((requestError) => toastError(requestError.message));
 
     return () => clearInterval(statsInterval);
   }, []);

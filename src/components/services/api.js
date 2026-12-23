@@ -1,25 +1,13 @@
 import { config } from '../config/config.js';
 import { storage } from '../utils/storage.js';
+import { ApiError, getApiErrorMessage } from '../utils/apiError.js';
+import { normalizeApiPath } from '../utils/apiPath.js';
 
-export class ApiError extends Error {
-  constructor(message, { status = 0, code = 'API_ERROR', details = null } = {}) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.code = code;
-    this.details = details;
-  }
-}
+export { ApiError };
 
 function buildUrl(path, params) {
   const base = config.apiBaseUrl ? config.apiBaseUrl.replace(/\/+$/, '') : '';
-  const prefix = config.apiPrefix || '';
-  let cleanPath = path.startsWith('/') ? path : `/${path}`;
-  
-  // Agar path allaqachon /api bilan boshlanmasa, qo'shamiz
-  if (!cleanPath.startsWith('/api') && !cleanPath.startsWith(prefix)) {
-    cleanPath = `/api${cleanPath}`;
-  }
+  const cleanPath = normalizeApiPath(path, config.apiPrefix || '');
   
   let url = `${base}${cleanPath}`;
   
@@ -41,7 +29,7 @@ function buildUrl(path, params) {
 function redactRequestBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return '';
   return Object.fromEntries(Object.entries(body).map(([key, value]) => (
-    /password|code|token|secret/i.test(key) ? [key, '[REDACTED]'] : [key, value]
+    /password|code|token|secret|messages/i.test(key) ? [key, '[REDACTED]'] : [key, value]
   )));
 }
 
@@ -51,12 +39,23 @@ async function request(method, path, {
   rawBody,
   responseType = 'json',
   headers = {},
+  signal: externalSignal,
   retryOnNetworkError = false,
   keepalive = false,
 } = {}) {
   const url = buildUrl(path, params);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), config.requestTimeout || 15000);
+  let timedOut = false;
+  const abortFromExternalSignal = () => controller.abort();
+  if (externalSignal?.aborted) {
+    controller.abort();
+  } else {
+    externalSignal?.addEventListener('abort', abortFromExternalSignal, { once: true });
+  }
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, config.requestTimeout || 15000);
 
   const finalHeaders = { 'Accept': 'application/json', ...headers };
   const authToken = storage.getAuth()?.token || storage.getAuthSession()?.token;
@@ -99,6 +98,7 @@ async function request(method, path, {
     }
 
     clearTimeout(timeout);
+    externalSignal?.removeEventListener('abort', abortFromExternalSignal);
     if (res.ok && responseType === 'blob') {
       return {
         blob: await res.blob(),
@@ -116,7 +116,7 @@ async function request(method, path, {
     }
 
     if (!res.ok) {
-      const errorMsg = data?.error || data?.message || `HTTP xato: ${res.status}`;
+      const errorMsg = getApiErrorMessage(data, res.status);
       throw new ApiError(errorMsg, { status: res.status, details: data });
     }
 
@@ -124,7 +124,9 @@ async function request(method, path, {
 
   } catch (err) {
     clearTimeout(timeout);
+    externalSignal?.removeEventListener('abort', abortFromExternalSignal);
     if (err.name === 'AbortError') {
+      if (externalSignal?.aborted && !timedOut) throw err;
       throw new ApiError('So\'rov vaqti tugadi (Timeout)', { code: 'TIMEOUT' });
     }
     if (err instanceof ApiError) throw err;

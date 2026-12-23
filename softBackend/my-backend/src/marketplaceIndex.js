@@ -1045,6 +1045,20 @@ marketplaceApp.get('/creator/notices', requireAuth, async (c) => {
   }
 });
 
+marketplaceApp.patch('/creator/notices/read-all', requireAuth, async (c) => {
+  try {
+    await ensureMarketplaceSchema(c.env.DB);
+    const result = await c.env.DB.prepare(`
+      UPDATE creator_notices SET read_at = CURRENT_TIMESTAMP
+      WHERE user_id = ? AND read_at IS NULL
+    `).bind(c.get('user').id).run();
+    return c.json({ success: true, updated: Number(result?.meta?.changes || 0) });
+  } catch (error) {
+    console.error('[creator] Could not mark all notices as read:', error?.message || error);
+    return c.json({ error: 'Bildirishnomalarni yangilab bo‘lmadi' }, 500);
+  }
+});
+
 marketplaceApp.patch('/creator/notices/:id/read', requireAuth, async (c) => {
   try {
     await ensureMarketplaceSchema(c.env.DB);

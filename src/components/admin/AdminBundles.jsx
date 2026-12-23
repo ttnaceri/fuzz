@@ -30,7 +30,13 @@ export default function AdminBundles() {
 
   const handleDelete = async (id) => {
     if (!window.confirm("Bundle'ni o'chirishni tasdiqlaysizmi?")) return;
-    try { await api.delete(`/api/admin/bundles/${id}`); success("O'chirildi"); loadBundles(); } catch { toastError("Xato"); }
+    try {
+      await api.delete(`/api/admin/bundles/${id}`);
+      success("O'chirildi");
+      loadBundles();
+    } catch (requestError) {
+      toastError(requestError.message || "Xato");
+    }
   };
 
   const handleEdit = (bundle) => setEditBundle({ ...bundle });
@@ -45,7 +51,7 @@ export default function AdminBundles() {
         discount: editBundle.discount
       });
       success("Saqlandi"); setEditBundle(null); loadBundles();
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   return (

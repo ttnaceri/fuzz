@@ -24,6 +24,11 @@ vi.mock('../src/utils/gameIds.js', () => ({
   resolveGameId: async (_db, gameId) => String(gameId),
 }));
 
+vi.mock('../src/utils/gameMetadata.js', () => ({
+  ensureGameArchiveUrlColumn: async () => {},
+  ensureGameReleaseDateColumn: async () => {},
+}));
+
 import userApp from '../src/userIndex.js';
 
 function createDb(changes = 1) {
@@ -92,5 +97,45 @@ describe('removing games from a user library', () => {
 
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: 'O‘yin akkauntda topilmadi' });
+  });
+
+  it('requires the account owner or an admin to read private account data', async () => {
+    for (const path of [
+      '/users/user-1/library',
+      '/users/user-1/owns/game-1',
+      '/users/user-1/wishlist',
+      '/users/user-1/payments',
+    ]) {
+      const response = await userApp.request(path, {}, { DB: createDb().db });
+      expect(response.status, path).toBe(401);
+    }
+  });
+
+  it('does not expose another user’s library', async () => {
+    const response = await userApp.request(
+      '/users/other-user/library',
+      {},
+      { DB: createDb().db, testUser: user },
+    );
+    expect(response.status).toBe(403);
+  });
+
+  it('returns a server error instead of an empty library when loading fails', async () => {
+    const db = {
+      prepare() {
+        return {
+          bind() { return this; },
+          async all() { throw new Error('database unavailable'); },
+        };
+      },
+    };
+    const response = await userApp.request(
+      '/users/user-1/library',
+      {},
+      { DB: db, testUser: user },
+    );
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Kutubxonani yuklab bo‘lmadi' });
   });
 });

@@ -12,6 +12,7 @@ import {
   normalizeGameInstallUrl,
 } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
+import { ensureProgressSchema } from './utils/progress.js';
 import { API_KEY_SCOPES, ensureApiKeyTable, hashApiKey, parseApiKeyScopes } from './utils/apiKeys.js';
 import {
   deleteExpiredPromoCodes,
@@ -231,7 +232,10 @@ adminApp.get('/admin/payments', async (c) => {
   try {
     const payments = await c.env.DB.prepare('SELECT * FROM payments ORDER BY created_at DESC').all();
     return c.json({ payments: payments.results || [] });
-  } catch (err) { return c.json({ payments: [] }); }
+  } catch (err) {
+    console.error('[admin/payments] Could not load payments:', err?.message || err);
+    return c.json({ error: 'To‘lovlarni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 // ==========================================
@@ -650,7 +654,10 @@ adminApp.get('/admin/companies', async (c) => {
   try {
     const companies = await c.env.DB.prepare('SELECT * FROM companies').all();
     return c.json({ companies: companies.results || [] });
-  } catch (err) { return c.json({ companies: [] }); }
+  } catch (err) {
+    console.error('[admin/companies] Could not load companies:', err?.message || err);
+    return c.json({ error: 'Kompaniyalarni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/companies', async (c) => {
@@ -1212,7 +1219,10 @@ adminApp.get('/admin/bundles', async (c) => {
   try {
     const bundles = await c.env.DB.prepare('SELECT * FROM bundles').all();
     return c.json({ bundles: bundles.results || [] });
-  } catch (err) { return c.json({ bundles: [] }); }
+  } catch (err) {
+    console.error('[admin/bundles] Could not load bundles:', err?.message || err);
+    return c.json({ error: 'Bundle’larni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/bundles', async (c) => {
@@ -1259,6 +1269,22 @@ adminApp.post('/admin/bundles/:id/games', async (c) => {
   } catch (err) { return c.json({ error: 'Server xatosi' }, 500); }
 });
 
+adminApp.delete('/admin/bundles/:id/games/:gameId', async (c) => {
+  try {
+    const gameId = await resolveGameId(c.env.DB, c.req.param('gameId'));
+    const result = await c.env.DB.prepare(
+      'DELETE FROM bundle_games WHERE bundle_id = ? AND game_id = ?',
+    ).bind(c.req.param('id'), gameId).run();
+    if (Number(result?.meta?.changes || 0) !== 1) {
+      return c.json({ error: 'Bundle ichidagi o‘yin topilmadi' }, 404);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin/bundles] Could not remove game from bundle:', error?.message || error);
+    return c.json({ error: 'O‘yinni bundle’dan olib tashlab bo‘lmadi' }, 500);
+  }
+});
+
 // ==========================================
 // EVENTS
 // ==========================================
@@ -1267,7 +1293,10 @@ adminApp.get('/admin/events', async (c) => {
     await c.env.DB.prepare('DELETE FROM events WHERE end_date < CURRENT_TIMESTAMP').run();
     const events = await c.env.DB.prepare('SELECT * FROM events').all();
     return c.json({ events: events.results || [] });
-  } catch (err) { return c.json({ events: [] }); }
+  } catch (err) {
+    console.error('[admin/events] Could not load events:', err?.message || err);
+    return c.json({ error: 'Tadbirlarni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/events', async (c) => {
@@ -1308,6 +1337,59 @@ adminApp.delete('/admin/events/:id', async (c) => {
     await c.env.DB.prepare('DELETE FROM events WHERE id = ?').bind(c.req.param('id')).run();
     return c.json({ success: true });
   } catch (err) { return c.json({ error: 'Xato: ' + err.message }, 500); }
+});
+
+adminApp.get('/admin/seasons', async (c) => {
+  try {
+    await ensureProgressSchema(c.env.DB);
+    const result = await c.env.DB.prepare(
+      'SELECT * FROM playtime_seasons ORDER BY starts_at DESC LIMIT 100',
+    ).all();
+    return c.json({ seasons: result.results || [] });
+  } catch (error) {
+    console.error('[admin-seasons] Could not load seasons:', error?.message || error);
+    return c.json({ error: 'Mavsumlar ro‘yxatini yuklab bo‘lmadi' }, 500);
+  }
+});
+
+adminApp.post('/admin/seasons', async (c) => {
+  try {
+    await ensureProgressSchema(c.env.DB);
+    const body = await c.req.json();
+    const titleUz = typeof body?.titleUz === 'string' ? body.titleUz.trim().slice(0, 120) : '';
+    const titleRu = typeof body?.titleRu === 'string' ? body.titleRu.trim().slice(0, 120) : '';
+    const titleEn = typeof body?.titleEn === 'string' ? body.titleEn.trim().slice(0, 120) : '';
+    const startsAt = Number(body?.startsAt);
+    const endsAt = Number(body?.endsAt);
+    const goalHours = Number(body?.goalHours);
+    if (!titleUz || !Number.isSafeInteger(startsAt) || !Number.isSafeInteger(endsAt)
+      || endsAt <= startsAt || endsAt - startsAt > 366 * 24 * 60 * 60 * 1000
+      || !Number.isFinite(goalHours) || goalHours <= 0 || goalHours > 1000) {
+      return c.json({ error: 'Mavsum nomi, sanalari yoki o‘yin vaqti noto‘g‘ri' }, 400);
+    }
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare(`
+      INSERT INTO playtime_seasons (id, title_uz, title_ru, title_en, starts_at, ends_at, goal_seconds)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(id, titleUz, titleRu, titleEn, startsAt, endsAt, Math.ceil(goalHours * 3600)).run();
+    return c.json({ id }, 201);
+  } catch (error) {
+    console.error('[admin-seasons] Could not create season:', error?.message || error);
+    return c.json({ error: 'Mavsumiy tadbir yaratilmadi' }, 500);
+  }
+});
+
+adminApp.delete('/admin/seasons/:id', async (c) => {
+  try {
+    await ensureProgressSchema(c.env.DB);
+    const result = await c.env.DB.prepare('DELETE FROM playtime_seasons WHERE id = ?')
+      .bind(c.req.param('id')).run();
+    if (!Number(result?.meta?.changes || 0)) return c.json({ error: 'Mavsum topilmadi' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[admin-seasons] Could not delete season:', error?.message || error);
+    return c.json({ error: 'Mavsumiy tadbir o‘chirilmadi' }, 500);
+  }
 });
 
 // ==========================================
@@ -1559,7 +1641,10 @@ adminApp.get('/admin/webhooks', async (c) => {
   try {
     const webhooks = await c.env.DB.prepare('SELECT * FROM webhooks').all();
     return c.json({ webhooks: webhooks.results || [] });
-  } catch (err) { return c.json({ webhooks: [] }); }
+  } catch (err) {
+    console.error('[admin/webhooks] Could not load webhooks:', err?.message || err);
+    return c.json({ error: 'Webhook’larni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/webhooks', async (c) => {
@@ -1587,7 +1672,10 @@ adminApp.get('/admin/backend', async (c) => {
   try {
     const services = await c.env.DB.prepare('SELECT * FROM backend_services').all();
     return c.json({ services: services.results || [] });
-  } catch (err) { return c.json({ services: [] }); }
+  } catch (err) {
+    console.error('[admin/backend] Could not load services:', err?.message || err);
+    return c.json({ error: 'Backend xizmatlarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/backend', async (c) => {
@@ -1679,7 +1767,10 @@ adminApp.get('/admin/rates', async (c) => {
   try {
     const rates = await c.env.DB.prepare('SELECT * FROM rates').all();
     return c.json({ rates: rates.results || [] });
-  } catch (err) { return c.json({ rates: [] }); }
+  } catch (err) {
+    console.error('[admin/rates] Could not load rates:', err?.message || err);
+    return c.json({ error: 'Valyuta kurslarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/rates', async (c) => {
@@ -1713,7 +1804,10 @@ adminApp.get('/admin/stars-rates', async (c) => {
   try {
     const rates = await c.env.DB.prepare('SELECT * FROM stars_rates').all();
     return c.json({ rates: rates.results || [] });
-  } catch (err) { return c.json({ rates: [] }); }
+  } catch (err) {
+    console.error('[admin/stars-rates] Could not load rates:', err?.message || err);
+    return c.json({ error: 'Stars kurslarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/stars-rates', async (c) => {
@@ -1742,7 +1836,10 @@ adminApp.get('/admin/payment-methods', async (c) => {
     await ensurePaymentMethodSchema(c.env.DB);
     const methods = await c.env.DB.prepare('SELECT * FROM payment_methods').all();
     return c.json({ methods: methods.results || [] });
-  } catch (err) { return c.json({ methods: [] }); }
+  } catch (err) {
+    console.error('[admin/payment-methods] Could not load methods:', err?.message || err);
+    return c.json({ error: 'To‘lov usullarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/payment-methods', async (c) => {
@@ -2018,14 +2115,20 @@ adminApp.get('/admin/telegram/users', async (c) => {
   try {
     const users = await c.env.DB.prepare('SELECT id, username, telegram_id, balance, created_at FROM users WHERE telegram_id IS NOT NULL').all();
     return c.json({ users: (users.results || []).map(u => ({ ...u, balance: round2(u.balance || 0) })) });
-  } catch (err) { return c.json({ users: [] }); }
+  } catch (err) {
+    console.error('[admin/telegram/users] Could not load users:', err?.message || err);
+    return c.json({ error: 'Telegram foydalanuvchilarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.get('/admin/telegram/messages', async (c) => {
   try {
     const messages = await c.env.DB.prepare('SELECT * FROM support_messages ORDER BY created_at DESC').all();
     return c.json({ messages: messages.results || [] });
-  } catch (err) { return c.json({ messages: [] }); }
+  } catch (err) {
+    console.error('[admin/telegram/messages] Could not load messages:', err?.message || err);
+    return c.json({ error: 'Telegram xabarlarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/telegram/reply', async (c) => {
@@ -2058,7 +2161,10 @@ adminApp.get('/admin/payment-requests', async (c) => {
       ORDER BY pr.created_at DESC
     `).all();
     return c.json({ requests: (requests.results || []).map(r => ({ ...r, amount_uzs: round2(r.amount_uzs || 0) })) });
-  } catch (err) { return c.json({ requests: [] }); }
+  } catch (err) {
+    console.error('[admin/payment-requests] Could not load requests:', err?.message || err);
+    return c.json({ error: 'To‘lov so‘rovlarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 // ==========================================
@@ -2072,7 +2178,10 @@ adminApp.get('/admin/payment-requests', async (c) => {
       ORDER BY pr.created_at DESC
     `).all();
     return c.json({ requests: (requests.results || []).map(r => ({ ...r, amount_uzs: round2(r.amount_uzs || 0) })) });
-  } catch (err) { return c.json({ requests: [] }); }
+  } catch (err) {
+    console.error('[admin/payment-requests] Could not load requests:', err?.message || err);
+    return c.json({ error: 'To‘lov so‘rovlarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 adminApp.post('/admin/payment-requests/approve', async (c) => {

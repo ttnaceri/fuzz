@@ -2,11 +2,12 @@ import { useState, useMemo } from 'react';
 import useGames from '../hooks/useGames.js';
 import GameGrid from '../common/GameGrid.jsx';
 import Loading from '../common/Loading.jsx';
+import ErrorState from '../common/ErrorState.jsx';
 import { useCart } from '../context/useCart.js';
 import { useLanguage } from '../context/useLanguage.js';
 
 export default function CategoriesPage() {
-  const { games, loading } = useGames(); // Barcha o'yinlar
+  const { games, loading, error, reload } = useGames(); // Barcha o'yinlar
   const { addItem } = useCart();
   const { t } = useLanguage();
   const [selectedGenres, setSelectedGenres] = useState([]);
@@ -45,7 +46,7 @@ export default function CategoriesPage() {
     <div className="page">
       <h1 className="page-title">{t('home.categories') || 'Kategoriyalar'}</h1>
 
-      {!loading && (
+      {!loading && !error && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '2rem' }}>
           {allGenres.map(genre => (
             <label
@@ -75,7 +76,9 @@ export default function CategoriesPage() {
         </div>
       )}
 
-      {loading ? <Loading /> : (
+      {loading ? <Loading /> : error ? (
+        <ErrorState message={error.message} onRetry={reload} />
+      ) : (
         filteredGames.length > 0 ? (
           <GameGrid games={filteredGames} onAddToCart={addItem} />
         ) : (

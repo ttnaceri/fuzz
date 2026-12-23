@@ -107,3 +107,70 @@ describe('Friends chat translations', () => {
     }
   });
 });
+
+describe('Recommendations and notification translations', () => {
+  it('provides recommendation and notification controls in every supported language', () => {
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of ['title', 'description', 'empty', 'addGames', 'loadError']) {
+        assert.ok(translations[language].recommendations[key], `${language}.recommendations.${key} should be translated`);
+      }
+      for (const key of ['allNotices', 'unreadNotices', 'readNotices', 'markAllRead', 'markAllReadSuccess']) {
+        assert.ok(translations[language].discover[key], `${language}.discover.${key} should be translated`);
+      }
+    }
+  });
+});
+
+describe('Admin user deletion translations', () => {
+  it('provides clear delete labels and irreversible-action confirmations in every language', () => {
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of ['deleteUser', 'deleteUserConfirm', 'deleteUserSuccess']) {
+        assert.ok(translations[language].admin[key], `${language}.admin.${key} should be translated`);
+      }
+    }
+  });
+});
+
+describe('Fuzz AI translations', () => {
+  it('provides all assistant interface messages in every supported language', () => {
+    const keys = [
+      'title',
+      'description',
+      'checkingAccess',
+      'loginRequired',
+      'superAdminOnly',
+      'welcome',
+      'usersFound',
+      'randomUser',
+      'walletConfirmed',
+      'gameNotInstalled',
+      'requestFailed',
+      'messageLabel',
+      'placeholder',
+      'send',
+      'thinking',
+      'safetyNote',
+      'walletProposalTitle',
+      'walletProposalDetails',
+      'processing',
+      'confirm',
+      'cancel',
+      'actionCompleted',
+      'actionCancelled',
+      'gameCandidates',
+      'noGamesFound',
+      'uninstall',
+      'desktopOnly',
+      'desktopOnlyShort',
+    ];
+
+    for (const language of ['uz', 'ru', 'en']) {
+      for (const key of keys) {
+        assert.ok(
+          translations[language].header.aiAssistant[key],
+          `${language}.header.aiAssistant.${key} should be translated`,
+        );
+      }
+    }
+  });
+});

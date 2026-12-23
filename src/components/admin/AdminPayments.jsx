@@ -12,7 +12,9 @@ export default function AdminPayments() {
   const { t } = useLanguage();
 
   const loadMethods = () => {
-    api.get('/api/admin/payment-methods').then(data => setMethods(data.methods || [])).catch(() => {});
+    api.get('/api/admin/payment-methods')
+      .then(data => setMethods(data.methods || []))
+      .catch((requestError) => toastError(requestError.message));
   };
 
   useEffect(() => { loadMethods(); }, []);
@@ -24,7 +26,7 @@ export default function AdminPayments() {
       success(t('admin.paymentProviderCreated'));
       loadMethods();
       setForm({ name: '', logo_url: '', api_url: '', enabled: 0, discount: 0, provider: '', api_key: '', api_secret: '', callback_url: '' });
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   const handleUpdate = async () => {
@@ -33,7 +35,7 @@ export default function AdminPayments() {
       success(t('admin.paymentProviderUpdated'));
       setEditMethod(null);
       loadMethods();
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   const handleDelete = async (id) => {
@@ -41,7 +43,7 @@ export default function AdminPayments() {
     try {
       await api.delete(`/api/admin/payment-methods/${id}`);
       success(t('admin.paymentProviderDeleted')); loadMethods();
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   return (

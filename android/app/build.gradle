@@ -7,6 +7,9 @@ def signingStoreFile = System.getenv('ANDROID_KEYSTORE_PATH')
 def signingStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
 def signingKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
 def signingKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def packageVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def versionParts = packageVersion.tokenize('.').collect { it.toInteger() }
+def packageVersionCode = versionParts[0] * 1000000 + versionParts[1] * 1000 + versionParts[2]
 
 android {
     namespace 'com.fuzz.client'
@@ -21,8 +24,8 @@ android {
         applicationId 'com.fuzz.client'
         minSdk 23
         targetSdk 35
-        versionCode providers.gradleProperty('versionCode').getOrElse('1').toInteger()
-        versionName providers.gradleProperty('versionName').getOrElse('0.4.0')
+        versionCode providers.gradleProperty('versionCode').map { it.toInteger() }.getOrElse(packageVersionCode)
+        versionName providers.gradleProperty('versionName').getOrElse(packageVersion)
     }
 
     kotlinOptions {

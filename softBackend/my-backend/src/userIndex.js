@@ -501,7 +501,7 @@ userApp.get('/console/users/suggestions', requireAuth, async (c) => {
   }
 });
 
-userApp.get('/users/:userId/library', async (c) => {
+userApp.get('/users/:userId/library', requireSelfOrAdmin('userId'), async (c) => {
   try {
     await ensureGameArchiveUrlColumn(c.env.DB);
     const library = await c.env.DB.prepare(`
@@ -510,10 +510,13 @@ userApp.get('/users/:userId/library', async (c) => {
       WHERE ul.user_id = ?
     `).bind(c.req.param('userId')).all();
     return c.json({ games: (library.results || []).map(stripUrl) });
-  } catch (err) { return c.json({ games: [] }); }
+  } catch (error) {
+    console.error('[user-library] Could not load library:', error?.message || error);
+    return c.json({ error: 'Kutubxonani yuklab bo‘lmadi' }, 500);
+  }
 });
 
-userApp.delete('/users/:userId/library/:gameId', async (c) => {
+userApp.delete('/users/:userId/library/:gameId', requireSelfOrAdmin('userId'), async (c) => {
   try {
     const user = await getAuthUser(c);
     const userId = c.req.param('userId');
@@ -534,14 +537,17 @@ userApp.delete('/users/:userId/library/:gameId', async (c) => {
 });
 
 // O'yin sotib olinganligini tekshirish
-userApp.get('/users/:userId/owns/:gameId', async (c) => {
+userApp.get('/users/:userId/owns/:gameId', requireSelfOrAdmin('userId'), async (c) => {
   try {
     const gameId = await resolveGameId(c.env.DB, c.req.param('gameId'));
     const owned = await c.env.DB.prepare(
       'SELECT * FROM user_library WHERE user_id = ? AND game_id = ?'
     ).bind(c.req.param('userId'), gameId).first();
     return c.json({ owned: !!owned });
-  } catch (err) { return c.json({ owned: false }); }
+  } catch (error) {
+    console.error('[game-ownership] Could not check ownership:', error?.message || error);
+    return c.json({ error: 'O‘yin egaligini tekshirib bo‘lmadi' }, 500);
+  }
 });
 
 userApp.post('/gifts/game', async (c) => {
@@ -811,7 +817,7 @@ userApp.post('/promocodes/redeem', async (c) => {
 });
 
 // WISHLIST API'LARI
-userApp.get('/users/:userId/wishlist', async (c) => {
+userApp.get('/users/:userId/wishlist', requireSelfOrAdmin('userId'), async (c) => {
   try {
     await ensureGameArchiveUrlColumn(c.env.DB);
     const wishlist = await c.env.DB.prepare(`
@@ -820,7 +826,10 @@ userApp.get('/users/:userId/wishlist', async (c) => {
       WHERE uw.user_id = ?
     `).bind(c.req.param('userId')).all();
     return c.json({ games: (wishlist.results || []).map(stripUrl) });
-  } catch (err) { return c.json({ games: [] }); }
+  } catch (error) {
+    console.error('[wishlist] Could not load wishlist:', error?.message || error);
+    return c.json({ error: 'Wishlist’ni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 userApp.post('/wishlist', async (c) => {
@@ -1304,7 +1313,10 @@ userApp.get('/games', async (c) => {
 
     const games = await c.env.DB.prepare(query).bind(...params).all();
     return c.json({ games: (games.results || []).map(stripUrl) });
-  } catch (err) { return c.json({ games: [] }); }
+  } catch (error) {
+    console.error('[games] Could not load catalog:', error?.message || error);
+    return c.json({ error: 'O‘yinlar katalogini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 // Public Games, Companies, Events
@@ -1317,7 +1329,10 @@ userApp.get('/games', async (c) => {
     if (companyId) { query += ' AND g.company_id = ?'; params.push(companyId); }
     const games = await c.env.DB.prepare(query).bind(...params).all();
     return c.json({ games: (games.results || []).map(stripUrl) });
-  } catch (err) { return c.json({ games: [] }); }
+  } catch (error) {
+    console.error('[games] Could not load catalog:', error?.message || error);
+    return c.json({ error: 'O‘yinlar katalogini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 userApp.get('/games/:id', async (c) => {
@@ -1339,7 +1354,10 @@ userApp.get('/companies', async (c) => {
   try {
     const companies = await c.env.DB.prepare('SELECT * FROM companies').all();
     return c.json({ companies: companies.results || [] });
-  } catch (err) { return c.json({ companies: [] }); }
+  } catch (error) {
+    console.error('[companies] Could not load companies:', error?.message || error);
+    return c.json({ error: 'Kompaniyalarni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 userApp.get('/events', async (c) => {
@@ -1347,7 +1365,10 @@ userApp.get('/events', async (c) => {
     await c.env.DB.prepare('DELETE FROM events WHERE end_date < CURRENT_TIMESTAMP').run();
     const events = await c.env.DB.prepare('SELECT * FROM events').all();
     return c.json({ events: events.results || [] });
-  } catch (err) { return c.json({ events: [] }); }
+  } catch (error) {
+    console.error('[events] Could not load events:', error?.message || error);
+    return c.json({ error: 'Tadbirlarni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 // Public: Bundle ichidagi o'yinlar
@@ -1360,14 +1381,20 @@ userApp.get('/bundles/:id/games', async (c) => {
       WHERE bg.bundle_id = ?
     `).bind(c.req.param('id')).all();
     return c.json({ games: (games.results || []).map(stripUrl) });
-  } catch (err) { return c.json({ games: [] }); }
+  } catch (error) {
+    console.error('[bundles] Could not load bundle games:', error?.message || error);
+    return c.json({ error: 'Bundle o‘yinlarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 userApp.get('/bundles', async (c) => {
   try {
     const bundles = await c.env.DB.prepare('SELECT * FROM bundles').all();
     return c.json({ bundles: bundles.results || [] });
-  } catch (err) { return c.json({ bundles: [] }); }
+  } catch (error) {
+    console.error('[bundles] Could not load bundles:', error?.message || error);
+    return c.json({ error: 'Bundle’larni yuklab bo‘lmadi' }, 500);
+  }
 });
 
 // PAYMENT REQUEST (KARTA ORQALI TO'LOV SO'ROVI)
@@ -1705,7 +1732,7 @@ userApp.get('/realtime/connect', async (c) => {
 
 userApp.route('/reseller', resellerApp);
 
-userApp.get('/users/:userId/payments', async (c) => {
+userApp.get('/users/:userId/payments', requireSelfOrAdmin('userId'), async (c) => {
   try {
     const userId = c.req.param('userId');
     const me = await getAuthUser(c);

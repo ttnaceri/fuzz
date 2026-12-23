@@ -17,15 +17,21 @@ export default function AddonsPage() {
   const [modType, setModType] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
+  const [wishlistIds, setWishlistIds] = useState(new Set());
   const [error, setError] = useState('');
+  const { success } = useToast();
 
   useEffect(() => {
     let active = true;
-    api.get('/api/addons')
-      .then((data) => {
+    Promise.all([
+      api.get('/api/addons'),
+      user ? api.get('/api/addons/wishlist') : Promise.resolve({ addons: [] }),
+    ])
+      .then(([data, wishlist]) => {
         if (!active) return;
         setAddons(data.addons || []);
         setGames(data.games || []);
+        setWishlistIds(new Set((wishlist.addons || []).map((addon) => String(addon.id))));
       })
       .catch((loadError) => {
         if (active) setError(loadError.message || t('common.error'));
@@ -34,7 +40,30 @@ export default function AddonsPage() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [t]);
+  }, [t, user?.id]);
+
+  const handleToggleWishlist = async (addon) => {
+    if (!user) {
+      navigate('/login', { state: { from: '/addons' } });
+      return;
+    }
+    setBusyId(addon.id);
+    try {
+      if (wishlistIds.has(String(addon.id))) {
+        await api.delete(`/api/addons/wishlist/${encodeURIComponent(addon.id)}`);
+        setWishlistIds((current) => new Set([...current].filter((id) => id !== String(addon.id))));
+        success(t('wishlist.removed'));
+      } else {
+        await api.post('/api/addons/wishlist', { addonId: addon.id });
+        setWishlistIds((current) => new Set([...current, String(addon.id)]));
+        success(t('wishlist.added'));
+      }
+    } catch (wishlistError) {
+      toastError(wishlistError.message || t('common.error'));
+    } finally {
+      setBusyId('');
+    }
+  };
 
   const handleDownload = async (addon) => {
     if (!user) {
@@ -98,14 +127,25 @@ export default function AddonsPage() {
                 <p>{addon.description}</p>
                 <small>{t('discover.modType')}: {addon.mod_type || 'other'}{addon.weapon_type ? ` · ${addon.weapon_type}` : ''}</small>
                 <small>{t('discover.itemId')}: <code>{addon.id}</code></small>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busyId === addon.id}
-                  onClick={() => handleDownload(addon)}
-                >
-                  {busyId === addon.id ? t('common.loading') : t('discover.download')}
-                </button>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busyId === addon.id}
+                    onClick={() => handleToggleWishlist(addon)}
+                    aria-label={t(wishlistIds.has(String(addon.id)) ? 'wishlist.removeAddon' : 'wishlist.addAddon')}
+                  >
+                    <i className={`fa-${wishlistIds.has(String(addon.id)) ? 'solid' : 'regular'} fa-heart`} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busyId === addon.id}
+                    onClick={() => handleDownload(addon)}
+                  >
+                    {busyId === addon.id ? t('common.loading') : t('discover.download')}
+                  </button>
+                </div>
               </div>
             </article>
           ))}

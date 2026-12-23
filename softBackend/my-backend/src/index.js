@@ -4,6 +4,7 @@ import userApp from './userIndex.js';
 import friendsApp from './friendsIndex.js';
 import adminApp, { getTargetUserManageError } from './adminIndex.js';
 import marketplaceApp from './marketplaceIndex.js';
+import progressApp from './progressIndex.js';
 import qrApp, { ensureQrTable, getSessionTtlSeconds, SESSION_MODES } from './qrAuth.js';
 import registerAuth, { ensureRegisterTable, verifyRegistrationToken } from './registerAuth.js';
 import resetAuth, { ensureResetTable } from './resetAuth.js';
@@ -29,6 +30,7 @@ import {
 import { ensureGameArchiveUrlColumn, ensureGameReleaseDateColumn } from './utils/gameMetadata.js';
 import { notifyWishlistDiscount } from './utils/wishlistDiscountNotifications.js';
 import integrationApp from './integrationIndex.js';
+import assistantApp from './aiAssistantIndex.js';
 import { deleteExpiredPromoCodes } from './utils/promoCodes.js';
 import { createNumericCode } from './utils/oneTimeTokens.js';
 import {
@@ -88,7 +90,7 @@ const corsMiddleware = cors({
     return backend && parseAllowedOrigins(backend.allowed_origins).includes(origin) ? origin : undefined;
   },
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization'],
+  allowHeaders: ['Content-Type', 'Authorization', 'X-Idempotency-Key'],
   exposeHeaders: ['X-File-Name'],
   credentials: true,
 });
@@ -430,7 +432,8 @@ app.get('/fuzz/api/stars-rates', async (c) => {
     ).all();
     return c.json({ rates: rates.results || [] });
   } catch (err) {
-    return c.json({ rates: [] });
+    console.error('[stars-rates] Could not load rates:', err?.message || err);
+    return c.json({ error: 'Stars kurslarini yuklab bo‘lmadi' }, 500);
   }
 });
 
@@ -1516,7 +1519,10 @@ app.get('/fuzz/api/payment-methods', async (c) => {
   try {
     const methods = await c.env.DB.prepare('SELECT * FROM payment_methods WHERE enabled = 1').all();
     return c.json({ methods: methods.results || [] });
-  } catch (err) { return c.json({ methods: [] }); }
+  } catch (err) {
+    console.error('[payment-methods] Could not load methods:', err?.message || err);
+    return c.json({ error: 'To‘lov usullarini yuklab bo‘lmadi' }, 500);
+  }
 });
 
 // ==========================================
@@ -2204,6 +2210,8 @@ app.route('/fuzz/api', userApp);
 app.route('/fuzz/api', friendsApp);
 app.route('/fuzz/api', adminApp);
 app.route('/fuzz/api', marketplaceApp);
+app.route('/fuzz/api', progressApp);
+app.route('/fuzz/api', assistantApp);
 app.route('/fuzz/api', registerAuth);
 app.route('/fuzz/api', resetAuth);
 app.route('/fuzz/api/auth/secure/mobile-approvals', secureMobileApprovals);

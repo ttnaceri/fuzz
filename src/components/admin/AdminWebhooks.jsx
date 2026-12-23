@@ -8,7 +8,9 @@ export default function AdminWebhooks() {
   const { success, error: toastError } = useToast();
 
   const loadWebhooks = () => {
-    api.get('/api/admin/webhooks').then(data => setWebhooks(data.webhooks || [])).catch(() => {});
+    api.get('/api/admin/webhooks')
+      .then(data => setWebhooks(data.webhooks || []))
+      .catch((requestError) => toastError(requestError.message));
   };
 
   useEffect(() => { loadWebhooks(); }, []);
@@ -21,12 +23,18 @@ export default function AdminWebhooks() {
       success("Webhook yaratildi!");
       loadWebhooks();
       setForm({ name: '', url: '', event_type: 'all', secret: '' });
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   const handleDelete = async (id) => {
     if (!window.confirm("O'chirishni tasdiqlaysizmi?")) return;
-    try { await api.delete(`/api/admin/webhooks/${id}`); success("O'chirildi"); loadWebhooks(); } catch { toastError("Xato"); }
+    try {
+      await api.delete(`/api/admin/webhooks/${id}`);
+      success("O'chirildi");
+      loadWebhooks();
+    } catch (requestError) {
+      toastError(requestError.message || "Xato");
+    }
   };
 
   return (

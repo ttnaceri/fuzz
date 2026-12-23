@@ -9,7 +9,11 @@ export default function AdminEvents() {
   const { success, error: toastError } = useToast();
   
   const [events, setEvents] = useState([]);
+  const [seasons, setSeasons] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [seasonForm, setSeasonForm] = useState({
+    titleUz: '', titleRu: '', titleEn: '', startsAt: '', endsAt: '', goalHours: '10',
+  });
   
   // Forma holati
   const [form, setForm] = useState({
@@ -22,10 +26,52 @@ export default function AdminEvents() {
     setLoading(true);
     api.get('/api/admin/events')
       .then(data => { setEvents(data.events || []); setLoading(false); })
-      .catch(() => setLoading(false));
+      .catch((requestError) => {
+        setLoading(false);
+        toastError(requestError.message);
+      });
   };
 
-  useEffect(() => { loadEvents(); }, []);
+  const loadSeasons = () => {
+    api.get('/api/admin/seasons')
+      .then((data) => setSeasons(data.seasons || []))
+      .catch((error) => toastError(error.message || 'Mavsumlarni yuklab bo‘lmadi'));
+  };
+
+  useEffect(() => {
+    loadEvents();
+    loadSeasons();
+  }, []);
+
+  const handleCreateSeason = async (event) => {
+    event.preventDefault();
+    const startsAt = new Date(seasonForm.startsAt).getTime();
+    const endsAt = new Date(seasonForm.endsAt).getTime();
+    try {
+      await api.post('/api/admin/seasons', {
+        ...seasonForm,
+        startsAt,
+        endsAt,
+        goalHours: Number(seasonForm.goalHours),
+      });
+      success('Mavsumiy tadbir yaratildi!');
+      setSeasonForm({ titleUz: '', titleRu: '', titleEn: '', startsAt: '', endsAt: '', goalHours: '10' });
+      loadSeasons();
+    } catch (error) {
+      toastError(error.message || 'Mavsumiy tadbir yaratilmadi');
+    }
+  };
+
+  const handleDeleteSeason = async (seasonId) => {
+    if (!window.confirm('Mavsumiy tadbirni o‘chirasizmi?')) return;
+    try {
+      await api.delete(`/api/admin/seasons/${encodeURIComponent(seasonId)}`);
+      success('Mavsumiy tadbir o‘chirildi!');
+      loadSeasons();
+    } catch (error) {
+      toastError(error.message || 'Mavsumiy tadbir o‘chirilmadi');
+    }
+  };
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -135,7 +181,7 @@ export default function AdminEvents() {
           </div>
 
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
-            <button type="submit" disabled={uploading} style={{ padding: '0.8rem 1.5rem', backgroundColor: '#43b581', color: '#fff', border: 'none', borderRadius: '4px', cursor: uploading ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>
+            <button type="submit" style={{ padding: '0.8rem 1.5rem', backgroundColor: '#43b581', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
               {form.id ? 'Saqlash' : "Qo'shish"}
             </button>
             {form.id && (
@@ -146,6 +192,45 @@ export default function AdminEvents() {
           </div>
         </form>
       </div>
+
+      <section style={{ backgroundColor: '#241411', padding: '1.5rem', borderRadius: '8px', border: '1px solid #48201a', marginBottom: '2rem' }}>
+        <h2 style={{ color: '#f5eeee', marginTop: 0 }}>Mavsumiy playtime tadbiri</h2>
+        <form onSubmit={handleCreateSeason}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+            <input required aria-label="Tadbir nomi (UZ)" style={inputStyle} value={seasonForm.titleUz} onChange={(event) => setSeasonForm({ ...seasonForm, titleUz: event.target.value })} placeholder="Nomi (UZ)" />
+            <input aria-label="Tadbir nomi (RU)" style={inputStyle} value={seasonForm.titleRu} onChange={(event) => setSeasonForm({ ...seasonForm, titleRu: event.target.value })} placeholder="Название (RU)" />
+            <input aria-label="Tadbir nomi (EN)" style={inputStyle} value={seasonForm.titleEn} onChange={(event) => setSeasonForm({ ...seasonForm, titleEn: event.target.value })} placeholder="Title (EN)" />
+            <label style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>Boshlanish
+              <input required type="datetime-local" style={inputStyle} value={seasonForm.startsAt} onChange={(event) => setSeasonForm({ ...seasonForm, startsAt: event.target.value })} />
+            </label>
+            <label style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>Tugash
+              <input required type="datetime-local" style={inputStyle} value={seasonForm.endsAt} onChange={(event) => setSeasonForm({ ...seasonForm, endsAt: event.target.value })} />
+            </label>
+            <label style={{ color: '#b9a6a2', fontSize: '0.8rem' }}>Maqsad (o‘yin soati)
+              <input required type="number" min="0.1" max="1000" step="0.1" style={inputStyle} value={seasonForm.goalHours} onChange={(event) => setSeasonForm({ ...seasonForm, goalHours: event.target.value })} />
+            </label>
+          </div>
+          <button type="submit" style={{ padding: '0.8rem 1.5rem', backgroundColor: '#43b581', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>
+            Tadbir qo‘shish
+          </button>
+        </form>
+        <div style={{ display: 'grid', gap: '0.75rem', marginTop: '1.25rem' }}>
+          {seasons.map((season) => (
+            <article key={season.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', padding: '0.9rem', border: '1px solid #48201a', borderRadius: '6px' }}>
+              <div>
+                <strong>{season.title_uz}</strong>
+                <p style={{ margin: '0.3rem 0 0', color: '#b9a6a2', fontSize: '0.85rem' }}>
+                  {new Date(season.starts_at).toLocaleString()} — {new Date(season.ends_at).toLocaleString()}
+                  {' · '}{(Number(season.goal_seconds) / 3600).toFixed(1)} soat maqsad
+                </p>
+              </div>
+              <button type="button" onClick={() => handleDeleteSeason(season.id)} style={{ padding: '0.5rem 0.75rem', backgroundColor: '#ed5555', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>
+                O‘chirish
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
 
       {/* Eventlar ro'yxati (o'zgarmagan) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1rem' }}>

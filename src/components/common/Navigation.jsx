@@ -54,6 +54,17 @@ export default function Navigation() {
         )}
       </div>
 
+      {user?.role === 'super_admin' && (
+        <NavLink
+          to="/ai"
+          className="nav-dropdown-btn"
+          style={{ whiteSpace: 'nowrap' }}
+          onClick={() => setOpenDropdown(null)}
+        >
+          {t('header.aiTitle')}
+        </NavLink>
+      )}
+
       <div className={`nav-dropdown${openDropdown === 'store' ? ' is-open' : ''}`} onMouseEnter={() => setOpenDropdown('store')} onFocus={() => setOpenDropdown('store')}>
         <NavLink to="/store" className="nav-dropdown-btn" style={{ whiteSpace: 'nowrap' }} onClick={() => setOpenDropdown(null)}>
           {t('nav.store')}
@@ -62,6 +73,7 @@ export default function Navigation() {
           <NavLink to="/store">{t('store.title')}</NavLink>
           <NavLink to="/new-releases">{t('home.newReleases')}</NavLink>
           <NavLink to="/top-sellers">{t('home.topSellers')}</NavLink>
+          {isAuthenticated && <NavLink to="/recommendations">{t('recommendations.title')}</NavLink>}
           <NavLink to="/promocodes">{t('nav.promocodes')}</NavLink>
         </div>
       </div>

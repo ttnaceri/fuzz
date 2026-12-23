@@ -8,7 +8,9 @@ export default function AdminStarsRate() {
   const { success, error: toastError } = useToast();
 
   const loadRates = () => {
-    api.get('/api/admin/stars-rates').then(data => setRates(data.rates || [])).catch(() => {});
+    api.get('/api/admin/stars-rates')
+      .then(data => setRates(data.rates || []))
+      .catch((requestError) => toastError(requestError.message));
   };
 
   useEffect(() => { loadRates(); }, []);
@@ -21,7 +23,7 @@ export default function AdminStarsRate() {
       success("Kurs qo'shildi!");
       setForm({ amount_usd: '', stars_amount: '' });
       loadRates();
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   const handleDelete = async (id) => {
@@ -29,7 +31,7 @@ export default function AdminStarsRate() {
     try {
       await api.delete(`/api/admin/stars-rates/${id}`);
       success("O'chirildi"); loadRates();
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   return (

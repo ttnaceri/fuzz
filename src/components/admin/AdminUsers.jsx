@@ -4,6 +4,7 @@ import useToast from '../hooks/useToast.js';
 import { useLanguage } from '../context/useLanguage.js';
 import { Link } from 'react-router-dom';
 import { getLastLoginDisplay } from '../utils/lastLoginDisplay.js';
+import useAuth from '../hooks/useAuth.js';
 
 export default function AdminUsers() {
   const [users, setUsers] = useState([]);
@@ -15,6 +16,7 @@ export default function AdminUsers() {
   const [actionLoading, setActionLoading] = useState(false);
   const { success, error: toastError } = useToast();
   const { t, lang } = useLanguage();
+  const { user: currentUser } = useAuth();
 
   const issueActivationCode = async (user) => {
     try {
@@ -29,7 +31,7 @@ export default function AdminUsers() {
     setLoading(true);
     api.get('/api/admin/users')
       .then(data => { setUsers(data.users || []); setLoading(false); })
-      .catch(() => { toastError("Foydalanuvchilarni yuklashda xato"); setLoading(false); });
+      .catch((requestError) => { toastError(requestError.message); setLoading(false); });
   }, [toastError]);
 
   const banUser = async (event) => {
@@ -72,6 +74,21 @@ export default function AdminUsers() {
     try {
       await api.post(`/api/admin/users/${user.id}/fuzz-secure/reset`, {});
       success(t('admin.fuzzSecureReset'));
+      loadUsers();
+    } catch (error) {
+      toastError(error.message || t('common.error'));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const deleteUser = async (user) => {
+    if (!window.confirm(t('admin.deleteUserConfirm', { username: user.username }))) return;
+    setActionLoading(true);
+    try {
+      await api.delete(`/api/admin/users/${encodeURIComponent(user.id)}`);
+      success(t('admin.deleteUserSuccess', { username: user.username }));
+      setActivationCode((current) => current?.username === user.username ? null : current);
       loadUsers();
     } catch (error) {
       toastError(error.message || t('common.error'));
@@ -153,14 +170,14 @@ export default function AdminUsers() {
                         disabled={actionLoading}
                         onClick={() => resetFuzzSecure(u)}
                       >
-                        {t('admin.resetFuzzSecure')}
+                        <i className="fa-solid fa-shield-halved" aria-hidden="true" /> {t('admin.resetFuzzSecure')}
                       </button>
                     )}
                   </td>
                   <td className="admin-users__actions">
                     <div className="admin-users__action-list">
                       <Link className="admin-users__action admin-users__action--warning" to="/admin/edit-user">
-                        <i className="fa-solid fa-pen"></i> Tahrirlash
+                        <i className="fa-solid fa-pen" aria-hidden="true" /> {t('admin.editUser')}
                       </Link>
                       {u.needs_activation ? (
                         <button
@@ -168,12 +185,12 @@ export default function AdminUsers() {
                           className="admin-users__action admin-users__action--warning"
                           onClick={() => issueActivationCode(u)}
                         >
-                          {t('admin.regenerateActivationCode')}
+                          <i className="fa-solid fa-key" aria-hidden="true" /> {t('admin.regenerateActivationCode')}
                         </button>
                       ) : null}
                       {u.role === 'banned' ? (
                         <button type="button" className="admin-users__action admin-users__action--success" disabled={actionLoading} onClick={() => unbanUser(u)}>
-                          {t('admin.unbanUser')}
+                          <i className="fa-solid fa-unlock" aria-hidden="true" /> {t('admin.unbanUser')}
                         </button>
                       ) : (
                         <button
@@ -182,9 +199,22 @@ export default function AdminUsers() {
                           disabled={actionLoading}
                           onClick={() => { setBanTarget(u); setBanReason(''); setBanExpiresAt(''); }}
                         >
-                          {t('admin.banUser')}
+                          <i className="fa-solid fa-ban" aria-hidden="true" /> {t('admin.banUser')}
                         </button>
                       )}
+                      {currentUser?.id
+                        && String(u.id) !== String(currentUser.id)
+                        && (!['admin', 'super_admin'].includes(u.role) || currentUser?.role === 'super_admin')
+                        && (
+                          <button
+                            type="button"
+                            className="admin-users__action admin-users__action--danger"
+                            disabled={actionLoading}
+                            onClick={() => deleteUser(u)}
+                          >
+                            <i className="fa-solid fa-trash" aria-hidden="true" /> {t('admin.deleteUser')}
+                          </button>
+                        )}
                     </div>
                   </td>
                 </tr>;

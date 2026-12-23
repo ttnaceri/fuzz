@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">Fuzz</string>
+    <string name="loading_message">Your gaming world is loading</string>
+    <string name="connection_error_title">You’re offline</string>
+    <string name="connection_error_message">Check your internet connection and try again.</string>
+    <string name="retry">Try again</string>
+    <string name="download_started">Fuzz.apk download started</string>
+    <string name="download_failed">Could not start the APK download</string>
 </resources>

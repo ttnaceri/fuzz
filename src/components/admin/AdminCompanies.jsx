@@ -10,7 +10,9 @@ export default function AdminCompanies() {
   const { success, error: toastError } = useToast();
 
   const loadCompanies = () => {
-    api.get('/api/admin/companies').then(data => setCompanies(data.companies || [])).catch(() => toastError("Yuklashda xato"));
+    api.get('/api/admin/companies')
+      .then(data => setCompanies(data.companies || []))
+      .catch((requestError) => toastError(requestError.message));
   };
 
   useEffect(() => { loadCompanies(); }, []);

@@ -1,15 +1,17 @@
 import { useState, useEffect } from 'react';
 import { api } from '../services/api.js';
+import useToast from '../hooks/useToast.js';
 
 export default function AdminServer() {
+  const { error: toastError } = useToast();
   const [server, setServer] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     api.get('/api/admin/server')
       .then(data => { setServer(data); setLoading(false); })
-      .catch(() => setLoading(false));
-  }, []);
+      .catch((requestError) => { setLoading(false); toastError(requestError.message); });
+  }, [toastError]);
 
   if (loading) return <div style={{ color: '#fff' }}>Yuklanmoqda...</div>;
 

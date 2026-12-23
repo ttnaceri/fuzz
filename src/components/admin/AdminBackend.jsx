@@ -7,7 +7,9 @@ export default function AdminBackend() {
   const [form, setForm] = useState({ name: '', url: '' });
   const { success, error: toastError } = useToast();
 
-  const load = () => api.get('/api/admin/backend').then(d => setServices(d.services || [])).catch(() => {});
+  const load = () => api.get('/api/admin/backend')
+    .then(d => setServices(d.services || []))
+    .catch((requestError) => toastError(requestError.message));
 
   useEffect(() => { load(); }, []);
 
@@ -16,7 +18,7 @@ export default function AdminBackend() {
     try {
       await api.post('/api/admin/backend', form);
       success("Xizmat qo'shildi!"); load(); setForm({ name: '', url: '' });
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   return (

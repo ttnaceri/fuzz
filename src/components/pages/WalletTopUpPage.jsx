@@ -10,7 +10,7 @@ import useToast from '../hooks/useToast.js';
 export default function WalletTopUpPage() {
   const { t } = useLanguage();
   const { user } = useAuth();
-  const { info, success } = useToast();
+  const { info, success, error: toastError } = useToast();
   const [searchParams] = useSearchParams();
 
   const [paymentMethods, setPaymentMethods] = useState([]);
@@ -29,20 +29,20 @@ export default function WalletTopUpPage() {
   useEffect(() => {
     api.get('/api/rates/usd')
       .then(data => { if (data?.usd_uzs) setRate(Number(data.usd_uzs)); })
-      .catch(() => {});
+      .catch((requestError) => toastError(requestError.message));
 
     api.get('/api/payment-methods')
       .then(data => { setPaymentMethods(data.methods || []); setLoading(false); })
-      .catch(() => setLoading(false));
+      .catch((requestError) => { setLoading(false); toastError(requestError.message); });
 
     api.get('/api/stars-rates')
       .then(data => setStarsRates(data.rates || []))
-      .catch(() => {});
+      .catch((requestError) => toastError(requestError.message));
 
     api.get('/api/payment/uzum-card')
       .then(data => setUzumCard(data))
-      .catch(() => {});
-  }, []);
+      .catch((requestError) => toastError(requestError.message));
+  }, [toastError]);
 
   useEffect(() => {
     const requestedUsd = Number(searchParams.get('usd'));

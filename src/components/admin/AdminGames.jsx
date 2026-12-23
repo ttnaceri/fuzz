@@ -10,18 +10,22 @@ export default function AdminAllGames() {
   const { success, error: toastError } = useToast();
 
   const loadGames = () => {
-    api.get('/api/admin/all-games').then(data => setGames(data.games || [])).catch(() => toastError("Yuklashda xato"));
+    api.get('/api/admin/all-games')
+      .then(data => setGames(data.games || []))
+      .catch((requestError) => toastError(requestError.message));
   };
 
   const loadBundles = () => {
-    api.get('/api/admin/bundles').then(data => setBundles(data.bundles || [])).catch(() => {});
+    api.get('/api/admin/bundles')
+      .then(data => setBundles(data.bundles || []))
+      .catch((requestError) => toastError(requestError.message));
   };
 
   useEffect(() => { loadGames(); loadBundles(); }, []);
 
   const handleDelete = async (id) => {
     if (!window.confirm("O'yinni o'chirishni tasdiqlaysizmi?")) return;
-    try { await api.delete(`/api/admin/games/${id}`); success("O'chirildi"); loadGames(); } catch { toastError("Xato"); }
+    try { await api.delete(`/api/admin/games/${id}`); success("O'chirildi"); loadGames(); } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   const handleEdit = (game) => setEditGame({ ...game });
@@ -39,7 +43,7 @@ export default function AdminAllGames() {
         release_date: editGame.release_date || ''
       });
       success("Saqlandi"); setEditGame(null); loadGames();
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   // O'yinni bundlega qo'shish
@@ -47,7 +51,7 @@ export default function AdminAllGames() {
     try {
       await api.post(`/api/admin/bundles/${bundleId}/games`, { gameId });
       success("O'yin bundlega qo'shildi!");
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   return (

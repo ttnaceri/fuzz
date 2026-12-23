@@ -78,4 +78,18 @@ describe('admin company deletion', () => {
     expect(state.games[0].company_id).toBe('missing');
     expect(state.statements).toHaveLength(0);
   });
+
+  it('reports a server error instead of an empty list when loading companies fails', async () => {
+    const db = {
+      prepare() {
+        return {
+          async all() { throw new Error('database unavailable'); },
+        };
+      },
+    };
+    const response = await adminApp.request('/admin/companies', {}, { DB: db });
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Kompaniyalarni yuklab bo‘lmadi' });
+  });
 });

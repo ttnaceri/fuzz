@@ -63,11 +63,15 @@ export default function GameDetailsPage() {
                   if (bGames.games?.some(bg => bg.id === g.id)) {
                     relatedBundles.push(b);
                   }
-                } catch { /* ignore */ }
+                } catch (requestError) {
+                  if (active) toastError(requestError.message || t('common.error'));
+                }
               }
               setBundles(relatedBundles);
             })
-            .catch(() => {});
+            .catch((requestError) => {
+              if (active) toastError(requestError.message || t('common.error'));
+            });
 
           if (user) {
             api.get(`/api/users/${user.id}/owns/${g.id}`)
@@ -107,7 +111,7 @@ export default function GameDetailsPage() {
       active = false;
       controller.abort();
     };
-  }, [id, user, isDesktopApp, t]);
+  }, [id, user, isDesktopApp, t, toastError]);
 
   useEffect(() => {
     if (user && game) {
@@ -116,9 +120,9 @@ export default function GameDetailsPage() {
           const found = res.games?.some(g => g.id === game.id);
           setInWishlist(found);
         })
-        .catch(() => {});
+        .catch((requestError) => toastError(requestError.message || t('common.error')));
     }
-  }, [user, game]);
+  }, [user, game, t, toastError]);
 
   if (loading) return <Loading />;
   if (error) return <ErrorState message={error.message} />;

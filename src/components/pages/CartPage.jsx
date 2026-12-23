@@ -60,7 +60,9 @@ export default function CartPage() {
           try {
             const res = await api.get(`/api/bundles/${item.id}/games`);
             map[item.id] = res.games || [];
-          } catch { map[item.id] = []; }
+          } catch (requestError) {
+            toastError(requestError.message || t('common.error'));
+          }
         }
       }
       setBundleGamesMap(map);

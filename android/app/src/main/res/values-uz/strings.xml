@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Fuzz</string>
+    <string name="loading_message">O‘yin dunyongiz yuklanmoqda</string>
+    <string name="connection_error_title">Internetga ulanmagan</string>
+    <string name="connection_error_message">Internet aloqasini tekshirib, qayta urinib ko‘ring.</string>
+    <string name="retry">Qayta urinish</string>
+    <string name="download_started">Fuzz.apk yuklab olinmoqda</string>
+    <string name="download_failed">APK yuklab olishni boshlab bo‘lmadi</string>
+</resources>

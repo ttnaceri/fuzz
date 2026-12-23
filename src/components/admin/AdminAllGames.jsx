@@ -23,13 +23,13 @@ export default function AdminAllGames() {
   const loadGames = () => {
     api.get('/api/admin/all-games')
       .then(data => setGames(data.games || []))
-      .catch(() => toastError("O'yinlarni yuklashda xato"));
+      .catch((requestError) => toastError(requestError.message));
   };
 
   const loadBundles = () => {
     api.get('/api/admin/bundles')
       .then(data => setBundles(data.bundles || []))
-      .catch(() => {});
+      .catch((requestError) => toastError(requestError.message));
   };
 
   // Har bir bundle ichidagi o'yinlarni yuklab, "qaysi o'yin qaysi bundle'da" xaritasini tuzamiz
@@ -39,17 +39,17 @@ export default function AdminAllGames() {
       const map = {};
       for (const b of bundleList.bundles || []) {
         try {
-          const res = await api.get(`/api/admin/bundles/${b.id}/games`);
+          const res = await api.get(`/api/bundles/${encodeURIComponent(b.id)}/games`);
           for (const g of res.games || []) {
             map[g.id] = b.id; // Agar bir nechta bundle'da bo'lsa, oxirgisi yoziladi (bizda 1 ta deb hisoblaymiz)
           }
-        } catch {
-          /* ignore */
+        } catch (requestError) {
+          toastError(requestError.message);
         }
       }
       setExistingBundleMap(map);
-    } catch (err) {
-      console.warn("Bundle ichidagi o'yinlarni yuklashda xato:", err);
+    } catch (requestError) {
+      toastError(requestError.message);
     }
   };
 
@@ -126,12 +126,13 @@ export default function AdminAllGames() {
     }
   };
 
-  // Bundle'dan o'yinni olib tashlash (agar xohlasangiz)
   const handleRemoveFromBundle = async (gameId, bundleId) => {
-    if (!window.confirm("O'yinni bundle'dan olib tashlaysizmi?")) return;
+    if (!window.confirm("O'yinni bundle'dan olib tashlashni tasdiqlaysizmi?")) return;
     try {
-      await api.delete(`/api/admin/bundles/${bundleId}/games/${gameId}`);
-      success("Bundle'dan olib tashlandi");
+      await api.delete(
+        `/api/admin/bundles/${encodeURIComponent(bundleId)}/games/${encodeURIComponent(gameId)}`,
+      );
+      success("O'yin bundle'dan olib tashlandi");
       setExistingBundleMap(prev => {
         const copy = { ...prev };
         delete copy[gameId];
@@ -196,6 +197,7 @@ export default function AdminAllGames() {
 
                     {isAlreadyInBundle ? (
                       <button
+                        type="button"
                         onClick={() => handleRemoveFromBundle(g.id, existingBundleId)}
                         style={{ backgroundColor: '#43b581', border: 'none', color: '#fff', padding: '0.4rem 0.6rem', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', whiteSpace: 'nowrap', fontSize: '0.75rem' }}
                         title="Bundle'dan olib tashlash"

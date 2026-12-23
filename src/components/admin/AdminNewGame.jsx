@@ -14,7 +14,7 @@ export default function AdminNewGame() {
   useEffect(() => {
     api.get('/api/admin/companies')
       .then(data => setCompanies(data.companies || []))
-      .catch(() => toastError("Kompaniyalarni yuklashda xato"));
+      .catch((requestError) => toastError(requestError.message));
   }, [toastError]);
 
   const handleSubmit = async (e) => {

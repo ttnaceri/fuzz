@@ -19,6 +19,9 @@ import LibraryPage from './pages/LibraryPage.jsx';
 import GiftsPage from './pages/GiftsPage.jsx';
 import DownloadsPage from './pages/DownloadsPage.jsx';
 import WishlistPage from './pages/WishlistPage.jsx';
+import RecommendationsPage from './pages/RecommendationsPage.jsx';
+import AchievementsPage from './pages/AchievementsPage.jsx';
+import LeaderboardPage from './pages/LeaderboardPage.jsx';
 import CartPage from './pages/CartPage.jsx';
 import PromocodePage from './pages/PromocodePage.jsx';
 import PurchasesPage from './pages/PurchasesPage.jsx';
@@ -180,6 +183,9 @@ export const router = createBrowserRouter([
       { path: 'gifts', element: <ProtectedRoute><GiftsPage /></ProtectedRoute> },
       { path: 'downloads', element: <ProtectedRoute><DownloadsPage /></ProtectedRoute> },
       { path: 'wishlist', element: <ProtectedRoute><WishlistPage /></ProtectedRoute> },
+      { path: 'recommendations', element: <ProtectedRoute><RecommendationsPage /></ProtectedRoute> },
+      { path: 'achievements', element: <ProtectedRoute><AchievementsPage /></ProtectedRoute> },
+      { path: 'leaderboard', element: <LeaderboardPage /> },
       { path: 'cart', element: <CartPage /> },
       { path: 'promocodes', element: <ProtectedRoute><PromocodePage /></ProtectedRoute> },
       { path: 'purchases', element: <ProtectedRoute><PurchasesPage /></ProtectedRoute> },

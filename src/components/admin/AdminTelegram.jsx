@@ -14,14 +14,16 @@ export default function AdminTelegram() {
     try {
       const res = await api.get('/api/admin/telegram/messages');
       setMessages(res.messages || []);
-    } catch (err) {
-      console.warn("Xabarlarni yuklashda xato");
+    } catch (requestError) {
+      toastError(requestError.message);
     }
   };
 
   useEffect(() => {
     // Foydalanuvchilarni yuklash
-    api.get('/api/admin/telegram/users').then(data => setUsers(data.users || [])).catch(() => {});
+    api.get('/api/admin/telegram/users')
+      .then(data => setUsers(data.users || []))
+      .catch((requestError) => toastError(requestError.message));
     
     // Xabarlarni yuklash
     loadMessages();
@@ -38,7 +40,7 @@ export default function AdminTelegram() {
       success("Xabar yuborildi!");
       setReplyText('');
       loadMessages(); // Xabarlarni qayta yuklash
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   const handleKeyDown = (e) => {

@@ -98,6 +98,7 @@ export function getAdminPermission(path, method) {
     ['/fuzz/api/admin/addons', 'manage_games'],
     ['/fuzz/api/admin/bundles', 'manage_bundles'],
     ['/fuzz/api/admin/events', 'manage_events'],
+    ['/fuzz/api/admin/seasons', 'manage_events'],
     ['/fuzz/api/admin/promocodes', 'manage_promocodes'],
     ['/fuzz/api/admin/api-keys', 'manage_api'],
     ['/fuzz/api/admin/api-plans', 'manage_api'],

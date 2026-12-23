@@ -1,22 +1,212 @@
-.ai-embed-page {
-  width: 100%;
-  min-height: 600px;
-  height: calc(100vh - 160px);
-  overflow: hidden;
-  background: #fff;
+.fuzz-ai {
+  display: flex;
+  width: min(100%, 1100px);
+  height: calc(100vh - 150px);
+  min-height: 520px;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  margin: 0 auto;
+  color: var(--color-text);
 }
 
-.ai-embed-page__frame {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: inherit;
-  border: 0;
+.fuzz-ai__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.fuzz-ai__header h1 {
+  margin: 0 0 4px;
+  font-size: 1.5rem;
+}
+
+.fuzz-ai__header p,
+.fuzz-ai__footnote {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+}
+
+.fuzz-ai__badge {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-muted);
+  font-size: 0.7rem;
+}
+
+.fuzz-ai__messages {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  padding: 14px;
+  background: var(--color-bg-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.fuzz-ai__welcome,
+.fuzz-ai__thinking {
+  margin: auto;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.fuzz-ai__message {
+  width: fit-content;
+  max-width: min(90%, 760px);
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.fuzz-ai__message--user {
+  align-self: flex-end;
+  background: var(--color-card);
+}
+
+.fuzz-ai__message--assistant {
+  align-self: flex-start;
+  background: var(--color-bg);
+}
+
+.fuzz-ai__message-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.fuzz-ai__results,
+.fuzz-ai__approval,
+.fuzz-ai__result {
+  padding: 10px;
+  margin: 10px 0 0;
+  background: var(--color-bg-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.fuzz-ai__results ul,
+.fuzz-ai__recipients {
+  display: grid;
+  max-height: 220px;
+  gap: 4px;
+  overflow: auto;
+  padding: 0 0 0 20px;
+  margin: 8px 0 0;
+}
+
+.fuzz-ai__approval > p {
+  margin: 6px 0 10px;
+}
+
+.fuzz-ai__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fuzz-ai__actions button,
+.fuzz-ai__game button,
+.fuzz-ai__composer button {
+  min-height: 36px;
+  padding: 7px 12px;
+  background: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  color: #fff;
+}
+
+.fuzz-ai__actions button:disabled,
+.fuzz-ai__game button:disabled,
+.fuzz-ai__composer button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.fuzz-ai__actions .fuzz-ai__cancel {
+  background: transparent;
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.fuzz-ai__action-status {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--color-success);
+}
+
+.fuzz-ai__recipients {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  max-height: 120px;
+  padding: 8px 8px 8px 25px;
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+}
+
+.fuzz-ai__game {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  list-style: none;
+}
+
+.fuzz-ai__game button {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 0.75rem;
+}
+
+.fuzz-ai__notice {
+  margin: 0;
+  color: var(--color-warning);
+}
+
+.fuzz-ai__composer {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.fuzz-ai__composer textarea {
+  min-width: 0;
+  flex: 1;
+  resize: vertical;
+  padding: 11px 12px;
+  color: var(--color-text);
+  background: var(--color-bg-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.fuzz-ai__footnote {
+  font-size: 0.72rem;
 }
 
 @media (max-width: 640px) {
-  .ai-embed-page {
-    min-height: 70vh;
+  .fuzz-ai {
     height: calc(100vh - 120px);
+    min-height: 440px;
+    padding: 12px;
+  }
+
+  .fuzz-ai__header {
+    align-items: flex-start;
+  }
+
+  .fuzz-ai__badge {
+    display: none;
+  }
+
+  .fuzz-ai__message {
+    max-width: 100%;
   }
 }

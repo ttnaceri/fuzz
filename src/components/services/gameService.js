@@ -5,23 +5,16 @@ let cache = null;
 let cachePromise = null;
 
 async function fetchRemoteGames(params = {}, signal) {
-  try {
-    // API so'roviga parametrlarni qo'shamiz
-    const data = await api.get('/api/games', { params, signal });
-    const games = data.games || data || [];
-    
-    return games.map(g => ({
-      ...g,
-      cover: g.cover || g.image,
-      genres: g.genres || (g.genre ? g.genre.split(',').map(s => s.trim()) : []),
-      currency: g.currency || 'USD',
-      availability: g.availability || (g.available ? 'available' : 'unavailable'),
-    }));
-  } catch (err) {
-    if (err.name === 'AbortError') throw err;
-    console.warn('[gameService] O\'yinlarni yuklashda xato:', err.message);
-    return [];
-  }
+  const data = await api.get('/api/games', { params, signal });
+  const games = data.games || data || [];
+
+  return games.map(g => ({
+    ...g,
+    cover: g.cover || g.image,
+    genres: g.genres || (g.genre ? g.genre.split(',').map(s => s.trim()) : []),
+    currency: g.currency || 'USD',
+    availability: g.availability || (g.available ? 'available' : 'unavailable'),
+  }));
 }
 
 export async function getAllGames({ signal, filter, genre, companyId } = {}) {
@@ -41,10 +34,13 @@ export async function getAllGames({ signal, filter, genre, companyId } = {}) {
   if (cachePromise) return cachePromise;
 
   cachePromise = (async () => {
-    const games = await fetchRemoteGames({}, signal);
-    cache = games;
-    cachePromise = null;
-    return games;
+    try {
+      const games = await fetchRemoteGames({}, signal);
+      cache = games;
+      return games;
+    } finally {
+      cachePromise = null;
+    }
   })();
 
   return cachePromise;
@@ -67,7 +63,8 @@ export async function getGameById(id, { signal } = {}) {
          };
       }
     } catch {
-      /* ignore */
+      if (err.status === 404) return null;
+      throw err;
     }
   }
   return null;

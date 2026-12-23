@@ -6,12 +6,16 @@ import Loading from '../common/Loading.jsx';
 import ErrorState from '../common/ErrorState.jsx';
 import { useCart } from '../context/useCart.js';
 import { useLanguage } from '../context/useLanguage.js';
+import useAuth from '../hooks/useAuth.js';
 import { api } from '../services/api.js';
+import useToast from '../hooks/useToast.js';
 
 export default function HomePage() {
   const { games, loading, error, reload } = useGames();
   const { addItem } = useCart();
   const { t, lang } = useLanguage(); // lang ni oldik
+  const { user } = useAuth();
+  const { error: toastError } = useToast();
 
   // Eventlarni yuklash
   const [events, setEvents] = useState([]);
@@ -23,10 +27,11 @@ export default function HomePage() {
         setEvents(data.events || []);
         setLoadingEvents(false);
       })
-      .catch(() => {
+      .catch((requestError) => {
         setLoadingEvents(false);
+        toastError(requestError.message);
       });
-  }, []);
+  }, [toastError]);
 
   return (
     <div className="page">
@@ -89,17 +94,6 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* Hero Section (Faqat eventlar bo'lmasa ko'rinadi) */}
-      {events.length === 0 && (
-        <section className="hero">
-          <div className="hero__content">
-            <h1>{t('home.welcome')}</h1>
-            <p>{t('home.subtitle')}</p>
-            <Link to="/store" className="btn btn-primary">{t('home.browseBtn')}</Link>
-          </div>
-        </section>
-      )}
-
       {/* Featured Games Section */}
       <section className="section">
         <div className="section__header">
@@ -144,6 +138,10 @@ export default function HomePage() {
             { to: '/top-sellers', icon: 'fa-trophy', label: t('home.topSellers') },
             { to: '/categories', icon: 'fa-layer-group', label: t('home.categories') },
             { to: '/community', icon: 'fa-users', label: t('home.community') },
+            ...(user ? [{ to: '/recommendations', icon: 'fa-wand-magic-sparkles', label: t('recommendations.title') }] : []),
+            { to: '/achievements', icon: 'fa-medal', label: t('progress.achievementsTitle') },
+            { to: '/leaderboard', icon: 'fa-ranking-star', label: t('progress.leaderboardTitle') },
+            { to: '/events', icon: 'fa-calendar-days', label: t('progress.eventsTitle') },
           ].map((l) => (
             <Link key={l.to} to={l.to} className="card" style={{ padding: '1.5rem', textAlign: 'center' }}>
               <i className={`fa-solid ${l.icon}`} style={{ fontSize: '2rem', marginBottom: '0.5rem', color: 'var(--color-primary)' }} />

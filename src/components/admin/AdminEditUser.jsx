@@ -40,7 +40,7 @@ export default function AdminEditUser() {
         handleSelect(res.users[0]);
       }
     } catch (err) {
-      toastError("Qidiruvda xato");
+      toastError(err.message || "Qidiruvda xato");
     } finally {
       setLoading(false);
     }

@@ -52,6 +52,22 @@ workflow. It requires the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` rep
 secrets. The workflow deploys the Worker while preserving existing Worker variables; it does
 not run D1 migrations.
 
+### Fuzz AI
+
+Fuzz AI runs only on the authenticated `super_admin` account and uses the Cloudflare Workers AI
+binding configured in `softBackend/my-backend/wrangler.jsonc`. It can list up to 100 regular users
+by Fuzz Login prefix, find one random user's public nickname, prepare a $2-per-user wallet credit
+for explicit confirmation, and search the game catalog for a locally installed game to remove.
+Wallet changes are never made until the super admin confirms the exact recipient list. Game removal
+is available only in Fuzz Desktop and deletes only Fuzz's installed files; account ownership and
+installations outside Fuzz are not affected.
+
+Fuzz enforces its own limit of **10,000 AI chat requests per UTC day** in D1 before calling Workers
+AI; it resets at 00:00 UTC. This application limit is separate from Cloudflare's plan or provider
+usage limits, which may be different. Provider limits are reported without assuming a plan allowance
+or switching models. The AI usage and pending wallet-action tables are created automatically in D1
+and do not require a migration.
+
 `BOT_TOKEN` is an existing Worker secret used for the explicitly confirmed Break Menu
 Notepad-to-Telegram action; keep it in Cloudflare Worker secrets and never in Vite environment
 variables or the repository. Telegram sends are limited to one per account every 30 seconds.
@@ -89,17 +105,19 @@ go build -trimpath -ldflags "-s -w" -o release-build\bin\updater.exe .\desktop\u
 npm run desktop:dist
 ```
 
-Pushing a `v*` tag builds the Windows installer, publishes a portable Windows ZIP containing
-`Fuzz.exe`, and adds a signed Android APK when signing secrets are configured.
+Pushing a `v*` tag builds the Windows installer and Android APK in parallel, then publishes both
+with the release. The Android APK version is synchronized to `package.json`.
 
 ### Android release signing
 
-The same `v*` tag workflow builds a minimal Android WebView app for `https://fuzz-tau.vercel.app/`,
+The same `v*` tag workflow builds a mobile Android WebView app for `https://fuzz-tau.vercel.app/`,
 signs the release APK when signing secrets are configured, and otherwise publishes a debug-signed
-APK as `Fuzz.apk`. The debug-signed APK can be installed but cannot be updated with a later APK signed
-by a different key; configure a persistent release keystore for updates. Update that URL in
+APK as `Fuzz.apk`. A debug-signed APK can be installed but cannot be updated by an APK signed with
+a different key; configure a persistent release keystore for reliable app updates. Update that URL in
 `android/app/src/main/java/com/fuzz/client/MainActivity.kt` if the production website moves.
 The APK wraps the hosted website; it does not bundle the website or replace its iOS PWA install flow.
+The Android shell uses a branded loading screen, page-load progress, localized offline recovery, and
+the device's safe-area insets while keeping web content and navigation inside the trusted Fuzz site.
 
 ### Mobile approval push notifications
 

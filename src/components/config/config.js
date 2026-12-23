@@ -3,7 +3,7 @@ const DEFAULT_TELEGRAM_BOT_URL = 'https://t.me/FuzzAppBot';
 
 export const config = {
   appName: 'Fuzz',
-  appVersion: '0.4.7',
+  appVersion: '0.4.9',
 
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL,
   apiPrefix: '',
@@ -17,8 +17,6 @@ export const config = {
     // Vercel'dagi VITE_CARD_NUMBER dan o'qiladi, agar bo'lmasa default
     cardNumber: import.meta.env.VITE_CARD_NUMBER || '5614 6818 8775 0416',
     cardHolder: import.meta.env.VITE_CARD_HOLDER || 'H. E.',
-    // Vercel'dagi VITE_EXCHANGE_API_KEY dan o'qiladi
-    exchangeApiKey: import.meta.env.VITE_EXCHANGE_API_KEY || '',
   },
 
   qrLogin: { path: '/qr-auth' },

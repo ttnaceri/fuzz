@@ -8,7 +8,9 @@ export default function AdminRate() {
   const { success, error: toastError } = useToast();
 
   const loadRates = () => {
-    api.get('/api/admin/rates').then(data => setRates(data.rates || [])).catch(() => {});
+    api.get('/api/admin/rates')
+      .then(data => setRates(data.rates || []))
+      .catch((requestError) => toastError(requestError.message));
   };
 
   useEffect(() => { loadRates(); }, []);
@@ -21,18 +23,22 @@ export default function AdminRate() {
       success("Kurs saqlandi!");
       setForm({ ...form, rate: '' });
       loadRates();
-    } catch { toastError("Xato"); }
+    } catch (requestError) { toastError(requestError.message || "Xato"); }
   };
 
   const handleFetchApi = async () => {
     try {
-      const res = await fetch('https://v6.exchangerate-api.com/v6/6a1dd308edeaccd55c853818/latest/USD');
-      const data = await res.json();
-      if (data.conversion_rates.UZS) {
-        setForm({ ...form, rate: data.conversion_rates.UZS.toString(), source: 'api' });
-        success("API dan kurs olindi!");
-      }
-    } catch { toastError("API xatosi"); }
+      const result = await api.get('/api/admin/rates/fetch-api');
+      setForm((current) => ({
+        ...current,
+        currency: result.currency || 'USD',
+        rate: String(result.rate),
+        source: result.source || 'api',
+      }));
+      success("API dan kurs olindi!");
+    } catch (requestError) {
+      toastError(requestError.message || "API xatosi");
+    }
   };
 
   return (

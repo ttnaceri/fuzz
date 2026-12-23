@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Fuzz</string>
+    <string name="loading_message">Загружаем ваш игровой мир</string>
+    <string name="connection_error_title">Нет подключения к интернету</string>
+    <string name="connection_error_message">Проверьте подключение и попробуйте ещё раз.</string>
+    <string name="retry">Повторить</string>
+    <string name="download_started">Загрузка Fuzz.apk началась</string>
+    <string name="download_failed">Не удалось начать загрузку APK</string>
+</resources>

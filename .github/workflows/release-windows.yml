@@ -57,8 +57,80 @@ jobs:
           path: release/**
           if-no-files-found: error
 
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Verify release tag matches the app version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match package version $VERSION." >&2
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "$VERSION"
+          echo "VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((major * 1000000 + minor * 1000 + patch))" >> "$GITHUB_ENV"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Android APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          configured=0
+          for value in "$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"; do
+            if [[ -n "$value" ]]; then configured=$((configured + 1)); fi
+          done
+          if [[ "$configured" -ne 0 && "$configured" -ne 4 ]]; then
+            echo "Configure all four Android signing secrets, or remove all of them to build a debug-signed APK." >&2
+            exit 1
+          fi
+
+          mkdir -p android-release
+          if [[ "$configured" -eq 4 ]]; then
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/fuzz-release-key.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+            gradle -p android --no-daemon --console=plain \
+              -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" assembleRelease
+            cp android/app/build/outputs/apk/release/app-release.apk android-release/Fuzz.apk
+          else
+            echo "Signing secrets are absent; publishing a debug-signed APK that cannot update installs signed with another key."
+            gradle -p android --no-daemon --console=plain \
+              -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" assembleDebug
+            cp android/app/build/outputs/apk/debug/app-debug.apk android-release/Fuzz.apk
+          fi
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: android-release/Fuzz.apk
+          if-no-files-found: error
+
   publish:
-    needs: windows
+    needs: [windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -72,9 +144,15 @@ jobs:
           name: windows-release
           path: windows-release
 
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release
+          path: android-release
+
       - name: Publish GitHub release assets
         run: |
-          assets=(windows-release/FuzzSetup.exe windows-release/win-unpacked/Fuzz.exe windows-release/latest.yml)
+          assets=(windows-release/FuzzSetup.exe windows-release/win-unpacked/Fuzz.exe windows-release/latest.yml android-release/Fuzz.apk)
           if [[ -f windows-release/FuzzSetup.exe.blockmap ]]; then
             assets+=(windows-release/FuzzSetup.exe.blockmap)
           fi
